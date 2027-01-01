@@ -225,7 +225,7 @@ BEGIN
       USING ((SELECT public.can_view_supervisor_records()));
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'promotion_order_files') THEN
-    CREATE POLICY "promotion_order_files: linked with the view, waiting ones with Materials edit"
+    CREATE POLICY "promotion_order_files: linked, or waiting with Materials edit"
       ON public.promotion_order_files FOR SELECT TO authenticated
       USING (
         (SELECT public.can_view_supervisor_records())

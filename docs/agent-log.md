@@ -468,3 +468,4 @@ full record.
 - 2027-01-01 · #819 · Names show when only first and last name are saved; placement says when the sites did not load (#794, #801) · risk medium · rounds 5 · arbiter 0 · awaiting-owner-merge · Codex 7d: 928 runs (370 high)
 - 2027-01-01 · #853 · 201 import: a failed database read stops the import with a clear message (#818) · risk medium · rounds 1 · arbiter 1 · merged · Codex 7d: 928 runs (370 high)
 - 2027-01-01 · #799 · Sending a saved report keeps a newer half-typed one of the same form (#776) · risk high · rounds 5 · arbiter 5 (fix-verify 2, opus 4) · substitute 1 · awaiting-owner-merge · Codex 7d: 930 runs (370 high)
+- 2027-01-01 · #858 · Review checklist: what past reviews kept finding · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 936 runs (371 high)

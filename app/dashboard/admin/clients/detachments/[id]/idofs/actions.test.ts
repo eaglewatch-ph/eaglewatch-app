@@ -545,7 +545,7 @@ describe('save_idof_entry contract (T5: the close-automatically answer, enforced
   })
 
   it.each([
-    ['answer_required', { error: 'Another change just made this the last line. Choose whether to close the store automatically.', field: 'auto_close_when_ended', ask: true }],
+    ['answer_required', { error: 'This is the store’s last line. Choose whether to close the store automatically when it ends, then save again.', field: 'auto_close_when_ended', ask: true }],
     ['stale', { error: 'This line was changed by someone else while you were editing. Reload the page and try again.' }],
     ['report_owned', { error: 'This entry is owned by an approved augmentation report. Edit it from the report queue instead.' }],
     ['not_found', { error: 'This IDOF line no longer exists. Go back to the store and check its lines.' }],

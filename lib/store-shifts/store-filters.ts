@@ -1,13 +1,9 @@
 // lib/store-shifts/store-filters.ts
 //
-// Pure filter/sort logic for the McDonald's Store-shifts "Store list" — no
-// React. Extracted so the URL-binding layer in StoreShiftsClient can stay a
-// thin wrapper: parse from URLSearchParams, filter/sort in-memory, write back
-// only the params that differ from default (a clean view = a clean URL).
+// The McDonald's store filters as the old Dashboard store list wrote them to the address. Pure, no React. Read by the
+// forward of old links to Territories and by the PDF route; filterStores / storeHasIssue also back the Territories list.
 
 import type { StoreRollup, DqItem } from './manpower-rollup'
-
-export type SortKey = 'name' | 'region' | 'sa' | 'day' | 'night' | 'reliever' | 'coverage'
 
 export interface StoreListFilters {
   region: 'all' | 'NCR' | 'Region 3'
@@ -30,11 +26,6 @@ export const DEFAULT_STORE_FILTERS: StoreListFilters = {
   noWindowOnly: false,
   q: '',
 }
-
-/** Every URL key applyStoreFilters can write — the store list's owned keys
- *  (plus `page`). The URL key for shift length is `hrs`; `hours` is only the
- *  TS property. Asserted against the writer in list-url-state.test.ts. */
-export const STORE_FILTER_KEYS = ['q', 'region', 'sa', 'shift', 'hrs', 'issues', 'nowindow'] as const
 
 const VALID_REGIONS = new Set<StoreListFilters['region']>(['NCR', 'Region 3'])
 const VALID_SHIFTS = new Set<StoreListFilters['shift']>(['day', 'night'])
@@ -71,31 +62,6 @@ export function parseStoreFilters(sp: URLSearchParams): StoreListFilters {
   const q = sp.get('q') ?? DEFAULT_STORE_FILTERS.q
 
   return { region, shift, hours, sa, issuesOnly, noWindowOnly, q }
-}
-
-/** Mutates `sp`: sets a param when it differs from default, deletes it when
- *  it doesn't — so a filter at its default value never appears in the URL. */
-export function applyStoreFilters(sp: URLSearchParams, f: StoreListFilters): void {
-  if (f.region === DEFAULT_STORE_FILTERS.region) sp.delete('region')
-  else sp.set('region', f.region)
-
-  if (f.shift === DEFAULT_STORE_FILTERS.shift) sp.delete('shift')
-  else sp.set('shift', f.shift)
-
-  if (f.hours === DEFAULT_STORE_FILTERS.hours) sp.delete('hrs')
-  else sp.set('hrs', String(f.hours))
-
-  if (f.sa === DEFAULT_STORE_FILTERS.sa) sp.delete('sa')
-  else sp.set('sa', f.sa)
-
-  if (f.issuesOnly === DEFAULT_STORE_FILTERS.issuesOnly) sp.delete('issues')
-  else sp.set('issues', '1')
-
-  if (f.noWindowOnly === DEFAULT_STORE_FILTERS.noWindowOnly) sp.delete('nowindow')
-  else sp.set('nowindow', '1')
-
-  if (f.q === DEFAULT_STORE_FILTERS.q) sp.delete('q')
-  else sp.set('q', f.q)
 }
 
 export function hasActiveFilters(f: StoreListFilters): boolean {
@@ -147,42 +113,4 @@ export function filterStores(stores: StoreRollup[], dq: DqItem[], f: StoreListFi
     ) return false
     return true
   })
-}
-
-function sortVal(s: StoreRollup, sortKey: SortKey): string | number {
-  switch (sortKey) {
-    case 'region': return s.region
-    case 'sa': return s.saRefs.length > 0 ? s.saRefs.map((r) => r.name).join(', ').toLowerCase() : '￿' // unassigned last (ascending)
-    case 'day': return s.dayHours ?? -1
-    case 'night': return s.nightHours ?? -1
-    case 'reliever': return s.netRelieverTotal
-    case 'coverage': return s.slotsTotal ? s.slotsFilled / s.slotsTotal : 2 // no-slot stores last
-    default: return s.name.toLowerCase()
-  }
-}
-
-export function sortStores(list: StoreRollup[], sortKey: SortKey, sortDir: 1 | -1): StoreRollup[] {
-  return [...list].sort((a, b) => {
-    const av = sortVal(a, sortKey)
-    const bv = sortVal(b, sortKey)
-    if (av < bv) return -1 * sortDir
-    if (av > bv) return 1 * sortDir
-    return a.name.localeCompare(b.name)
-  })
-}
-
-/**
- * The active store-list filters in words, for the print masthead — so a
- * printed list says which slice of the stores it is. Empty = no filters.
- */
-export function describeStoreFilters(f: StoreListFilters): string[] {
-  const out: string[] = []
-  if (f.region !== DEFAULT_STORE_FILTERS.region) out.push(f.region)
-  if (f.shift !== DEFAULT_STORE_FILTERS.shift) out.push(f.shift === 'day' ? 'Day shift' : 'Night shift')
-  if (f.hours !== DEFAULT_STORE_FILTERS.hours) out.push(`${f.hours}h shifts`)
-  if (f.sa !== DEFAULT_STORE_FILTERS.sa) out.push(f.sa === 'none' ? 'No SA assigned' : `SA: ${f.sa}`)
-  if (f.issuesOnly) out.push('Issues only')
-  if (f.noWindowOnly) out.push('No duty window')
-  if (f.q.trim()) out.push(`Search "${f.q.trim()}"`)
-  return out
 }

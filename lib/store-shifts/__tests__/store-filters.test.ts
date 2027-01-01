@@ -1,14 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_STORE_FILTERS,
-  applyStoreFilters,
   parseStoreFilters,
   filterStores,
-  sortStores,
   hasActiveFilters,
   storeHasIssue,
-  describeStoreFilters,
-  type StoreListFilters,
 } from '../store-filters'
 import type { StoreRollup, DqItem } from '../manpower-rollup'
 import type { SaRef } from '@/lib/mcdo-stores/sa-name'
@@ -56,40 +52,16 @@ const dq = (detId: string): DqItem => ({
 
 const NO_IDS: ReadonlySet<string> = new Set()
 
-describe('parseStoreFilters / applyStoreFilters round-trip', () => {
-  it('round-trips the defaults to an EMPTY query string', () => {
-    const sp = new URLSearchParams()
-    applyStoreFilters(sp, DEFAULT_STORE_FILTERS)
-    expect(sp.toString()).toBe('')
-    expect(parseStoreFilters(sp)).toEqual(DEFAULT_STORE_FILTERS)
+describe('parseStoreFilters', () => {
+  it('reads an address with no filter as the defaults', () => {
+    expect(parseStoreFilters(new URLSearchParams())).toEqual(DEFAULT_STORE_FILTERS)
   })
 
-  it('round-trips a fully-populated filter set', () => {
-    const f: StoreListFilters = {
+  it('reads every key of an old link', () => {
+    const sp = new URLSearchParams({ region: 'Region 3', shift: 'night', hrs: '12', sa: 'Cruz, Juan D.', issues: '1', nowindow: '1', q: 'balintawak' })
+    expect(parseStoreFilters(sp)).toEqual({
       region: 'Region 3', shift: 'night', hours: 12, sa: 'Cruz, Juan D.', issuesOnly: true, noWindowOnly: true, q: 'balintawak',
-    }
-    const sp = new URLSearchParams()
-    applyStoreFilters(sp, f)
-    expect(parseStoreFilters(sp)).toEqual(f)
-    // stable param vocabulary
-    expect(sp.get('region')).toBe('Region 3')
-    expect(sp.get('shift')).toBe('night')
-    expect(sp.get('hrs')).toBe('12')
-    expect(sp.get('sa')).toBe('Cruz, Juan D.')
-    expect(sp.get('issues')).toBe('1')
-    expect(sp.get('q')).toBe('balintawak')
-  })
-
-  it('only writes params that differ from default (clean view = clean URL)', () => {
-    const sp = new URLSearchParams()
-    applyStoreFilters(sp, { ...DEFAULT_STORE_FILTERS, shift: 'day' })
-    expect(sp.toString()).toBe('shift=day')
-  })
-
-  it('deletes a param when it reverts to default', () => {
-    const sp = new URLSearchParams('region=NCR&q=foo')
-    applyStoreFilters(sp, DEFAULT_STORE_FILTERS)
-    expect(sp.toString()).toBe('')
+    })
   })
 })
 
@@ -223,14 +195,9 @@ describe('filterStores — search', () => {
 })
 
 describe('nowindow filter', () => {
-  it('parses ?nowindow=1, writes it, and deletes it when reverted', () => {
+  it('parses only ?nowindow=1', () => {
     expect(parseStoreFilters(new URLSearchParams('nowindow=1')).noWindowOnly).toBe(true)
     expect(parseStoreFilters(new URLSearchParams('nowindow=0')).noWindowOnly).toBe(false)
-    const sp = new URLSearchParams()
-    applyStoreFilters(sp, { ...DEFAULT_STORE_FILTERS, noWindowOnly: true })
-    expect(sp.toString()).toBe('nowindow=1')
-    applyStoreFilters(sp, DEFAULT_STORE_FILTERS)
-    expect(sp.toString()).toBe('')
   })
   it('keeps exactly the ids in the set', () => {
     const stores = [store({ id: 'a', name: 'A' }), store({ id: 'b', name: 'B' }), store({ id: 'c', name: 'C' })]
@@ -240,63 +207,5 @@ describe('nowindow filter', () => {
   it('is ignored when off, whatever the set holds', () => {
     const stores = [store({ id: 'a', name: 'A' }), store({ id: 'b', name: 'B' })]
     expect(filterStores(stores, [], DEFAULT_STORE_FILTERS, new Set(['a'])).map((s) => s.id)).toEqual(['a', 'b'])
-  })
-  it('describes as "No duty window"', () => {
-    expect(describeStoreFilters({ ...DEFAULT_STORE_FILTERS, noWindowOnly: true })).toEqual(['No duty window'])
-  })
-})
-
-describe('sortStores', () => {
-  // Legacy sentinel behaviour (preserved verbatim from the inline `val()`):
-  // the sentinel is the max value under the SAME comparator every other sort
-  // key uses, so it flips with sortDir exactly like a real value would —
-  // last in ascending, first in descending. "Always pinned to the bottom
-  // regardless of direction" would be a *different*, un-shipped behaviour;
-  // this PR is an extraction, not a behaviour change, so the sentinel isn't
-  // special-cased against sortDir.
-  it("sort 'sa' puts unassigned last ascending, first descending (mirrors sortDir like every other key)", () => {
-    const stores = [
-      store({ id: 'a', name: 'A', saRefs: [ref('Zeta, Ana')] }),
-      store({ id: 'b', name: 'B', saRefs: [] }),
-      store({ id: 'c', name: 'C', saRefs: [ref('Alpha, Ben')] }),
-    ]
-    const asc = sortStores(stores, 'sa', 1)
-    expect(asc.at(-1)!.id).toBe('b')
-    const desc = sortStores(stores, 'sa', -1)
-    expect(desc[0].id).toBe('b')
-  })
-
-  it("sort 'coverage' puts no-slot stores last ascending, first descending", () => {
-    const stores = [
-      store({ id: 'a', name: 'A', slotsTotal: 2, slotsFilled: 1 }), // 0.5
-      store({ id: 'b', name: 'B', slotsTotal: 0, slotsFilled: 0 }), // no-slot
-      store({ id: 'c', name: 'C', slotsTotal: 4, slotsFilled: 4 }), // 1.0
-    ]
-    const asc = sortStores(stores, 'coverage', 1)
-    expect(asc.map((s) => s.id)).toEqual(['a', 'c', 'b'])
-    const desc = sortStores(stores, 'coverage', -1)
-    expect(desc[0].id).toBe('b')
-  })
-
-  it('ties break on name.localeCompare', () => {
-    const stores = [
-      store({ id: 'a', name: 'Zebra', region: 'NCR' }),
-      store({ id: 'b', name: 'Alpha', region: 'NCR' }),
-    ]
-    const result = sortStores(stores, 'region', 1)
-    expect(result.map((s) => s.name)).toEqual(['Alpha', 'Zebra'])
-  })
-})
-
-describe('describeStoreFilters — print masthead scope', () => {
-  it('is empty for the defaults', () => {
-    expect(describeStoreFilters(DEFAULT_STORE_FILTERS)).toEqual([])
-  })
-  it('names every active filter in reading order', () => {
-    const f: StoreListFilters = { region: 'NCR', shift: 'night', hours: 12, sa: 'Puleya, Pugufo E.', issuesOnly: true, noWindowOnly: false, q: '  Caloocan ' }
-    expect(describeStoreFilters(f)).toEqual(['NCR', 'Night shift', '12h shifts', 'SA: Puleya, Pugufo E.', 'Issues only', 'Search "Caloocan"'])
-  })
-  it('says "No SA assigned" for the unassigned bucket and ignores a blank search', () => {
-    expect(describeStoreFilters({ ...DEFAULT_STORE_FILTERS, sa: 'none', q: '   ' })).toEqual(['No SA assigned'])
   })
 })

@@ -1,13 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_PS_FILTERS,
-  applyPsStoreFilters,
   parsePsStoreFilters,
   filterPsStores,
   psHasActiveFilters,
   psStoreHasFlag,
-  describePsStoreFilters,
-  type PsStoreListFilters,
 } from '../ps-store-filters'
 import type { StoreRollup } from '../manpower-rollup'
 import type { SaRef } from '@/lib/mcdo-stores/sa-name'
@@ -51,40 +48,16 @@ function store(over: Partial<StoreRollup> & { id: string; name: string }): Store
 
 const NO_IDS: ReadonlySet<string> = new Set()
 
-describe('parsePsStoreFilters / applyPsStoreFilters round-trip', () => {
-  it('round-trips the defaults to an EMPTY query string', () => {
-    const sp = new URLSearchParams()
-    applyPsStoreFilters(sp, DEFAULT_PS_FILTERS)
-    expect(sp.toString()).toBe('')
-    expect(parsePsStoreFilters(sp)).toEqual(DEFAULT_PS_FILTERS)
+describe('parsePsStoreFilters', () => {
+  it('reads an address with no filter as the defaults', () => {
+    expect(parsePsStoreFilters(new URLSearchParams())).toEqual(DEFAULT_PS_FILTERS)
   })
 
-  it('round-trips a fully-populated filter set', () => {
-    const f: PsStoreListFilters = {
+  it('reads every key of an old link', () => {
+    const sp = new URLSearchParams({ area: 'Luzon', brand: 'Foot Locker', sa: 'Cruz, Juan D.', issues: '1', nowindow: '1', q: 'trinoma' })
+    expect(parsePsStoreFilters(sp)).toEqual({
       area: 'Luzon', brand: 'Foot Locker', sa: 'Cruz, Juan D.', issuesOnly: true, noWindowOnly: true, q: 'trinoma',
-    }
-    const sp = new URLSearchParams()
-    applyPsStoreFilters(sp, f)
-    expect(parsePsStoreFilters(sp)).toEqual(f)
-    // stable param vocabulary
-    expect(sp.get('area')).toBe('Luzon')
-    expect(sp.get('brand')).toBe('Foot Locker')
-    expect(sp.get('sa')).toBe('Cruz, Juan D.')
-    expect(sp.get('issues')).toBe('1')
-    expect(sp.get('nowindow')).toBe('1')
-    expect(sp.get('q')).toBe('trinoma')
-  })
-
-  it('only writes params that differ from default (clean view = clean URL)', () => {
-    const sp = new URLSearchParams()
-    applyPsStoreFilters(sp, { ...DEFAULT_PS_FILTERS, brand: 'Foot Locker' })
-    expect(sp.toString()).toBe('brand=Foot+Locker')
-  })
-
-  it('deletes a param when it reverts to default', () => {
-    const sp = new URLSearchParams('area=NCR&q=foo')
-    applyPsStoreFilters(sp, DEFAULT_PS_FILTERS)
-    expect(sp.toString()).toBe('')
+    })
   })
 
   it('accepts any area/brand string at the parse layer — no allow-list (data-driven, validated only by the client select)', () => {
@@ -94,14 +67,9 @@ describe('parsePsStoreFilters / applyPsStoreFilters round-trip', () => {
 })
 
 describe('nowindow filter', () => {
-  it('parses ?nowindow=1, writes it, and deletes it when reverted', () => {
+  it('parses only ?nowindow=1', () => {
     expect(parsePsStoreFilters(new URLSearchParams('nowindow=1')).noWindowOnly).toBe(true)
     expect(parsePsStoreFilters(new URLSearchParams('nowindow=0')).noWindowOnly).toBe(false)
-    const sp = new URLSearchParams()
-    applyPsStoreFilters(sp, { ...DEFAULT_PS_FILTERS, noWindowOnly: true })
-    expect(sp.toString()).toBe('nowindow=1')
-    applyPsStoreFilters(sp, DEFAULT_PS_FILTERS)
-    expect(sp.toString()).toBe('')
   })
   it('keeps exactly the ids in the set', () => {
     const stores = [store({ id: 'a', name: 'A' }), store({ id: 'b', name: 'B' }), store({ id: 'c', name: 'C' })]
@@ -111,9 +79,6 @@ describe('nowindow filter', () => {
   it('is ignored when off, whatever the set holds', () => {
     const stores = [store({ id: 'a', name: 'A' }), store({ id: 'b', name: 'B' })]
     expect(filterPsStores(stores, DEFAULT_PS_FILTERS, new Set(['a'])).map((s) => s.id)).toEqual(['a', 'b'])
-  })
-  it('describes as "No duty window"', () => {
-    expect(describePsStoreFilters({ ...DEFAULT_PS_FILTERS, noWindowOnly: true })).toEqual(['No duty window'])
   })
 })
 
@@ -231,15 +196,5 @@ describe('filterPsStores — search', () => {
     // store 3 also matches by name/city; use a needle only the SA carries
     const result = filterPsStores(stores, { ...DEFAULT_PS_FILTERS, q: 'rey' }, NO_IDS)
     expect(result.map((s) => s.id)).toEqual(['3'])
-  })
-})
-
-describe('describePsStoreFilters — print masthead scope', () => {
-  it('is empty for the defaults', () => {
-    expect(describePsStoreFilters(DEFAULT_PS_FILTERS)).toEqual([])
-  })
-  it('names every active filter in reading order', () => {
-    const f: PsStoreListFilters = { area: 'Visayas', brand: 'Planet Sports', sa: 'none', issuesOnly: true, noWindowOnly: false, q: 'Cebu' }
-    expect(describePsStoreFilters(f)).toEqual(['Visayas', 'Brand: Planet Sports', 'No SA assigned', 'Issues only', 'Search "Cebu"'])
   })
 })

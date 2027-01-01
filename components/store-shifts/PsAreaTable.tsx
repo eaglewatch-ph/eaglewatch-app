@@ -37,7 +37,7 @@ export default function PsAreaTable({ rows, isToday, asOfText, children }: {
     <SectionCard
       icon={Clock}
       title="By area"
-      hint={`Scheduled and unfilled figures are today's; authorized man-hours and relievers are ${asOfText}. ${windowedCount} site(s) with an explicit duty window: open an area to see them.`}
+      hint={`Scheduled and unfilled figures are today's; authorized man-hours and relievers are ${asOfText}.${windowedCount > 0 ? ` ${windowedCount} site${windowedCount === 1 ? '' : 's'} with an explicit duty window: open an area to see them.` : ''}`}
     >
       <div className="relative overflow-x-auto print:overflow-visible">
         <table className="min-w-full text-sm print:text-xs print:[&_td]:px-1 print:[&_th]:px-1">

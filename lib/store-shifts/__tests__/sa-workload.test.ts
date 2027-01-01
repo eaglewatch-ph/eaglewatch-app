@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildSaWorkload, buildStoreShiftCounts, sortSaWorkload } from '../sa-workload'
+import { buildSaWorkload, buildStoreShiftCounts } from '../sa-workload'
 import type { StoreRollup, DqItem } from '../manpower-rollup'
 import type { SaRef } from '@/lib/mcdo-stores/sa-name'
 
@@ -156,11 +156,5 @@ describe('extended workload metrics', () => {
   })
   it('without shiftCounts the store-shift columns are 0 (old callers)', () => {
     expect(buildSaWorkload([a], [])[0]).toMatchObject({ dayShifts: 0, nightShifts: 0 })
-  })
-  it('sortSaWorkload: by any column, unassigned always last, name tiebreak', () => {
-    const w = buildSaWorkload([a, b, c], [], counts)
-    expect(sortSaWorkload(w, 'schedManHours', -1).map((x) => x.sa)).toEqual(['Cruz', 'Diaz', null])
-    expect(sortSaWorkload(w, 'schedManHours', 1).map((x) => x.sa)).toEqual(['Diaz', 'Cruz', null])
-    expect(sortSaWorkload(w, 'sa', -1).map((x) => x.sa)).toEqual(['Diaz', 'Cruz', null])
   })
 })

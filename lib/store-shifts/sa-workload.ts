@@ -103,14 +103,3 @@ export function buildSaWorkload(stores: StoreRollup[], dq: DqItem[], shiftCounts
 
 export type SaWorkloadSortKey =
   | 'sa' | 'stores' | 'dayShifts' | 'nightShifts' | 'schedManHours' | 'authManHours' | 'relievers' | 'vacancies' | 'dqCount'
-
-/** Column sort for the workload table. The unassigned bucket always sorts
- *  last (it is not a person); ties break on name A→Z. */
-export function sortSaWorkload(rows: SaWorkload[], key: SaWorkloadSortKey, dir: 1 | -1): SaWorkload[] {
-  return [...rows].sort((a, b) => {
-    if (a.sa === null) return 1
-    if (b.sa === null) return -1
-    const c = key === 'sa' ? a.sa.localeCompare(b.sa) : a[key] - b[key]
-    return c !== 0 ? c * dir : a.sa.localeCompare(b.sa)
-  })
-}

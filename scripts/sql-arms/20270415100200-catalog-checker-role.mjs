@@ -11,7 +11,7 @@
 // attributes, settings, memberships, ownership or name) undoes that in its own check.
 import fs from 'node:fs'
 import { assert, slice } from './lib/kit.mjs'
-import { buildCatalogCheckerSql } from '../lib/catalog-checker-invariant.mjs'
+import { buildCatalogCheckerSql, WRONG_LOGIN_SQL } from '../lib/catalog-checker-invariant.mjs'
 
 const M = (name) => `supabase/migrations/${name}.sql`
 const MIGRATION = fs.readFileSync(M('20270415100200_catalog_checker_role'), 'utf8')
@@ -41,6 +41,7 @@ const objects = `INSERT INTO storage.objects (bucket_id, name)
 INSERT INTO storage.objects VALUES ('photos', 'x/clean-1.jpg'), ('videos', 'x/0 other.mp4');`
 
 const ROLE = `(SELECT oid FROM pg_roles WHERE rolname = 'catalog_checker')`
+const NEW_TABLES = 'other-grant default privileges on new relations belonging to role postgres in schema public'
 
 const WEEKLY = buildCatalogCheckerSql()
 // The weekly check's findings as one line; `want` is an SQL expression for that line ('' = clean).
@@ -123,15 +124,16 @@ export default {
     },
     {
       // The weekly run connects as the role: every catalog the query reads must be visible to it, or a drift would go unseen.
-      name: 'WEEKLY as the role itself, read-only: it sees a setting, a schema, a by-name grant it cannot reach and an owned object',
+      name: 'WEEKLY as the role itself, read-only: it sees a setting, a schema, a by-name grant it cannot reach, a default privilege and an owned object',
       inject: `CREATE TABLE public.zz_owned (id int);
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO catalog_checker;
         ALTER TABLE public.zz_owned OWNER TO catalog_checker;
         GRANT SELECT ON auth.users TO catalog_checker;
         GRANT USAGE ON SCHEMA storage TO catalog_checker;
         ALTER ROLE catalog_checker RESET statement_timeout;`,
       check: `BEGIN READ ONLY;
         SET LOCAL ROLE catalog_checker;
-        ${reports(`'owns table zz_owned; relation-grant auth.users; schema-usage storage; setting-missing statement_timeout=60s'`)}
+        ${reports(`'${NEW_TABLES}; owns table zz_owned; relation-grant auth.users; schema-usage storage; setting-missing statement_timeout=60s'`)}
         ROLLBACK;
         ALTER TABLE public.zz_owned OWNER TO postgres;
         ALTER ROLE catalog_checker SET statement_timeout = '60s';`,
@@ -204,6 +206,33 @@ export default {
       expect: 'pass',
     },
     {
+      name: 'WEEKLY drift: EXECUTE on one of the three functions may be passed on',
+      inject: `GRANT EXECUTE ON FUNCTION public.storage_reference_arms() TO catalog_checker WITH GRANT OPTION;`,
+      check: reports(`'grant-option public.storage_reference_arms()'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: USAGE on public may be passed on',
+      inject: `GRANT USAGE ON SCHEMA public TO catalog_checker WITH GRANT OPTION;`,
+      check: reports(`'grant-option schema public'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: a procedure standing in for one of the three functions',
+      inject: `DROP FUNCTION public.storage_reference_arms();
+        CREATE PROCEDURE public.storage_reference_arms() LANGUAGE sql AS 'SELECT 1';
+        REVOKE EXECUTE ON PROCEDURE public.storage_reference_arms() FROM PUBLIC;
+        GRANT EXECUTE ON PROCEDURE public.storage_reference_arms() TO catalog_checker;`,
+      check: reports(`'function-extra public.storage_reference_arms(); function-missing public.storage_reference_arms()'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: a default privilege, so every table created later would be readable',
+      inject: `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO catalog_checker;`,
+      check: reports(`'${NEW_TABLES}'`),
+      expect: 'pass',
+    },
+    {
       name: 'WEEKLY drift: membership in a role',
       inject: `GRANT pg_read_all_data TO catalog_checker;`,
       check: `${reports(`'member-of pg_read_all_data'`)}
@@ -217,6 +246,17 @@ export default {
       check: `${reports(`'attribute connection limit is not 10; attribute createdb; attribute inherit; setting-missing default_transaction_read_only=on'`)}
         ALTER ROLE catalog_checker NOLOGIN NOCREATEDB NOINHERIT CONNECTION LIMIT 10;
         DO $t$ BEGIN EXECUTE format('ALTER ROLE catalog_checker IN DATABASE %I RESET ALL', current_database()); END $t$;`,
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY prod login: postgres, also when acting as the role, is reported; the role\'s own session is not',
+      check: `${assert(`(SELECT count(*) FROM (${WRONG_LOGIN_SQL}) t) = 1`, 'prod login: postgres was not reported')}
+        SET ROLE catalog_checker;
+        ${assert(`(SELECT count(*) FROM (${WRONG_LOGIN_SQL}) t) = 1`, 'prod login: SET ROLE from postgres was not reported')}
+        RESET ROLE;
+        SET SESSION AUTHORIZATION catalog_checker;
+        ${assert(`(SELECT count(*) FROM (${WRONG_LOGIN_SQL}) t) = 0`, 'prod login: the role itself was reported')}
+        RESET SESSION AUTHORIZATION;`,
       expect: 'pass',
     },
     {

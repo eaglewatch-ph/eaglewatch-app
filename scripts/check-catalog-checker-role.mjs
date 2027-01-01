@@ -18,7 +18,7 @@
 
 import process from 'node:process'
 import { connectionFromArgv, queryJson } from './lib/catalog-query.mjs'
-import { buildCatalogCheckerSql, censusProblems } from './lib/catalog-checker-invariant.mjs'
+import { buildCatalogCheckerSql, censusProblems, WRONG_LOGIN_SQL } from './lib/catalog-checker-invariant.mjs'
 
 const argv = process.argv.slice(2)
 if (argv.includes('--print-sql')) { console.log(buildCatalogCheckerSql()); process.exit(0) }
@@ -34,6 +34,8 @@ if (conn.kind !== 'docker' && conn.kind !== 'url') {
 }
 
 const rows = queryJson(conn, buildCatalogCheckerSql())
+// The weekly run must BE that login, or the jobs sharing its secret hold whatever the other login holds.
+if (argv.includes('--prod')) rows.push(...queryJson(conn, WRONG_LOGIN_SQL))
 const census = rows.find((r) => r.kind === 'census')
 if (census) console.log(`check-catalog-checker-role: examined ${census.object}`)
 let failed = 0

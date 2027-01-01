@@ -33,7 +33,7 @@ rel as (
 ),
 fn as (
   select p.oid, p.proname, p.proacl, n.nspname, n.reachable,
-         n.nspname = 'public' and p.pronargs = 0 and p.proname = any (${textArray(ALLOWED_FUNCTIONS)}) as allowed,
+         n.nspname = 'public' and p.prokind = 'f' and p.pronargs = 0 and p.proname = any (${textArray(ALLOWED_FUNCTIONS)}) as allowed,
          exists (select 1 from pg_catalog.pg_depend d
                   where d.classid = 'pg_catalog.pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e') as from_extension
   from pg_catalog.pg_proc p join ns n on n.oid = p.pronamespace
@@ -60,13 +60,20 @@ select kind, object from (
   select 'member-of', g.rolname::text
   from r join pg_catalog.pg_auth_members m on m.member = r.oid join pg_catalog.pg_roles g on g.oid = m.roleid
   union all
-  -- pg_shdepend records ownership of every kind of object, in this database and in the others.
-  select 'owns', case when d.dbid = 0 or d.dbid = (select oid from db)
-                      then pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid)
-                      else 'an object in database ' || coalesce((select x.datname::text from pg_catalog.pg_database x where x.oid = d.dbid), d.dbid::text)
-                 end
+  -- pg_shdepend covers every kind of object, in this database and the others: 'o' = the role owns it, 'a' = its ACL names
+  -- the role. For 'a', this database's relations, functions, schemas and the database itself are left to the other branches.
+  select case d.deptype when 'o' then 'owns' else 'other-grant' end,
+         case when d.dbid = 0 or d.dbid = (select oid from db)
+              then pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid)
+              else 'an object in database ' || coalesce((select x.datname::text from pg_catalog.pg_database x where x.oid = d.dbid), d.dbid::text)
+         end
   from r join pg_catalog.pg_shdepend d
-    on d.refclassid = 'pg_catalog.pg_authid'::regclass and d.refobjid = r.oid and d.deptype = 'o'
+    on d.refclassid = 'pg_catalog.pg_authid'::regclass and d.refobjid = r.oid
+  where d.deptype = 'o'
+     or (d.deptype = 'a'
+       and not (d.dbid = (select oid from db)
+         and d.classid in ('pg_catalog.pg_class'::regclass, 'pg_catalog.pg_proc'::regclass, 'pg_catalog.pg_namespace'::regclass))
+       and not (d.classid = 'pg_catalog.pg_database'::regclass and d.objid = (select oid from db)))
   union all
   select 'schema-usage', n.nspname::text from ns n where n.reachable and n.nspname <> 'public'
   union all
@@ -93,6 +100,13 @@ select kind, object from (
     and (exists (select 1 from pg_catalog.aclexplode(f.proacl) a where a.grantee = r.oid)
       or (f.reachable and not f.from_extension and pg_catalog.has_function_privilege(r.oid, f.oid, 'EXECUTE')))
   union all
+  -- What it may hold, it may not pass on.
+  select 'grant-option', 'schema public'
+  from r, ns n where n.nspname = 'public' and pg_catalog.has_schema_privilege(r.oid, n.oid, 'USAGE WITH GRANT OPTION')
+  union all
+  select 'grant-option', format('public.%I()', f.proname)
+  from r, fn f where f.allowed and pg_catalog.has_function_privilege(r.oid, f.oid, 'EXECUTE WITH GRANT OPTION')
+  union all
   -- Without USAGE on public the role cannot run them either, whatever the function's own ACL says.
   select 'function-missing', 'public.' || want || '()'
   from r cross join unnest(${textArray(ALLOWED_FUNCTIONS)}) want
@@ -107,6 +121,11 @@ select kind, object from (
 ) findings
 order by kind, object`
 }
+
+/** For the --prod arm only (a replay connects as postgres on purpose): a finding unless this session logged in and runs as
+ * the checker. It names neither login: that is part of the connection string. */
+export const WRONG_LOGIN_SQL = `select 'wrong-login' as kind, 'this connection does not log in and run as ${CHECKER_ROLE}' as object
+where session_user <> '${CHECKER_ROLE}' or current_user <> '${CHECKER_ROLE}'`
 
 /** A read that saw nothing reports no relation grant and no extra function, so an empty scan set fails the run. */
 export function censusProblems(rows) {

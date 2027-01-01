@@ -306,8 +306,8 @@ export async function loadClientExamSummary(
 
   // Guards slot-linked to a store in scope whose employee record points
   // somewhere else entirely (another client, or nowhere) — they belong on this
-  // page under the store that mans them (live: San Pablo linked at Northgrove
-  // while his record still said SJDM Mulawin).
+  // page under the store that mans them (a guard linked at one store while
+  // the record still names another).
   const slotMemberIds = Array.from(slotHomeByGuard.entries())
     .filter(([empId, home]) => scopedIdSet.has(home) && !assignedIds.has(empId))
     .map(([empId]) => empId)

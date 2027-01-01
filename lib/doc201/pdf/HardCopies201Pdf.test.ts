@@ -185,6 +185,6 @@ describe('HardCopiesList201Pdf (compiled, ?layout=list)', () => {
 
   it('has the generic title only when there is no label', async () => {
     const [page] = await layoutPages(HardCopiesList201Pdf({ data: { ...list, label: null } }))
-    expect(page.text.join(' ')).not.toContain('Aquino')
+    expect(page.text.join(' ').toUpperCase()).not.toContain('ANA, BEN')
   }, 30000)
 })

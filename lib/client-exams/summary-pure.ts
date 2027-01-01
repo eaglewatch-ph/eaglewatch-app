@@ -114,9 +114,9 @@ export interface SlotLinkRef {
 /**
  * The Manpower masterlist slot a guard is linked to decides their home store
  * on this page. The owner curates slot links live, while
- * `employees.detachment_id` routinely lags a transfer — live case 2026-08-25:
- * San Pablo linked at McDo Northgrove (45 duty days) while his record still
- * said McDo SJDM Mulawin, so he was grouped under the wrong SA.
+ * `employees.detachment_id` routinely lags a transfer: a guard linked at one
+ * store (with weeks of duty there) while the record still names another would
+ * be grouped under the wrong SA.
  *
  * Line slots (1–4) outrank the Group Reliever slot — a reliever is linked on
  * a whole group's slot-5 rows, so slot 5 alone shouldn't pin a line guard to

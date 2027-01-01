@@ -67,7 +67,7 @@ describe('CompiledChase201Pdf', () => {
     const [page] = await layoutPages(CompiledChase201Pdf({ data: dataFor({ label: null, scopeLabel: 'Medical documents (APE, Chest PA)' }) }))
     const text = page.text.join(' | ')
     expect(text.toUpperCase()).toContain('201 FILE COMPLIANCE — CHASE LIST')
-    expect(text).not.toContain('Aquino')
+    expect(text.toUpperCase()).not.toContain('ANA, BEN')
     expect(text).toContain('Medical documents (APE, Chest PA)')
   }, 30000)
 

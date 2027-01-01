@@ -451,3 +451,4 @@ full record.
 - 2027-01-01 · #784 · Account and store contact details are read by the server; names replace e-mails in lists · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 850 runs (343 high)
 - 2027-01-01 · #784 · Account and store contact details are read by the server; names replace e-mails in lists · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 1) · merged · Codex 7d: 855 runs (345 high)
 - 2027-01-01 · #811 · Years of Service card keeps known dates; fix-hours window counts Undo right and refuses one signed record with two lengths (#785, #790, #805) · risk medium · rounds 2 · arbiter 1 · merged — prod smoke pending · Codex 7d: 865 runs (350 high)
+- 2027-01-01 · #810 · Promotion orders are kept: numbers, signatures and signed scans (database part) · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 875 runs (354 high)

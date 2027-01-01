@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, within, fireEvent } from '@testing-library/react'
 import PsStoreShiftsClient from '../PsStoreShiftsClient'
+import DashboardHeading from '../DashboardHeading'
 import { buildAuthView, type AuthAsOfView } from '@/lib/store-shifts/auth-view'
 import type { BrandMatrix } from '@/lib/store-shifts/brand-matrix'
 import type { DqItem, ManpowerAgg, StoreRollup } from '@/lib/store-shifts/manpower-rollup'
@@ -86,6 +87,15 @@ describe('PsStoreShiftsClient — IDOF authorization as of', () => {
     expect(within(screen.getByText('Authorized posts').closest('[data-slot="card"]') as HTMLElement).getByText('6')).toBeTruthy()
     // staffing headline = today's 6 posts + 1.2 relievers
     expect(screen.getByText('Staffing requirement').closest('div')!.textContent).toContain('6 posts')
+  })
+
+  // A report that does not announce itself would leave Print off for good on this Dashboard.
+  it('turns the heading Print button on', () => {
+    render(<DashboardHeading client="planet-sports" today="2026-10-06" asOf="2026-10-06" />)
+    const print = screen.getByRole('button', { name: 'Print' })
+    expect(print.hasAttribute('disabled')).toBe(true)
+    renderClient(todayAuth, mkMatrix(6))
+    expect(print.hasAttribute('disabled')).toBe(false)
   })
 
   // Territories reads an area or brand no store of today's has as "All": such a cell's link would open unrelated stores.

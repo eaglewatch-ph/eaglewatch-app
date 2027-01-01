@@ -147,6 +147,17 @@ describe('StoreShiftsClient — IDOF authorization as of', () => {
     expect(authorized.slice(0, -1).reduce((a, b) => a + b, 0)).toBe(authorized.at(-1))
   })
 
+  // Print while the skeleton (or an analytics error) is showing prints the app chrome: there is no report to isolate.
+  it('Print works only while the report is on the page', () => {
+    render(<DashboardHeading client="mcdonalds" today="2026-10-06" asOf="2026-10-06" />)
+    const print = screen.getByRole('button', { name: 'Print' })
+    expect(print.hasAttribute('disabled')).toBe(true)
+    const report = renderClient(todayAuth)
+    expect(print.hasAttribute('disabled')).toBe(false)
+    report.unmount()
+    expect(print.hasAttribute('disabled')).toBe(true)
+  })
+
   // Territories reads a region no store of today's has as "All": a link on a closed area would open every store.
   it('an area only the as-of cohort has is plain text; an area with a store today still links', () => {
     renderClient(pastAuth)

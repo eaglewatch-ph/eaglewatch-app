@@ -15,6 +15,7 @@ import { windowCoverage } from '@/lib/store-shifts/window-coverage'
 import { buildMcdoRegionRows } from '@/lib/store-shifts/region-overview'
 import { missingTimeSites } from '@/lib/store-shifts/to-fix'
 import ToFixPanel from './ToFixPanel'
+import { usePrintableReport } from './DashboardHeading'
 import WindowCoverageNote from './WindowCoverageNote'
 import McdoRegionTable from './McdoRegionTable'
 import { DRILL_LINK, TerritoriesPanel, ToFixSaNames } from './DashboardSections'
@@ -126,6 +127,7 @@ export default function StoreShiftsClient({
   /** Server-loaded fix suggestions; null for viewers with no edit right or no DQ items. */
   fixContext: DqFixContext | null
 }) {
+  usePrintableReport()
   const mhd = useMemo(() => manhourDeviationLinker('mcdonalds', trend.range), [trend.range])
   const period = { from: trend.range.from, to: trend.range.to }
   // Which stores lack a usable duty window (the coverage note).

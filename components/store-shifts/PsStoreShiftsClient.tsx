@@ -20,6 +20,7 @@ import { AUTH_LABELS, closedStoresNote, manHoursHint, relieversHint, temporaryNo
 import { buildSaWorkload, type StoreShiftCounts } from '@/lib/store-shifts/sa-workload'
 import { missingTimeSites } from '@/lib/store-shifts/to-fix'
 import ToFixPanel from './ToFixPanel'
+import { usePrintableReport } from './DashboardHeading'
 import WindowCoverageNote from './WindowCoverageNote'
 import PsAreaTable from './PsAreaTable'
 import { DRILL_LINK, TerritoriesPanel, ToFixSaNames } from './DashboardSections'
@@ -137,6 +138,7 @@ export default function PsStoreShiftsClient({
   /** Server-loaded fix suggestions; null for viewers with no edit right or no DQ items. */
   fixContext: DqFixContext | null
 }) {
+  usePrintableReport()
   // Authorized man-hours (IDOF headcount today × hours) is the meaningful figure for a
   // fallback-basis client — scheduled/window man-hours only reflects the ~6 windowed sites.
   const authManCombined = agg.authManHours.find((m) => m.region === 'Combined')?.cell.total ?? 0

@@ -17,7 +17,23 @@ const builder = (table: string) => {
     resolve(fail.table === table ? { data: null, count: null, error: { code: '57014' } } : { data: data[table] ?? [], count: 0, error: null })
   return b
 }
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => builder(t) }) }))
+// The site rows (with their phone) are served by the server's client fake.
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => ({
+    from: (t: string) => {
+      if (t === 'detachments') throw new Error('unexpected read of detachments on the login client')
+      return builder(t)
+    },
+  }),
+}))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (t: string) => {
+      if (t !== 'detachments') throw new Error(`unexpected server read of ${t}`)
+      return builder(t)
+    },
+  }),
+}))
 vi.mock('@/lib/dashboard/fetch-all-rows', () => ({
   fetchAllRows: async (build: () => { __table: string }) => {
     const t = build().__table

@@ -126,6 +126,12 @@ describe('suggestLoginToKeep', () => {
     expect(suggestLoginToKeep([inactive, pending], NOW).unusedIds).toEqual([])
   })
 
+  // Failure caught: a login the admin replaced at a link flagged "Remove?", so removing it also removes the way to undo the replacement.
+  it('never flags a replaced login as unused', () => {
+    const replaced = { ...acc('old', false, daysAgo(200)), accountStatus: 'inactive', replaced: true }
+    expect(suggestLoginToKeep([acc('p', true, daysAgo(1)), replaced, acc('stale', false, null)], NOW)).toEqual({ keepId: 'p', unusedIds: ['stale'] })
+  })
+
   // R2-B1: with no active login there is no keeper to recommend (no green Keep on a deactivated login).
   it('recommends no login to keep when none is active', () => {
     const inactive = { ...acc('p', true, daysAgo(3)), accountStatus: 'inactive' }

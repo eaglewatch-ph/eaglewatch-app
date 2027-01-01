@@ -29,6 +29,8 @@ export type AccountMeta = {
 export type ResolvedAccount = AccountMeta & {
   id: string
   isPrimary: boolean
+  /** Turned off because another login replaced it (an open employee_replaced_logins row): off on purpose, never flagged unused. */
+  replaced?: boolean
 }
 
 export type MultiLoginEmployee = {
@@ -151,7 +153,7 @@ function isUsable(a: ResolvedAccount): boolean {
  * Keep = the most recently active login among the active ones; a tie, or no activity at
  * all, keeps the active primary (else the first active login). Every other login that has never
  * been active (or not in `UNUSED_LOGIN_DAYS`+ days) is flagged; a non-keeper used within that
- * window is left alone (two phones in use is fine). When no login is active there is no
+ * window is left alone (two phones in use is fine), and so is a `replaced` one. When no login is active there is no
  * usable keeper: keepId is null and nothing is flagged.
  * Pure: `now` (ms epoch) is passed in.
  */
@@ -171,7 +173,7 @@ export function suggestLoginToKeep(accounts: ResolvedAccount[], now: number): Lo
   const keep = best && !tied ? best : primary
   const cutoff = now - UNUSED_LOGIN_DAYS * 86_400_000
   const unusedIds = accounts
-    .filter((a) => a.id !== keep.id)
+    .filter((a) => a.id !== keep.id && !a.replaced)
     .filter((a) => {
       const t = loginActivity(a)
       return t === null || t <= cutoff

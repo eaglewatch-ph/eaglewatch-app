@@ -76,7 +76,9 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   // subqueries auth.users, which authenticated cannot read) — without the
   // admin client, skip the read instead of throwing.
   type Activity = { uid: string | null; last_activity: string | null }
-  const [allProfiles, everyActivity, empData] = await Promise.all([
+  // Logins turned off because a newer one replaced them (#603, open markers): service-role-only, and read for the Active tab only.
+  type ReplacedLogin = { employee_id: string; account_id: string }
+  const [allProfiles, everyActivity, empData, replacedData] = await Promise.all([
     fetchAllRows<PageProfile>(
       // Only what the page and its client components read: every account is serialised to the browser.
       () => supabase.from('profiles').select('id, email, full_name, roles, status, created_at, guard_code_input, first_name, middle_name, last_name, suffix, contact_number, profile_form_submitted_at, office_staff_claim, admin_classifications, last_seen_at').order('created_at', { ascending: false }),
@@ -98,6 +100,17 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
           : supabase.from('employees').select('id, user_id, linked_user_ids, guard_code, first_name, last_name').or('user_id.not.is.null,linked_user_ids.neq.{}'),
       1000,
     ),
+    showActive && hasAdminClient()
+      ? fetchAllRows<ReplacedLogin>(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          () => (createAdminClient() as any).from('employee_replaced_logins').select('employee_id, account_id').is('closed_at', null),
+          1000,
+        ).catch((e): ReplacedLogin[] => {
+          // Without the markers a replaced login is listed as still off: noisy, not a reason to lose the page.
+          console.error('[admin-users] replaced logins read failed', { error: e })
+          return []
+        })
+      : Promise.resolve([]),
   ])
 
   // The match's name fields, type and tenure (no tenure for someone who has left): the reason chip and the side panel.
@@ -296,6 +309,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   // profiles. Reuses data already loaded (empData + profiles + activityMap).
   const profileById = new Map<string, PageProfile>()
   for (const p of profiles) profileById.set(p.id, p)
+  // A replaced login is off on purpose, for THAT employee: neither "Login still off" nor an unused login to remove.
+  const replaced = new Set(replacedData.map((m) => `${m.employee_id}:${m.account_id}`))
   const multiLoginRows = groupMultiLoginEmployees(
     (showActive ? employees : []) as EmployeeLinks[],
     (uid) => {
@@ -309,14 +324,14 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         accountStatus: p.status ?? null,
       }
     },
-  )
+  ).map((r) => ({ ...r, accounts: r.accounts.map((a) => (replaced.has(`${r.employeeId}:${a.id}`) ? { ...a, replaced: true } : a)) }))
 
   // Back (not a departed status) while a linked login is still off: rehire did not turn it on, so an admin has to.
   const returnedLogins: ReturnedLogin[] = (showActive ? employees : []).flatMap((e) => {
     if (!e.status || (EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(e.status)) return []
     const emails = [...new Set([e.user_id, ...(e.linked_user_ids ?? [])])].flatMap((uid) => {
       const p = uid ? profileById.get(uid) : undefined
-      return p?.status === 'inactive' ? [p.email ?? '(no email)'] : []
+      return p?.status === 'inactive' && !replaced.has(`${e.id}:${uid}`) ? [p.email ?? '(no email)'] : []
     })
     if (emails.length === 0) return []
     return [{ employeeId: e.id, name: e.full_name, guardCode: e.guard_code, status: e.status, detachmentName: e.detachment_name, emails }]

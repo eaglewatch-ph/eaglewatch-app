@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { compareNames, linkReason, tenureText } from '../match-compare'
+import { compareNames, linkReason, tenureText, usedInLastWeek } from '../match-compare'
 
 describe('compareNames', () => {
   // Letters outside a-z were dropped, so two different surnames both reduced to "ana" and got a "matches" tick on an identity check.
@@ -49,5 +49,17 @@ describe('row reason and tenure', () => {
   it('never invents a tenure', () => {
     expect(tenureText(null, '2026-12-30')).toBe('No start date on record')
     expect(tenureText('2027-01-05', '2026-12-30')).toBe('Starts Jan 5, 2027')
+  })
+})
+
+describe('usedInLastWeek', () => {
+  // Failure caught: a login used this week shown as idle (or a week-old one as in use) because the day was cut at UTC midnight, not Manila's.
+  it.each<[string, string | null, boolean]>([
+    ['the first Manila moment six days back', '2027-01-01T16:00:00Z', true],
+    ['one second earlier, the seventh day back', '2027-01-01T15:59:59Z', false],
+    ['today', '2027-01-08T01:00:00Z', true],
+    ['never recorded', null, false],
+  ])('%s', (_label, lastSeenAt, used) => {
+    expect(usedInLastWeek(lastSeenAt, '2027-01-08')).toBe(used)
   })
 })

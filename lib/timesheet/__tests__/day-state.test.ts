@@ -123,6 +123,21 @@ describe('one saved day', () => {
   })
 })
 
+describe('a saved day that was set by hand', () => {
+  // Keep writes 'kept' over whatever the day held, so how it was saved no longer says where the value came from.
+  const kept = { how: 'kept' } as const
+  const off = { kind: 'day_off', shift: null, hours: null } as const
+
+  it.each<[string, Partial<SavedDay>, 'hand' | 'checked']>([
+    ['a filled 12 kept after a typed 10 landed drop out', { ...kept, seen_record: hours(10) }, 'hand'],
+    ['a clean record day that is kept be counted', kept, 'checked'],
+    ['hours kept with no record to rest on drop out', { ...kept, seen_record: null }, 'hand'],
+    ['a day off kept with no record here be counted', { ...kept, ...off, seen_record: null }, 'checked'],
+  ])('does not let %s', (_mistake, over, by) => {
+    expect(day({ saved: saved(over) })).toMatchObject({ by })
+  })
+})
+
 describe('ordered lengths', () => {
   it.each<[number, number, number[] | null]>([
     [2, 24, [12]],

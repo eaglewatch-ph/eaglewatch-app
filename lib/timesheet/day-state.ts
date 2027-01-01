@@ -138,9 +138,23 @@ function lookAgain(i: DayInput, saved: SavedDay): DayState | null {
   return { mark: 'look_again', saved: savedValue(saved), now: valueOf(now), elsewhereChanged: saved.elsewhere_changed }
 }
 
+/**
+ * Was a saved day set by hand? Keep holds a value wherever it came from, so a kept day is by hand while it differs from the record seen at
+ * the save; with no record seen, only kept worked hours are.
+ */
+export function setByHand(saved: SavedDay): boolean {
+  if (saved.how !== 'kept') return saved.how === 'changed' || saved.how === 'filled'
+  const rec = saved.seen_record
+  if (!rec) return saved.kind === 'worked'
+  const seen: DayValue = isNonWorkingStatus(rec.status)
+    ? { kind: rec.status as OffKind, shift: null, hours: null }
+    : { kind: 'worked', shift: rec.shift, hours: recordHours(rec) }
+  return !sameValue(seen, savedValue(saved))
+}
+
 /** The saved row's own value. */
 function savedState(saved: SavedDay): DayState {
-  const by: By = saved.how === 'changed' || saved.how === 'filled' ? 'hand' : 'checked'
+  const by: By = setByHand(saved) ? 'hand' : 'checked'
   if (saved.kind === 'worked') return { mark: 'count', hours: Number(saved.hours), shift: saved.shift as Shift, by }
   if (saved.kind === 'other_store') return { mark: 'elsewhere' }
   return { mark: 'off', why: saved.kind, by, elsewhere: false }

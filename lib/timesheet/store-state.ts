@@ -12,7 +12,7 @@ import { shiftWindowIfPost, storeDutyOnDate, type DutyDetachment } from '@/lib/d
 import { dtrEntryHours, isNonWorkingStatus } from '@/lib/dtr/hours'
 import type { IdofEntry } from '@/types/master-lists'
 import { END_GRACE_MINUTES, ORDER_LENGTHS } from './config'
-import { dayState, orderedLengths, type DayState } from './day-state'
+import { dayState, orderedLengths, setByHand, type DayState } from './day-state'
 import { halfDates } from './half-month'
 import type { OpenRequest, Orders, Period, Rec, RosterSpan, SavedDay, Shift, StoreFacts, StoreRead, StoreRow } from './types'
 
@@ -412,7 +412,7 @@ function readCounts(facts: StoreFacts, lines: Line[], items: OpenItem[]): StoreC
     missing: marks.filter((m) => m === 'missing').length,
     decide: marks.filter((m) => m === 'decide' || m === 'half' || m === 'look_again').length,
     silentGuards: facts.silent.filter((s) => !s.sounded_now && onLines.has(s.guard_id)).length,
-    handDays: facts.days.filter((d) => d.how === 'changed' || d.how === 'filled').length,
+    handDays: facts.days.filter(setByHand).length,
     roundedDays: facts.days.filter((d) => d.how === 'rounded').length,
     waiting: items.filter((i) => i.kind === 'waiting').length,
   }

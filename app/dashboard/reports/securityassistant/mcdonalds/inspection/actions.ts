@@ -17,6 +17,7 @@ import { todayPHT } from '@/lib/datetime/pht'
 import { readVisitFields, checkNewVisit, checkDmcOpenDetailed, checkEditVisit, visitDbErrorMessage, MSG_PERIOD_CHECK_FAILED, MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, MSG_CLIENT_NOT_SET_UP, MSG_STORE_NOT_OURS_MCDO, spInspectionClient, storeClientDbErrorMessage, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES } from '@/lib/sa-inspections/visit-fields'
 import { DMC_RETRY_AFTER_SECS } from '@/lib/sa-inspections/det-actions'
 import { INSPECTION_LIST_PATH } from '@/lib/soundoff/soundoff-inspection-routes'
+import { mediaPath } from '@/lib/storage/media-ref'
 
 const LIST_PATH = INSPECTION_LIST_PATH.mcdo
 
@@ -128,7 +129,7 @@ async function uploadPhoto(supabase: Awaited<ReturnType<typeof createClient>>, u
   const path = `sa-inspections-sp/${userId}/${Date.now()}.${safeExtension(file, 'jpg')}`
   const { error } = await supabase.storage.from('photos').upload(path, file, { contentType: file.type })
   if (error) return { url: null, error: error.message }
-  return { url: supabase.storage.from('photos').getPublicUrl(path).data.publicUrl, error: null }
+  return { url: mediaPath({ bucket: 'photos', key: path }), error: null }
 }
 
 export async function submitSAInspectionSP(

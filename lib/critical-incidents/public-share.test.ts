@@ -83,8 +83,8 @@ describe('minimizeCiForPublic — security gate', () => {
     expect(out.client_name).toBe('StoreClient')
     expect(out.location_name).toBe('Store A')
   })
-  it('photoHref builds the public bucket URL and passes absolutes through', () => {
-    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('a/b.jpg'))).toBe('https://x.supabase.co/storage/v1/object/public/photos/a/b.jpg')
+  it('photoHref builds the app link and passes absolutes through', () => {
+    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('a/b.jpg'))).toBe('/media/photos/a/b.jpg')
     expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('https://cdn/x.jpg'))).toBe('https://cdn/x.jpg')
   })
   it('empty/missing photo & video arrays become []', () => {

@@ -66,7 +66,7 @@ describe('uploadWithProgress', () => {
     expect(FakeXHR.last.url).toBe('https://proj.supabase.co/storage/v1/object/photos/uir/u1/x.jpg')
     expect(FakeXHR.last.headers['authorization']).toBe('Bearer tok-123')
     expect(FakeXHR.last.headers['apikey']).toBe('anon-key')
-    expect(res).toEqual({ ok: true, url: expect.stringContaining('/public/photos/uir/u1/x.jpg') })
+    expect(res).toEqual({ ok: true, url: '/media/photos/uir/u1/x.jpg' })
   })
 
   it('reports progress fractions', async () => {

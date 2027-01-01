@@ -39,6 +39,7 @@ import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { loadSaTimelineAround, timelineWithin } from './timeline'
 import { minutesSinceStart } from '@/lib/soundoff/micro-shift'
 import { isAdminRole, activeRolesOf } from '@/lib/roles'
+import { mediaPath } from '@/lib/storage/media-ref'
 
 type SubmitSAResult = {
   error?: string
@@ -216,8 +217,8 @@ export async function submitSASoundoff(
   const lng = formData.get('longitude') as string
   const cities = formData.getAll('cities') as string[]
 
-  // Resolve photo — eager uploader sends a public URL in photo_url; fall back
-  // to a server-side File upload for legacy callers (also produces a public URL).
+  // Resolve photo — eager uploader sends a photo link in photo_url; fall back
+  // to a server-side File upload for legacy callers (also produces a photo link).
   let photoUrl: string | null = (formData.get('photo_url') as string)?.trim() || null
   if (!photoUrl) {
     const photoFile = formData.get('photo') as File | null
@@ -228,7 +229,7 @@ export async function submitSASoundoff(
         .from('photos')
         .upload(path, photoFile, { contentType: photoFile.type || 'image/jpeg' })
       if (uploadError) return { error: `Photo upload failed: ${uploadError.message}` }
-      photoUrl = supabase.storage.from('photos').getPublicUrl(path).data.publicUrl
+      photoUrl = mediaPath({ bucket: 'photos', key: path })
     }
   }
   if (status === 'on_duty' && !photoUrl) {

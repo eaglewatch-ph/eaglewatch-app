@@ -1,6 +1,6 @@
 'use client'
 
-// Browser-direct upload to a PUBLIC Supabase Storage bucket WITH progress.
+// Browser-direct upload to a Supabase Storage bucket WITH progress.
 // supabase-js `.upload()` uses fetch, which gives no upload-progress events;
 // this replicates the same POST it makes (raw file body, x-upsert:false,
 // content-type = contentTypeFor(file)) over XMLHttpRequest so `upload.onprogress` fires.
@@ -22,9 +22,11 @@ import {
 import { VIDEO_BAD_TYPE_MESSAGE } from '@/lib/storage/video-bucket-limits'
 import { uploadThumbBestEffort } from '@/lib/storage/make-thumbnail'
 import { MOVEMENT_DOCUMENTS_BUCKET, privateRef } from '@/lib/movements/attachment-ref'
+import { mediaPath } from '@/lib/storage/media-ref'
 
 export type XhrUploadResult =
-  // `url` is the public URL of a public bucket, or the stored reference `movement-documents/<path>` of the private one (never a URL).
+  // `url` is the app's own link for photos / videos, the public URL for client-logos, or the stored reference
+  // `movement-documents/<path>` of that private bucket (never a URL).
   | { ok: true; url: string }
   // `rejected` is set when storage refused the file for its size or type: the
   // same file will never succeed, so a retry loop (offline queue) must stop.
@@ -233,7 +235,9 @@ export async function uploadWithProgress(file: File, opts: XhrUploadOpts): Promi
       if (xhr.status >= 200 && xhr.status < 300) {
         const url = opts.bucket === MOVEMENT_DOCUMENTS_BUCKET
           ? privateRef(opts.path)
-          : supabase.storage.from(opts.bucket).getPublicUrl(opts.path).data.publicUrl
+          : opts.bucket === 'client-logos'
+            ? supabase.storage.from('client-logos').getPublicUrl(opts.path).data.publicUrl
+            : mediaPath({ bucket: opts.bucket, key: opts.path })
         // Photo thumbnail (part B): after the original is stored, off the result path. This is the one transport the eager uploader AND the
         // offline queue replay share, so both get thumbnails. uploadThumbBestEffort refuses every bucket/key that gets none and never rejects.
         if (opts.bucket === 'photos') void uploadThumbBestEffort(file, opts.bucket, opts.path, { token })

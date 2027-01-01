@@ -159,7 +159,8 @@ function StoreRowCard({ store, half, openId, onOpen, ownLines, stale }: StoreLis
   return (
     <li className={cn('space-y-2 rounded-lg border bg-card', work ? 'p-4' : 'px-4 py-2')}>
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="min-w-0 flex-1 break-words text-base font-semibold">{store.name}</h3>
+        {/* Its own line on a phone: beside the chip and the button a name broke letter by letter. */}
+        <h3 className="w-full min-w-0 break-words text-base font-semibold sm:w-auto sm:flex-1">{store.name}</h3>
         {summary && (
           <StatusChip tone={TONES[summary.status]} icon="attention">{STATUS_LABELS[summary.status]}</StatusChip>
         )}

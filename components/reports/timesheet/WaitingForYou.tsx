@@ -9,8 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { formatShortDatePHT } from '@/lib/datetime/pht'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
-import { HOUR_STEP, MAX_HOURS, MIN_HOURS } from '@/lib/timesheet/config'
-import type { Shift } from '@/lib/timesheet/types'
+import { HOUR_STEP, KNOWN_BY_LABELS, MAX_HOURS, MIN_HOURS } from '@/lib/timesheet/config'
+import type { KnownBy, Shift } from '@/lib/timesheet/types'
 import type { FullView, ViewDay, ViewRequest } from '@/lib/timesheet/view'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { dayLook } from './DayCell'
@@ -33,6 +33,7 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
   const [typed, setHours] = useState('')
   const [pickedShift, setShift] = useState('')
   const [reason, setReason] = useState('')
+  const [knownBy, setKnownBy] = useState('')
   const [note, setNote] = useState('')
 
   useEffect(() => {
@@ -58,7 +59,10 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
   const row = view.shifts.find((s) => s.date === q.date && s.shift === q.shift)
   const numbers = { guards: row?.taken ?? 0, hours: Math.round(((row?.claimed ?? 0) + (row?.waiting ?? 0)) * 100) / 100 }
   const waiting = view.lines.flatMap((l) => l.days.flatMap((d, i) => {
-    const its = q.kind === 'over_order' ? view.dates[i] === q.date : l.guardId === guard && (!q.date || view.dates[i] === q.date)
+    // An approval or a refusal changes only the days that carry its need: the shift's, or this guard's fills.
+    const its = q.kind === 'over_order' ? view.dates[i] === q.date && d.waitsFor?.shift === q.shift && !!d.waitsFor?.needs.includes('over_order')
+      : q.kind === 'repeat_fill' ? l.guardId === guard && !!d.waitsFor?.needs.includes('repeat_fill')
+      : l.guardId === guard && (!q.date || view.dates[i] === q.date)
     return d.mark === 'waiting' && its ? [`${nameOf(view, l.guardId)}, ${formatShortDatePHT(view.dates[i])}${d.held === undefined ? '' : `: ${d.held} hours`}`] : []
   }))
 
@@ -72,19 +76,25 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
   const lengths = (asked ? view : other?.view)?.shifts.find((s) => s.date === q.date && s.shift === shift)?.lengths
   /** As on the day itself: hours that are not an ordered length need a reason, and so does a shift they put above its order. */
   const needsReason = (!!typed && !lengths?.includes(hours)) || !!press.error?.startsWith('Pick a reason')
-  const noteNeeded = reason === 'other'
+  /** A day sent up with nothing behind it: as on the day itself, somebody has to say how the guard is known to have worked. */
+  const asks = q.kind === 'sent_up' && !!here?.unbacked
+  const noteNeeded = reason === 'other' || knownBy === 'other'
   const hoursOk = hours >= MIN_HOURS && hours <= MAX_HOURS && Number.isInteger(hours / HOUR_STEP) && !!shift &&
-    (!needsReason || !!reason) && (!noteNeeded || !!note.trim())
+    (!needsReason || !!reason) && (!asks || !!knownBy) && (!noteNeeded || !!note.trim())
   /** Both stores must be on screen before an answer that decides hours. */
   const loading = q.kind === 'two_stores' && !!otherId && !other
+  /** No day at the store where "here" would put the hours: only the other store can be answered. Unread, it is offered as before. */
+  const noHome = q.kind === 'two_stores' && !!(asked ? view : other?.view) && (!homeDay || homeDay.mark === 'blank')
 
   const send = (code: Code, withDay = false) => {
     const shown: Record<string, { version: number | null; value: string }> = {}
-    if (here) shown[view.id] = shownOf(here)
-    if (there && otherId) shown[otherId] = shownOf(there)
+    // A blank day is not one the server reads: sending it as shown gets the answer refused.
+    if (here && here.mark !== 'blank') shown[view.id] = shownOf(here)
+    if (there && there.mark !== 'blank' && otherId) shown[otherId] = shownOf(there)
     const day = withDay && guard && q.date && shift
       ? {
           guardId: guard, date: q.date, choice: 'hours' as const, hours, shift, reason: asReason(reason), note: note || undefined,
+          knownBy: asks ? (knownBy as KnownBy) : undefined,
           shown: homeDay ? shownOf(homeDay) : { version: null, value: '' },
         }
       : undefined
@@ -106,14 +116,15 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
         <span className="block font-medium">Hours worked</span>
         <Input className={TAP_ALWAYS} type="number" step={HOUR_STEP} min={MIN_HOURS} max={MAX_HOURS} value={typed} onChange={(e) => setHours(e.target.value)} />
       </label>
-      {(needsReason || reason) && (
-        <>
-          <ReasonSelect value={reason} onChange={setReason} />
-          <label className="block space-y-1">
-            <span className="block font-medium">Note{noteNeeded ? '' : ' (optional)'}</span>
-            <Input className={TAP_ALWAYS} maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
-        </>
+      {asks && (
+        <Select label="How do you know this guard worked?" value={knownBy} options={Object.entries(KNOWN_BY_LABELS)} onChange={setKnownBy} />
+      )}
+      {(needsReason || reason) && <ReasonSelect value={reason} onChange={setReason} />}
+      {(needsReason || reason || knownBy === 'other') && (
+        <label className="block space-y-1">
+          <span className="block font-medium">Note{noteNeeded ? '' : ' (optional)'}</span>
+          <Input className={TAP_ALWAYS} maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
       )}
     </>
   )
@@ -161,9 +172,9 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
               </>
             ) : (
               <>
-                {hoursFields}
+                {!noHome && hoursFields}
                 <div className="flex flex-wrap gap-2">
-                  {button(`Worked at ${homeName}`, () => send('here', true), loading || !hoursOk)}
+                  {!noHome && button(`Worked at ${homeName}`, () => send('here', true), loading || !hoursOk)}
                   {button(`Worked at ${awayName}`, () => send('there'), loading)}
                 </div>
               </>

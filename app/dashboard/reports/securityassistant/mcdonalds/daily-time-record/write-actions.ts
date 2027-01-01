@@ -30,6 +30,8 @@ type Painted<T = unknown> = Result<T & { store: StoreView | null }>
 export type AnswerCode = 'approve' | 'refuse' | 'hold' | 'here' | 'there' | 'done' | 'gone'
 export type EmptyPostsInput = {
   date: string; shift: Shift; posts: number; reason?: ReasonCode | null; note?: string | null; shown: ShiftShown
+  /** When the "post was empty" answer on the page was saved; null: the page showed none. */
+  shownEmpty: string | null
 }
 export type NoOrderInput = { ds: number | null; ns: number | null; reason?: string | null; print: string }
 export type AddGuardInput = { guardId: string; from: string; to: string }
@@ -227,8 +229,9 @@ export const setEmptyPosts = withRateLimit(
     const gate = await gatedWriter()
     if ('error' in gate) return gate
     if (!isStoreHalf(detachmentId, halfStart) || !input || !inHalf(halfStart, input.date) || !isShift(input.shift)) return { error: RELOAD }
-    const { date, shift, posts, shown } = input
+    const { date, shift, posts, shown, shownEmpty } = input
     if (!Number.isInteger(posts) || posts < 0 || posts > 100 || !isShiftShown(shown)) return { error: RELOAD }
+    if (shownEmpty !== null && typeof shownEmpty !== 'string') return { error: RELOAD }
     if (!optional(input.reason, isReason) || !isNote(input.note)) return { error: RELOAD }
     const reason = posts ? (input.reason ?? null) : null
     const note = (posts && input.note?.trim()) || null
@@ -238,7 +241,9 @@ export const setEmptyPosts = withRateLimit(
     const out = await press(async () => {
       const at = await readOne(gate.actor, detachmentId, halfStart)
       if (!at) return { error: CANNOT_CHANGE }
-      if (!sameShift(shiftShown(at.state, date, shift), shown)) return { error: SHIFT_CHANGED }
+      // The shift's numbers do not move with this answer, so somebody else's is told apart by when it was saved.
+      const emptyNow = at.state.shifts.find((s) => s.date === date && s.shift === shift)?.emptySavedAt ?? null
+      if (!sameShift(shiftShown(at.state, date, shift), shown) || emptyNow !== shownEmpty) return { error: SHIFT_CHANGED }
       return call('timesheet_set_empty_posts', {
         p_actor: gate.actor, p_detachment: detachmentId, p_half_start: halfStart, p_stamp: at.read.stamp, p_work_date: date,
         p_shift: shift, p_posts: posts, p_reason: reason, p_note: note,

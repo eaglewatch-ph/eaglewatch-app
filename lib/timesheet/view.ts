@@ -7,10 +7,10 @@ import type { DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import { isNoonPhtAnchor } from '@/lib/datetime/pht'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { changedSinceCopy } from './copy'
-import { clockHours, recordHours, setByHand, shownValue, type DayState, type DayValue } from './day-state'
+import { clockHours, recordHours, restsOnNothing, setByHand, shownValue, type DayState, type DayValue } from './day-state'
 import { printOf, type Line, type OpenItem, type ShiftState, type StoreCounts, type StoreState, type StoreStatus } from './store-state'
 import type {
-  DayKind, HistoryRow, How, KnownBy, Numeric, OffKind, OpenRequest, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead,
+  DayKind, DayNeed, HistoryRow, How, KnownBy, Numeric, OffKind, OpenRequest, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead,
 } from './types'
 
 /** A day as the browser gets it. A waiting day also carries the hours that wait: saved, or on record at this store. */
@@ -19,6 +19,10 @@ export type ViewDay = DayState & {
   /** The saved row's version, null when nobody saved the day; and what the day says (`shownValue`). A covering SA gets neither. */
   version?: number | null
   value?: string
+  /** Worked hours here would rest on nothing (`restsOnNothing`): the page asks how the guard is known to have worked. */
+  unbacked?: true
+  /** A waiting day: what its saved row waits for, and on which shift. */
+  waitsFor?: { needs: DayNeed[]; shift: Shift | null }
   /** The day's other half waits for head office at another store: the waiting mark, and no button. */
   waitsElsewhere?: true
 }
@@ -132,18 +136,29 @@ const withHeld = (read: StoreRead, dates: string[], line: Line): ViewLine => ({
   }),
 })
 
-/** What a press sends back as `shown`, for the days of a viewer who may write, and the days that wait at another store. */
+/**
+ * For the days of a viewer who may write: what a press sends back as `shown`, whether worked hours would rest on nothing, what a waiting
+ * saved day waits for, and the days that wait at another store.
+ */
 function shownDays(read: StoreRead, dates: string[], line: ViewLine): ViewLine {
-  const versions = new Map(read.facts.days.filter((d) => d.guard_id === line.guardId).map((d) => [d.work_date, d.version]))
+  const mine = <T extends { guard_id: string }>(rows: T[]) => rows.filter((r) => r.guard_id === line.guardId)
+  const saved = new Map(mine(read.facts.days).map((d) => [d.work_date, d]))
+  const records = new Map(mine(read.facts.records).map((r) => [r.work_date, r]))
+  const elsewhere = mine(read.facts.elsewhere)
   const waits = new Set(read.here_waits?.filter((w) => w.guard_id === line.guardId).map((w) => w.work_date))
   return {
     ...line,
-    days: line.days.map((day, i) => ({
-      ...day,
-      version: versions.get(dates[i]) ?? null,
-      value: shownValue(day),
-      ...(waits.has(dates[i]) ? { waitsElsewhere: true as const } : {}),
-    })),
+    days: line.days.map((day, i) => {
+      const row = saved.get(dates[i])
+      return {
+        ...day,
+        version: row?.version ?? null,
+        value: shownValue(day),
+        ...(restsOnNothing(records.get(dates[i]), row, elsewhere.filter((e) => e.work_date === dates[i])) ? { unbacked: true as const } : {}),
+        ...(day.mark === 'waiting' && row?.needs.length ? { waitsFor: { needs: row.needs, shift: row.shift } } : {}),
+        ...(waits.has(dates[i]) ? { waitsElsewhere: true as const } : {}),
+      }
+    }),
   }
 }
 
@@ -199,8 +214,9 @@ function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<View
   return {
     other: { id, store, hours: hours == null ? null : Number(hours) },
     asked,
+    // The read looks at other stores only for guards on this store's list: off it, no claim shown does not mean none.
     claimGone: asked
-      ? !claims.length
+      ? !claims.length && facts.roster.some((s) => s.guard_id === q.guard_id)
       : !!q.detachment_id && !claimedHere && !claims.some((e) => e.detachment_id !== q.detachment_id),
   }
 }

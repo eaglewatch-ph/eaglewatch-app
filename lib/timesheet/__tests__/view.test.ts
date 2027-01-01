@@ -220,6 +220,27 @@ describe('toView: what the settle and copy screens need', () => {
       other: { id: null, store: null, hours: null }, claimGone: false,
     })
     expect(full(read({ ...facts, elsewhere: [] })).requests[0].claimGone).toBe(true)
+    // A guard off this store's list: the read looks at no other store for them, so nothing says the claim is gone.
+    expect(full(read({ ...facts, roster: [], elsewhere: [] })).requests[0].claimGone).toBe(false)
+  })
+
+  // Catches: a form that does not ask what the save refuses without, or a card listing a day its answer leaves alone.
+  it('marks the days that rest on nothing and what a waiting day waits for, and gives a covering SA neither', () => {
+    const up = (guard_id: string) => ask({ id: `q-${guard_id}`, kind: 'sent_up', guard_id, other_detachment_id: null })
+    const facts = {
+      roster: ['g1', 'g2', 'g3', 'g4'].map((g) => span(g, D, D)),
+      records: [{ ...rec('g2'), status: 'day_off' }, rec('g3')],
+      days: [
+        day({ guard_id: 'g3', needs: ['over_order'], seen_record: rec('g3') }),
+        day({ guard_id: 'g4', kind: 'day_off', shift: null, hours: null, seen_record: null }),
+      ],
+      requests: [up('g1'), up('g2')],
+    }
+    const days = Object.fromEntries(full(read(facts)).lines.map((l) => [l.guardId, l.days[0]]))
+    expect(['g1', 'g2', 'g3', 'g4'].filter((g) => 'unbacked' in days[g])).toEqual(['g1', 'g4'])
+    expect(days.g3).toMatchObject({ waitsFor: { needs: ['over_order'], shift: 'DS' } })
+    const cover = JSON.stringify(view(read(facts, { level: 'cover', can_write: false, stamp: null })))
+    for (const key of ['unbacked', 'waitsFor', 'needs']) expect(cover).not.toContain(key)
   })
 
   it('does not offer a check or a button on a day whose other half waits at another store', () => {

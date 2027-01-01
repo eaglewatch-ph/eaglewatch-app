@@ -5,7 +5,7 @@
 // what the database refuses.
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { HOUR_STEP, KNOWN_BY_LABELS, MAX_HOURS, MIN_HOURS, ORDER_LENGTHS, REASON_LABELS } from './config'
-import { recordHours, type DayValue } from './day-state'
+import { recordHours, restsOnNothing, type DayValue } from './day-state'
 import { approvedOn, type StoreState } from './store-state'
 import type { DayKind, How, KnownBy, OffKind, Orders, ReasonCode, Rec, Shift, StoreRead } from './types'
 import { toView, type ViewDay } from './view'
@@ -220,10 +220,12 @@ function draftDay(state: StoreState, read: StoreRead, view: ReturnType<typeof to
     : 'changed'
   // A day that stays as it is keeps why, how it was known and the note.
   const kept = how === 'kept' ? saved : null
-  const knownBy = i.knownBy ?? kept?.known_by ?? null
+  // Hours saved with no record behind them keep how they were known while they stay hours, and the note that "other" needs.
+  const byHand = !record && saved?.kind === 'worked' && value.kind === 'worked' ? saved : null
+  const knownBy = i.knownBy ?? kept?.known_by ?? byHand?.known_by ?? null
   const reason = i.reason ?? kept?.reason ?? null
-  const note = i.note?.trim() || kept?.note || null
-  if (how === 'filled' && value.kind === 'worked' && !knownBy) return { error: 'Say how you know this guard worked.' }
+  const note = i.note?.trim() || kept?.note || (!i.knownBy && byHand?.known_by === 'other' ? byHand.note : null)
+  if (value.kind === 'worked' && !knownBy && restsOnNothing(record, saved, elsewhere)) return { error: 'Say how you know this guard worked.' }
   if ((reason === 'other' || knownBy === 'other') && !note) return { error: 'Write it down in the note.' }
 
   const counted = saved?.kind === 'worked' && saved.shift && !saved.needs.length ? { shift: saved.shift, hours: Number(saved.hours) } : null
@@ -289,6 +291,7 @@ export function buildDays(
       limitPosts: row?.limitPosts ?? 0,
       limitHours: row ? row.limitHours : 0,
       lengths: row ? row.lengths : [...ORDER_LENGTHS],
+      dutyOver: !!row?.dutyOver,
     }
   }
 
@@ -326,7 +329,8 @@ export function buildDays(
       const short = SHIFTS.some((k) => {
         const s = shiftAfter(date, k)
         const empty = read.facts.empty_posts.find((p) => p.work_date === date && p.shift === k)?.posts ?? 0
-        return s.orderedPosts - s.after.guards - empty > 0
+        // As on the page: a shift is not short before its duty is over.
+        return s.dutyOver && s.orderedPosts - s.after.guards - empty > 0
       })
       if (short) return { error: 'A shift is short that day. Fill it, or say the post was empty, before marking anyone off.' }
     }

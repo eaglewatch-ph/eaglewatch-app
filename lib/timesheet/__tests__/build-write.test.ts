@@ -3,7 +3,7 @@
 // person's data.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  addGuard, answer, checkStores, saveDays, takeBack,
+  addGuard, answer, checkStores, saveDays, setEmptyPosts, takeBack,
 } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions'
 import { buildCheck, buildDays, type DayIntent } from '../build-write'
 import { halfDates } from '../half-month'
@@ -199,10 +199,44 @@ describe('buildDays: what does not fit', () => {
     ])
   })
 
+  it('takes an off day in the evening while the night post is not on duty yet', () => {
+    const night = { ...idof(0), ...Object.fromEntries(WEEK.map((d) => [`${d}_ns_count`, 1])) } as DutyIdof
+    const r = read([G1, G2], { idofs: [idof(1), night], records: [rec(G1)] })
+    const state = storeState(r, `${D}T22:00:00+08:00`)
+    const view = toView(r, state)
+    const day = view.lines.find((l) => l.guardId === G2)!.days[view.dates.indexOf(D)]
+    const off: DayIntent = { guardId: G2, date: D, choice: 'off', shown: { version: day.version!, value: day.value! } }
+    expect(buildDays(state, r, [off])).toMatchObject({ days: [{ guard_id: G2, kind: 'day_off' }] })
+  })
+
+  it('refuses a rounded day whose relief report changed since the page showed it', () => {
+    const at = (arrived: boolean) =>
+      read([G1], { records: [rec(G1, 12.5)], relief: [{ guard_id: G1, work_date: D, arrived, reason: null }] })
+    expect(refusal(at(false), [press(at(true), G1, { choice: 'ordered' })])).toMatch(/changed since you opened it/)
+  })
+
   it('refuses a day that no longer says what the page showed, and says the new value', () => {
     const before = read([G1], { records: [rec(G1, 12)] })
     const now = read([G1], { records: [rec(G1, 10)] })
     expect(refusal(now, [press(before, G1)])).toBe('This day changed since you opened it. It now says 10.')
+  })
+})
+
+describe('buildDays: hours with nothing behind them say how the guard is known to have worked', () => {
+  it('asks when a saved day off is changed into hours', () => {
+    const off = saved(rec(G2), { kind: 'day_off', shift: null, hours: null, how: 'filled', reason: null, seen_record: null })
+    const r = read([G1, G2], { idofs: [idof(2)], records: [rec(G1)], days: [off] })
+    const change = press(r, G2, { choice: 'ordered', shift: 'DS', hours: 12 })
+    expect(refusal(r, [change])).toBe('Say how you know this guard worked.')
+    expect(built(r, [{ ...change, knownBy: 'visited' }]).days).toMatchObject([{ how: 'changed', known_by: 'visited' }])
+  })
+
+  it('does not wipe how it was known when the hours of a filled day are changed', () => {
+    const filled = saved(rec(G1), { how: 'filled', reason: null, known_by: 'other', note: 'Synthetic call log', seen_record: null })
+    const r = read([G1], { days: [filled] })
+    expect(built(r, [press(r, G1, { choice: 'hours', hours: 11, reason: 'left_early' })]).days).toMatchObject([
+      { hours: 11, how: 'changed', known_by: 'other', note: 'Synthetic call log' },
+    ])
   })
 })
 
@@ -327,6 +361,28 @@ describe('takeBack', () => {
     replies = [ok()]
     expect(await takeBack(REQUEST)).toEqual({ ok: true, data: null })
     expect(db.rpc.mock.calls).toEqual([['timesheet_take_back', { p_actor: ACTOR, p_request: REQUEST }]])
+  })
+})
+
+describe('setEmptyPosts', () => {
+  const savedAt = '2026-12-03T08:00:00+00:00'
+  const empty = { work_date: D, shift: 'DS' as const, posts: 1, reason: 'no_reliever' as const, note: null, saved_by: 'u1', saved_at: savedAt, version: 1 }
+  const send = (shownEmpty: string | null) =>
+    setEmptyPosts(STORE, HALF, { date: D, shift: 'DS', posts: 1, reason: 'store_closed', shown: { guards: 1, hours: 12 }, shownEmpty })
+
+  it.each([
+    ['none was shown', null],
+    ['an earlier one was shown, removed and written again since', '2026-12-02T08:00:00+00:00'],
+  ])("does not overwrite another person's answer: %s", async (_name, shownEmpty) => {
+    reads = { [STORE]: read([G1], { idofs: [idof(2)], records: [rec(G1)], empty_posts: [empty] }) }
+    expect(await send(shownEmpty)).toEqual({ error: 'This shift changed while you were looking. Look at it again.' })
+    expect(writes()).toEqual([])
+  })
+
+  it('writes over the answer the page showed', async () => {
+    reads = { [STORE]: read([G1], { idofs: [idof(2)], records: [rec(G1)], empty_posts: [empty] }) }
+    expect(await send(savedAt)).toMatchObject({ ok: true })
+    expect(writes().map(([fn]) => fn)).toEqual(['timesheet_set_empty_posts'])
   })
 })
 

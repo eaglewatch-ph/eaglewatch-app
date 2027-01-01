@@ -5,11 +5,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { storeState } from '@/lib/timesheet/store-state'
 import type { DutyIdof, Rec, StoreRead } from '@/lib/timesheet/types'
 import { toView, type FullView } from '@/lib/timesheet/view'
+import AddGuard from '../AddGuard'
 import FillBox from '../FillBox'
 import NoOrder from '../NoOrder'
 import RoundedList from '../RoundedList'
 
 const actions = vi.hoisted(() => ({ saveDays: vi.fn(), undoBatch: vi.fn(), setNoOrder: vi.fn() }))
+vi.mock('@/components/pickers/EmployeePicker', () => ({
+  default: ({ onChange }: { onChange: (e: { id: string }) => void }) => <button onClick={() => onChange({ id: 'g9' })}>Pick Synthetic Guard</button>,
+}))
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions', () => ({
   saveDays: actions.saveDays, undoBatch: actions.undoBatch, setNoOrder: actions.setNoOrder,
 }))
@@ -101,6 +105,20 @@ describe('filling a short shift', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
     await screen.findByText('Undone.')
     expect(actions.undoBatch).toHaveBeenCalledWith('s1', D, actions.saveDays.mock.calls[0][2])
+  })
+})
+
+describe('add guard', () => {
+  // Catches: the box reopens blank and "Add to this store" still adds the guard picked before it was closed.
+  it('forgets the picked guard when the box closes', () => {
+    render(<AddGuard view={view()} onStore={vi.fn()} />)
+    const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'Add guard' }))
+    toggle()
+    fireEvent.click(screen.getByRole('button', { name: 'Pick Synthetic Guard' }))
+    expect(screen.getByRole('button', { name: 'Add to this store' })).toBeEnabled()
+    toggle()
+    toggle()
+    expect(screen.getByRole('button', { name: 'Add to this store' })).toBeDisabled()
   })
 })
 

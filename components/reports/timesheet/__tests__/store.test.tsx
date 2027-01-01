@@ -244,7 +244,7 @@ describe('an opened day', () => {
       data: {
         soundoffIds: { start: null, end: null, dayOff: null },
         detail: { record: null, orders: [], relief: null, set: null, elsewhere: [] },
-        history: [], day: { mark: 'missing', version: null, value: '' }, requests: [], unclear: false,
+        history: [], day: { mark: 'missing', version: null, value: '', unbacked: true }, requests: [], unclear: false,
       },
     })
     open()
@@ -252,6 +252,80 @@ describe('an opened day', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByRole('combobox', { name: 'How do you know this guard worked?' })
     expect(within(panel).queryAllByRole('button', { name: 'Send to the head SA' })).toHaveLength(count)
+  })
+})
+
+describe('an opened day: what it offers', () => {
+  const reply = (day: unknown, elsewhere: unknown[] = []) => ({
+    ok: true,
+    data: {
+      soundoffIds: { start: null, end: null, dayOff: null },
+      detail: { record: null, orders: [], relief: null, set: null, elsewhere },
+      history: [], day, requests: [], unclear: false,
+    },
+  })
+  const openCell = async (cell: RegExp) => {
+    open()
+    const row = await screen.findByRole('row', { name: /Alpha Guard/ })
+    fireEvent.click(within(row).getByRole('button', { name: cell }))
+    return screen.findByRole('dialog')
+  }
+
+  // Failure caught: a saved day off is turned into paid hours with nothing behind them and no word of how anybody knows.
+  it('asks how the guard is known to have worked before a saved day off becomes hours', async () => {
+    const off: SavedDay = {
+      guard_id: 'g1', work_date: '2026-12-02', kind: 'day_off', shift: null, hours: null, how: 'filled', reason: null, known_by: null, note: null,
+      needs: [], version: 1, saved_by: 'u1', saved_at: `${D}T20:00:00+08:00`, seen_record: null, seen_elsewhere: [], moved: false,
+      elsewhere_changed: false,
+    }
+    const data = view({ days: [off] })
+    actions.openStore.mockResolvedValue({ ok: true, data })
+    actions.openDay.mockResolvedValue(reply(data.lines[0].days[1]))
+    const panel = await openCell(/Dec 2:/)
+    const twelve = await within(panel).findByRole('button', { name: '12 hours' })
+    expect(twelve).toBeDisabled()
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'How do you know this guard worked?' }), { target: { value: 'visited' } })
+    expect(twelve).toBeEnabled()
+  })
+
+  // Failure caught: another store claims a saved day and the page offers a Keep that is always refused and no way to ask where the guard worked.
+  it.each([
+    ['another store claims saved hours', 'worked', true, 'open', 0, 1],
+    ['the claim is gone', 'worked', false, 'open', 1, 0],
+    ['another store claims a saved day off', 'day_off', true, 'open', 1, 1],
+    ['the store is checked', 'worked', true, 'checked', 0, 0],
+  ] as const)('when %s', async (_name, kind, claimed, status, keeps, asks) => {
+    const period = { status, checked_by: 'u1', checked_at: `${D}T20:00:00+08:00` }
+    actions.openStore.mockResolvedValue({ ok: true, data: view({ period }) })
+    const saved = { kind, shift: kind === 'worked' ? 'DS' : null, hours: kind === 'worked' ? 12 : null }
+    actions.openDay.mockResolvedValue(reply(
+      { mark: 'look_again', saved, now: null, elsewhereChanged: true, version: 1, value: 'v' },
+      claimed ? [{ kind: 'worked', store: null }] : [],
+    ))
+    const panel = await openCell(/Dec 1:/)
+    await within(panel).findByText(/changed since you saved this day/)
+    expect(within(panel).queryAllByRole('button', { name: 'Keep' })).toHaveLength(keeps)
+    expect(within(panel).queryAllByRole('button', { name: 'This guard worked here' })).toHaveLength(asks)
+    expect(within(panel).queryAllByText('This store is checked. Open it again to change it.')).toHaveLength(status === 'checked' ? 1 : 0)
+  })
+
+  // Failure caught: a shift short of its man-hours asks for a reason, and no day of it has one to pick without typing wrong hours first.
+  it('has a reason to give on a day of a shift that is short of its hours, and sends it', async () => {
+    const ten = (guard_id: string): Rec => ({ ...record, guard_id, hours_rendered: 10, hours_worked: 10, time_out: `${D}T17:00:00+08:00` })
+    const data = view(
+      {
+        idofs: [ORDER, { ...ORDER, hours_per_day: 10 }], records: [ten('g1'), ten('g2')],
+        roster: ['g1', 'g2'].map((guard_id) => ({ guard_id, from_date: D, to_date: D, via: 'assigned' as const })),
+      },
+      { names: { g1: 'Alpha Guard', g2: 'Bravo Guard' } },
+    )
+    actions.openStore.mockResolvedValue({ ok: true, data })
+    actions.openDay.mockResolvedValue(reply(data.lines[0].days[0]))
+    actions.saveDays.mockReturnValue(new Promise(() => {}))
+    const panel = await openCell(/Dec 1:/)
+    fireEvent.change(await within(panel).findByRole('combobox', { name: 'Reason' }), { target: { value: 'left_early' } })
+    fireEvent.click(within(panel).getByRole('button', { name: '10 hours' }))
+    expect(actions.saveDays.mock.lastCall?.[3]).toMatchObject([{ guardId: 'g1', choice: 'ordered', hours: 10, reason: 'left_early' }])
   })
 })
 

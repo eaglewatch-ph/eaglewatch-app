@@ -3,6 +3,7 @@
 -- EW #719. Three functions of the timesheet are replaced; nothing else changes (no table, no grant).
 --   timesheet_answer takes one more answer for a two_stores request, 'gone': the claim it asked about is no longer there. Same people as for every answer
 --     of that request; refused as 'changed' while any other store still says the guard worked that date. It writes no day and closes the request.
+--     'there' for a guard who is no longer on the asking store's list that date also closes the request and writes no day.
 --   timesheet_read gives each store here_waits [{guard_id, work_date}]: the days that wait for the other half of a "here" answer (timesheet__here_waits).
 --     Beside the facts, never inside them: the stamp does not change. [] for a covering SA.
 --     It also gives added [{id, guard_id, from_date, to_date}]: the store's timesheet_guards rows of that half month, so an add can be taken off again.
@@ -320,11 +321,22 @@ begin
       end loop;
     elsif p_answer = 'gone' then
       -- The claim the two-store question was about is gone: there is nothing to decide, so it only closes and writes no day (a day sent along is not read).
-      -- Any worked claim left at another store, saved or on record, keeps the question open.
-      if exists (select 1 from jsonb_array_elements(v_facts -> 'elsewhere') e
-                  where e ->> 'guard_id' = v_now.guard_id::text and e ->> 'work_date' = to_char(v_now.work_date, 'YYYY-MM-DD') and e ->> 'kind' = 'worked') then
+      -- Any worked claim left at another store, saved or on record, keeps the question open. Read from the tables: the facts look at other stores only for
+      -- guards on this store's list, and this guard may have left it. A saved day replaces its store's record.
+      if exists (select 1 from public.timesheet_days t
+                  where t.guard_id = v_now.guard_id and t.work_date = v_now.work_date and t.kind = 'worked' and t.detachment_id <> v_now.detachment_id)
+         or exists (select 1 from public.dtr_entries e
+                      left join public.stores sh on sh.id = e.store_id and e.detachment_id is null
+                     where e.guard_id = v_now.guard_id and e.work_date = v_now.work_date and e.status = 'present'
+                       and coalesce(e.detachment_id, sh.detachment_id) is distinct from v_now.detachment_id
+                       and not exists (select 1 from public.timesheet_days t
+                                        where t.guard_id = e.guard_id and t.work_date = e.work_date
+                                          and t.detachment_id = coalesce(e.detachment_id, sh.detachment_id))) then
         return jsonb_build_object('status', 'changed');
       end if;
+    elsif p_answer = 'there' and not public.timesheet__on_list(v_facts, v_now.guard_id, v_now.work_date) then
+      -- Off this store's list that date, so nothing here says anything about the day: no hours to lose and no day to write. The question only closes.
+      null;
     else
       v_guard := coalesce(v_now.guard_id, (p_day ->> 'guard_id')::uuid);
       v_date := v_now.work_date;

@@ -161,6 +161,13 @@ function savedState(saved: SavedDay): DayState {
 }
 
 /**
+ * Would worked hours on this day rest on nothing: no record here, no saved worked day, no worked claim at another store? Then somebody has to
+ * say how the guard is known to have worked (the database's own "fill").
+ */
+export const restsOnNothing = (record: Rec | undefined | null, saved: SavedDay | undefined | null, elsewhere: Elsewhere[]): boolean =>
+  !record && saved?.kind !== 'worked' && !elsewhere.some((e) => e.kind === 'worked')
+
+/**
  * What a day says, as one string. The page sends it back with the saved version, and the server compares it with its own fresh read, so it
  * holds everything a press would act on. `held` is the hours that wait (view.ts).
  */
@@ -169,7 +176,7 @@ export function shownValue(day: DayState & { held?: number }): string {
     case 'count': return `count ${day.shift} ${day.hours}`
     case 'off': return `off ${day.why}`
     case 'half': return `half ${day.side} ${day.shift}`
-    case 'round': return `round ${day.shift} ${day.typed} ${day.ordered}`
+    case 'round': return `round ${day.shift} ${day.typed} ${day.ordered} ${day.relief}`
     case 'decide': return `decide ${day.why} ${day.shift} ${day.hours}`
     case 'waiting': return `waiting ${day.kind} ${day.held ?? ''}`
     case 'look_again': return `look_again ${JSON.stringify([day.saved, day.now, day.elsewhereChanged])}`

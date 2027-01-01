@@ -58,6 +58,8 @@ export default function AddGuard({ view, onStore }: { view: FullView; onStore: P
   // The picker searches again whenever this object changes.
   const search = useMemo(() => ({ statusIn: POOL_STATUSES, excludePlaceholders: true, clientId: view.clientId }), [view.clientId])
   if (!view.canWrite || view.period?.status === 'checked') return null
+  /** The picker comes back blank, so the guard picked before goes with the box. */
+  const show = (next: boolean) => { setOpen(next); setGuardId(null) }
   const dates = view.dates.map((d) => [d, formatShortDatePHT(d)] as const)
   // Nobody settles their own line.
   const added = view.added.filter((a) => !view.ownGuards.includes(a.guardId))
@@ -71,7 +73,7 @@ export default function AddGuard({ view, onStore }: { view: FullView; onStore: P
           </ul>
         </section>
       )}
-      <Button type="button" variant="outline" className={TAP_ALWAYS} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button type="button" variant="outline" className={TAP_ALWAYS} aria-expanded={open} onClick={() => show(!open)}>
         Add guard
       </Button>
       {open && (
@@ -92,7 +94,7 @@ export default function AddGuard({ view, onStore }: { view: FullView; onStore: P
             variant="outline"
             className={TAP_ALWAYS}
             disabled={press.busy || !guardId || !from || !to || to < from}
-            onClick={() => void press.run('add-guard', () => addGuard(view.id, view.halfStart, { guardId: guardId!, from, to }), () => setOpen(false))}
+            onClick={() => void press.run('add-guard', () => addGuard(view.id, view.halfStart, { guardId: guardId!, from, to }), () => show(false))}
           >
             {press.busy ? 'Saving…' : 'Add to this store'}
           </Button>

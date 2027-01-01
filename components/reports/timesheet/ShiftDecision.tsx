@@ -34,7 +34,9 @@ export default function ShiftDecision({ view, item, onStore, onFill }: {
 
   const send = () => {
     if (open === 'empty') {
-      void press.run('empty-post', () => setEmptyPosts(view.id, view.halfStart, { date, shift, posts, reason: asReason(reason), note: note || null, shown }))
+      void press.run('empty-post', () => setEmptyPosts(view.id, view.halfStart, {
+        date, shift, posts, reason: asReason(reason), note: note || null, shown, shownEmpty: s.emptySavedAt,
+      }))
     } else {
       void press.run('ask-shift', () => ask(view.id, view.halfStart, {
         kind: open === 'extra' ? 'over_order' : 'sent_up', date, shift, reason: asReason(reason), note: note || undefined, shownShift: shown,

@@ -38,6 +38,10 @@ export type ShiftState = {
   waiting: number
   short: number
   over: number
+  /** The shift's duty has ended, its grace included. */
+  dutyOver: boolean
+  /** When the "post was empty" answer shown was saved; null: there is none. */
+  emptySavedAt: string | null
 }
 
 export type ItemKind =
@@ -253,7 +257,8 @@ function readShift(facts: StoreFacts, date: string, shift: Shift, order: ShiftOr
   const uncounted = claims.length > limitPosts || (limitHours !== null && claimed > limitHours)
   const taken = here.filter((c) => c.takes === shift).length
   const dutyOver = nowMs >= dutyEndMs(date, order.endH)
-  const empty = facts.empty_posts.find((p) => p.work_date === date && p.shift === shift)?.posts ?? 0
+  const emptyRow = facts.empty_posts.find((p) => p.work_date === date && p.shift === shift)
+  const empty = emptyRow?.posts ?? 0
   const state: ShiftState = {
     date,
     shift,
@@ -268,21 +273,23 @@ function readShift(facts: StoreFacts, date: string, shift: Shift, order: ShiftOr
     waiting: sum(here.flatMap((c) => (c.waits?.shift === shift ? [c.waits] : []))),
     short: dutyOver ? Math.max(0, order.posts - taken - empty) : 0,
     over: Math.max(0, taken - limitPosts),
+    dutyOver,
+    emptySavedAt: emptyRow?.saved_at ?? null,
   }
-  return { state, uncounted, dutyOver, empty }
+  return { state, uncounted, empty }
 }
 type ShiftRead = ReturnType<typeof readShift>
 
 /** The items of one shift. A shift with an open request is waiting and is not asked a second time. */
-function shiftItems({ state: s, dutyOver, empty }: ShiftRead, open: OpenRequest[], cells: Cell[]): ItemKind[] {
+function shiftItems({ state: s, empty }: ShiftRead, open: OpenRequest[], cells: Cell[]): ItemKind[] {
   if (open.some((q) => !q.guard_id && q.work_date === s.date && q.shift === s.shift)) return []
   const kinds: ItemKind[] = []
   const gap = s.orderedPosts - s.taken - empty
   // An "empty post" whose number no longer matches is asked again.
-  if (dutyOver && (empty ? gap !== 0 : gap > 0)) kinds.push('shift_short')
+  if (s.dutyOver && (empty ? gap !== 0 : gap > 0)) kinds.push('shift_short')
   const hours = s.claimed + s.waiting
   if (s.over > 0 || (s.limitHours !== null && hours > s.limitHours)) kinds.push('shift_over')
-  else if (dutyOver && s.orderedPosts > 0 && s.taken >= s.orderedPosts && s.orderedHours !== null && hours < s.orderedHours) {
+  else if (s.dutyOver && s.orderedPosts > 0 && s.taken >= s.orderedPosts && s.orderedHours !== null && hours < s.orderedHours) {
     const settled = cells.some((c) => c.date === s.date && c.saved?.shift === s.shift && c.saved.reason)
     if (!settled) kinds.push('shift_hours')
   }

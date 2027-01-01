@@ -60,6 +60,74 @@ describe('a day sent up', () => {
   })
 })
 
+describe('a sent-up day with nothing behind it', () => {
+  // Catches: "Save these hours and close" is always refused, because the form never asks how the guard is known to have worked.
+  it('asks how the guard is known to have worked, holds the save until then, and sends it', async () => {
+    const q = { ...request, id: 'q2', kind: 'sent_up' as const, guardId: 'g1', shift: null, by: 'head_sa' as const, mayAnswer: true }
+    const data = {
+      ...view(q), names: { g1: 'Alpha Guard' }, usualShift: { g1: 'DS' }, shifts: [{ date: '2026-12-01', shift: 'DS', lengths: [12], taken: 0, claimed: 0, waiting: 0 }],
+      lines: [{ guardId: 'g1', days: [{ mark: 'waiting', kind: 'sent_up', version: null, value: 'waiting sent_up ', unbacked: true }] }],
+    } as unknown as FullView
+    render(<WaitingForYou view={data} onStore={vi.fn()} />)
+    const save = screen.getByRole('button', { name: 'Save these hours and close' })
+    fireEvent.change(screen.getByLabelText('Hours worked'), { target: { value: '12' } })
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('How do you know this guard worked?'), { target: { value: 'other' } })
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Synthetic call log' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(vi.mocked(answer).mock.lastCall?.[1]).toMatchObject({ answer: 'done', day: { knownBy: 'other', note: 'Synthetic call log' } }))
+  })
+})
+
+describe('what a question lists', () => {
+  const card = { ...request, id: 'q4', mayAnswer: true }
+  const waits = (needs: string[], shift = 'DS') => ({ mark: 'waiting', kind: needs[0] ?? 'sent_up', waitsFor: { needs, shift } })
+  const data = (q: ViewRequest) =>
+    ({
+      ...view(q), dates: ['2026-12-01', '2026-12-02'],
+      names: { g1: 'Alpha Guard', g2: 'Bravo Guard', g3: 'Charlie Guard', g4: 'Delta Guard' },
+      lines: [
+        { guardId: 'g1', days: [waits(['over_order']), { mark: 'blank' }] },
+        { guardId: 'g2', days: [waits(['over_order'], 'NS'), { mark: 'blank' }] },
+        { guardId: 'g3', days: [{ mark: 'waiting', kind: 'sent_up' }, { mark: 'blank' }] },
+        { guardId: 'g4', days: [{ mark: 'waiting', kind: 'sent_up' }, waits(['repeat_fill'])] },
+      ],
+    }) as unknown as FullView
+  const listed = () => screen.queryAllByText(/ Guard, Dec/).map((el) => el.textContent)
+
+  // Catches: head office is shown guards that Approve and Refuse do not touch.
+  it('lists only the days its answer changes', () => {
+    const { unmount } = render(<WaitingForYou view={data(card)} onStore={vi.fn()} />)
+    expect(listed()).toEqual([expect.stringMatching(/^Alpha Guard, Dec 1/)])
+    unmount()
+    render(<WaitingForYou view={data({ ...card, kind: 'repeat_fill', guardId: 'g4', date: null, shift: null })} onStore={vi.fn()} />)
+    expect(listed()).toEqual([expect.stringMatching(/^Delta Guard, Dec 2/)])
+  })
+})
+
+describe('two stores, a guard with no day at the asking store', () => {
+  const q: ViewRequest = {
+    ...request, id: 'q3', kind: 'two_stores', guardId: 'g1', shift: null, by: 'head_sa', mayAnswer: true, asked: true, claimGone: false,
+    other: { id: null, store: 'Sample Store South', hours: null },
+  }
+  const data = (lines: unknown[]) => ({ ...view(q), names: { g1: 'Alpha Guard' }, usualShift: {}, lines }) as unknown as FullView
+
+  // Catches: "here" is offered and always refused, or "there" is refused because a blank day was sent as shown.
+  it.each([
+    ['no line', []],
+    ['a blank day', [{ guardId: 'g1', days: [{ mark: 'blank', version: null, value: 'blank' }] }]],
+  ])('offers only the other store and hold, with %s', async (_name, lines) => {
+    render(<WaitingForYou view={data(lines)} onStore={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Worked at this store' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Hours worked')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Not sure yet, hold' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Worked at Sample Store South' }))
+    await waitFor(() => expect(vi.mocked(answer).mock.lastCall).toMatchObject(['q3', { answer: 'there', shown: {} }]))
+    expect(Object.keys(vi.mocked(answer).mock.lastCall![1].shown!)).toEqual([])
+  })
+})
+
 describe('a waiting item', () => {
   const waiting = (requestId: string | null, guardId: string | null) =>
     ({ kind: 'waiting' as const, date: '2026-12-01', guardId, shift: 'DS' as const, greyed: false, requestId })

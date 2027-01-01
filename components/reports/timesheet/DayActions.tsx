@@ -126,9 +126,16 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
   )
 
   const lengths: number[] = row ? (row.lengths ?? []) : [...ORDER_LENGTHS]
-  const twoStores = day.mark === 'elsewhere' || (day.mark === 'decide' && day.why === 'two_stores')
+  /** A saved day that another store claims too: a matter for the two-store question, and saved hours cannot be kept. */
+  const claimed = day.mark === 'look_again' && detail.elsewhere.some((e) => e.kind === 'worked')
+  const noKeep = claimed && day.mark === 'look_again' && day.saved.kind === 'worked'
+  const twoStores = claimed || day.mark === 'elsewhere' || (day.mark === 'decide' && day.why === 'two_stores')
+  /** The shift is short of its hours: a day of it saved with a reason settles that. */
+  const shiftAsks = view.items.some((i) => i.kind === 'shift_hours' && i.date === date && i.shift === shift)
   /** Nothing on record, here or anywhere: what is saved is filled by hand. */
   const filling = day.mark === 'missing'
+  /** Worked hours would rest on nothing, also over a saved day off. */
+  const asks = !!day.unbacked
   const full = filling && !!row && row.taken >= row.limitPosts
   const number = typed === '' ? NaN : Number(typed)
   const over = (hours: number) =>
@@ -136,7 +143,7 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
   const needsReason = (Number.isFinite(number) && over(number)) || (day.mark === 'round' && day.typed > day.ordered) ||
     !!press.error?.startsWith('Pick a reason')
   const saveOff = !filling || !short.length
-  const unsure = filling && !knownBy
+  const unsure = asks && !knownBy
   const noteNeeded = (reason === 'other' || knownBy === 'other') && !note.trim()
   const complete = !!detail.record && (detail.record.hours !== null || ['day_off', 'absent', 'leave'].includes(detail.record.status))
 
@@ -153,10 +160,12 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
       )}
       {day.mark === 'look_again' && (
         <div className="flex flex-wrap gap-2">
-          {button('Keep', () => save('keep', 'Kept.'), noteNeeded)}
+          {!noKeep && button('Keep', () => save('keep', 'Kept.'), noteNeeded)}
           {day.now && !day.elsewhereChanged && button('Use the new one', () => save('use_new', 'Saved the new record.'), noteNeeded)}
         </div>
       )}
+
+      {checked && noKeep && <p>This store is checked. Open it again to change it.</p>}
 
       {!checked && !twoStores && (
         <>
@@ -169,7 +178,7 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
               {view.level === 'sa' ? 'Send it to the head SA if this guard worked too.' : 'If this guard worked too, the order must go up first.'}
             </p>
           )}
-          {filling && !full && (
+          {asks && !full && (
             <Select label="How do you know this guard worked?" value={knownBy} options={Object.entries(KNOWN_BY_LABELS)} onChange={touch(setKnownBy)} />
           )}
           {!full && (
@@ -199,7 +208,7 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
         </>
       )}
 
-      {(needsReason || reason) && <ReasonSelect value={reason} onChange={touch(setReason)} />}
+      {(needsReason || shiftAsks || reason) && <ReasonSelect value={reason} onChange={touch(setReason)} />}
       {(twoStores || DECIDE.has(day.mark) || reason || knownBy) && (
         <label className="block space-y-1">
           <span className="block font-medium">Note{reason === 'other' || knownBy === 'other' ? '' : ' (optional)'}</span>

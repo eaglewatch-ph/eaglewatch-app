@@ -487,6 +487,47 @@ select is(pg_temp.ans(906, pg_temp.rid('sent_up', '2026-11-21', 63, 2), 'done', 
 select is(pg_temp.ans(906, pg_temp.rid('over_order', '2026-11-21'), 'refuse'), 'ok +', 'refused');
 select is(concat_ws(' | ', pg_temp.row(63, '2026-11-21'), pg_temp.row(63, '2026-11-21', 2)), 'no row | no row', 'both stores are back to their records');
 
+-- a guard who is no longer on the asking store's list: the read then looks at no other store for them
+-- 81-85 have no home store, so they are on A's list only while something at A puts them there (an add, or a record)
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, full_name, status)
+select pg_temp.u(100 + n), 'guard', 'TQ Guard ' || n, 'on_duty' from generate_series(81, 85) n;
+set local session_replication_role = origin;
+insert into public.timesheet_guards (detachment_id, guard_id, from_date, to_date, added_by)
+select pg_temp.u(1), pg_temp.u(100 + g), d::date, d::date, pg_temp.u(901)
+  from (values (81, '2026-11-20'), (83, '2026-11-20'), (84, '2026-11-20'), (85, '2026-11-20'), (85, '2026-11-21')) v(g, d);
+select pg_temp.rec(g, 2, '2026-11-20', 9) from unnest(array[81, 83, 84, 85]) g;
+-- 82: A's record, and B saved the day as worked
+select pg_temp.rec(82, 1, '2026-11-20', 12);
+insert into public.timesheet_days (detachment_id, guard_id, work_date, kind, shift, hours, how, known_by, seen, batch_id, saved_by)
+values (pg_temp.u(2), pg_temp.u(182), '2026-11-20', 'worked', 'DS', 12, 'filled', 'visited', '{"record": null, "elsewhere": []}', gen_random_uuid(), pg_temp.u(902));
+select is((select string_agg(pg_temp.ask(901, 'two_stores', g, '2026-11-20'), '' order by g) from generate_series(81, 85) g), 'ok +ok +ok +ok +ok +', 'five asked');
+-- A takes its adds and its record back
+delete from public.timesheet_guards where detachment_id = pg_temp.u(1) and guard_id in (pg_temp.u(181), pg_temp.u(183), pg_temp.u(184));
+delete from public.timesheet_guards where guard_id = pg_temp.u(185) and from_date = '2026-11-20';
+delete from public.dtr_entries where guard_id = pg_temp.u(182);
+-- B's record of 83 is gone; B saves the day of 84 as off, which replaces its record
+delete from public.dtr_entries where guard_id = pg_temp.u(183);
+insert into public.timesheet_days (detachment_id, guard_id, work_date, kind, how, seen, batch_id, saved_by)
+values (pg_temp.u(2), pg_temp.u(184), '2026-11-20', 'day_off', 'changed', '{"record": null, "elsewhere": []}', gen_random_uuid(), pg_temp.u(902));
+select is(jsonb_path_query_array(public.timesheet__facts(pg_temp.u(1), '2026-11-16') -> 'roster', '$[*] ? (@.guard_id == $a || @.guard_id == $b).guard_id',
+                                 jsonb_build_object('a', pg_temp.u(181), 'b', pg_temp.u(182))), '[]'::jsonb, '81 and 82 are off A''s list');
+-- catches: the claim is still at B, the guard only left A's list, and the question is closed as "claim gone"
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 81), 'gone'), 'changed', 'not "gone" over a record at B');
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 82), 'gone'), 'changed', 'nor over a day saved at B');
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 81), 'here', pg_temp.d(81, '2026-11-20')), 'refused:not_on_list', 'no "here" either');
+select is(pg_temp.ans(901, pg_temp.rid('two_stores', '2026-11-20', 81), 'there'), '42501', 'the SA does not answer it');
+-- catches: a question nobody can answer, so that neither store can ever be checked
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 81), 'there', pg_temp.d(81, '2026-11-20')), 'ok +', '"there" closes it, whatever is sent along');
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 82), 'there'), 'ok +', 'also over a saved day');
+select is(concat_ws(' | ', pg_temp.row(81, '2026-11-20'), pg_temp.row(81, '2026-11-20', 2), pg_temp.req(pg_temp.rid('two_stores', '2026-11-20', 81)),
+                    pg_temp.row(82, '2026-11-20'), pg_temp.row(82, '2026-11-20', 2)),
+          'no row | no row | answered/there/by01 | no row | worked/12.00/filled', 'no day written, B''s stays');
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 83), 'gone'), 'ok +', 'with no claim left it is "gone"');
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 84), 'gone'), 'ok +', 'a day saved as off at B replaces its record');
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 85), 'there'), 'ok +', 'on the list on another date only: "there" closes it');
+select is(pg_temp.row(85, '2026-11-20'), 'no row', 'and writes no day');
+
 -- ===== 7. empty posts and "no order" ===============================================================================================================================
 create function pg_temp.ep(actor int, d date, posts int, shift text default 'DS', stamp text default null) returns text language plpgsql as $$
 begin

@@ -96,6 +96,9 @@ export const SQL_ARMS_DEP_GLOBS = Object.freeze([
   'scripts/lib/sql-arms-step.mjs',
   'scripts/verify-sql-arms-cached.mjs',
 
+  // The query of the weekly catalog_checker check: the 20270415100200 arm imports it.
+  'scripts/lib/catalog-checker-invariant.mjs',
+
   // Non-SQL inputs that specs read.
   'lib/movements/status-transitions.ts',
   'lib/option-lists/normalisation-cases.json',

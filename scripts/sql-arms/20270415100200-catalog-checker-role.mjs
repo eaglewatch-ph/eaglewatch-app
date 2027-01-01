@@ -2,13 +2,16 @@
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 // catalog_checker (supabase/migrations/20270415100200_catalog_checker_role.sql), the login the weekly checks use: it can run three
 // functions and read nothing else. Arms: the migration from zero and again over an existing role, what the role may do, what it is
-// refused, and the controls that prove the postcondition block can fail.
+// refused, and the controls that prove the postcondition block can fail. Then the WEEKLY CHECK of the same login
+// (scripts/lib/catalog-checker-invariant.mjs, run by scripts/check-catalog-checker-role.mjs): one arm per drift it must report.
 //
 // THE WORLD is a mini-schema: one public table, one auth table, storage.objects with RLS on and no policy, an extension in public
 // (its functions are PUBLIC-executable and must not count), and the two existing functions cut verbatim out of their migrations.
-// ORDER MATTERS: roles are cluster-wide, so only the FIRST arm sees the role absent.
+// ORDER MATTERS: roles are cluster-wide, so only the FIRST arm sees the role absent. An arm that changes the role itself (its
+// attributes, settings, memberships, ownership or name) undoes that in its own check.
 import fs from 'node:fs'
 import { assert, slice } from './lib/kit.mjs'
+import { buildCatalogCheckerSql } from '../lib/catalog-checker-invariant.mjs'
 
 const M = (name) => `supabase/migrations/${name}.sql`
 const MIGRATION = fs.readFileSync(M('20270415100200_catalog_checker_role'), 'utf8')
@@ -38,6 +41,13 @@ const objects = `INSERT INTO storage.objects (bucket_id, name)
 INSERT INTO storage.objects VALUES ('photos', 'x/clean-1.jpg'), ('videos', 'x/0 other.mp4');`
 
 const ROLE = `(SELECT oid FROM pg_roles WHERE rolname = 'catalog_checker')`
+
+const WEEKLY = buildCatalogCheckerSql()
+// The weekly check's findings as one line; `want` is an SQL expression for that line ('' = clean).
+const reports = (want) => `DO $t$ DECLARE got text; BEGIN
+  SELECT coalesce(string_agg(kind || ' ' || object, '; ' ORDER BY kind, object), '') INTO got FROM (${WEEKLY}) t WHERE kind <> 'census';
+  IF got IS DISTINCT FROM ${want} THEN RAISE EXCEPTION 'weekly check reported: [%]', got; END IF;
+END $t$;`
 
 export default {
   fixture,
@@ -104,6 +114,117 @@ export default {
       inject: `GRANT EXECUTE ON FUNCTION public.encoded_photo_object_names() TO authenticated;`,
       check: POST,
       expectError: 'a session role can execute encoded_photo_object_names()',
+    },
+    {
+      name: 'WEEKLY clean: the migrated role has no finding, and the census saw schemas, relations and functions',
+      check: `${reports(`''`)}
+        ${assert(`(SELECT count(*) = 1 AND bool_and(object ~ '^schemas=[1-9][0-9]* relations=[1-9][0-9]* functions=[1-9][0-9]*$') FROM (${WEEKLY}) t WHERE kind = 'census')`, 'weekly clean: census')}`,
+      expect: 'pass',
+    },
+    {
+      // The weekly run connects as the role: every catalog the query reads must be visible to it, or a drift would go unseen.
+      name: 'WEEKLY as the role itself, read-only: it sees a setting, a schema, a by-name grant it cannot reach and an owned object',
+      inject: `CREATE TABLE public.zz_owned (id int);
+        ALTER TABLE public.zz_owned OWNER TO catalog_checker;
+        GRANT SELECT ON auth.users TO catalog_checker;
+        GRANT USAGE ON SCHEMA storage TO catalog_checker;
+        ALTER ROLE catalog_checker RESET statement_timeout;`,
+      check: `BEGIN READ ONLY;
+        SET LOCAL ROLE catalog_checker;
+        ${reports(`'owns table zz_owned; relation-grant auth.users; schema-usage storage; setting-missing statement_timeout=60s'`)}
+        ROLLBACK;
+        ALTER TABLE public.zz_owned OWNER TO postgres;
+        ALTER ROLE catalog_checker SET statement_timeout = '60s';`,
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: USAGE on another schema, to the role and through PUBLIC',
+      inject: `GRANT USAGE ON SCHEMA storage TO catalog_checker;
+        GRANT USAGE ON SCHEMA auth TO PUBLIC;`,
+      check: reports(`'schema-usage auth; schema-usage storage'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: CREATE on public',
+      inject: `GRANT CREATE ON SCHEMA public TO catalog_checker;`,
+      check: reports(`'schema-create public'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: CREATE on the database',
+      inject: `DO $t$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO catalog_checker', current_database()); END $t$;`,
+      check: reports(`'database-create ' || current_database()`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: a table grant to the role by name',
+      inject: `GRANT SELECT ON public.people TO catalog_checker;`,
+      check: reports(`'relation-grant public.people'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: a column grant by name in a schema the role cannot reach',
+      inject: `GRANT SELECT (id) ON auth.users TO catalog_checker;`,
+      check: reports(`'relation-grant auth.users'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: a PUBLIC table grant in a reachable schema',
+      inject: `GRANT SELECT ON public.people TO PUBLIC;`,
+      check: reports(`'relation-grant public.people'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY control: PUBLIC grants inside a schema the role cannot reach are not reported',
+      inject: `GRANT SELECT ON auth.users TO PUBLIC;
+        GRANT SELECT (name) ON storage.objects TO PUBLIC;
+        CREATE FUNCTION auth.zz_open() RETURNS int LANGUAGE sql AS 'SELECT 1';`,
+      check: reports(`''`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: a fourth function, granted to the role by name, in public and in a schema it cannot reach',
+      inject: `CREATE FUNCTION public.zz_fourth(p int) RETURNS int LANGUAGE sql AS 'SELECT 1';
+        CREATE FUNCTION auth.zz_fifth() RETURNS int LANGUAGE sql AS 'SELECT 1';
+        REVOKE EXECUTE ON FUNCTION public.zz_fourth(int), auth.zz_fifth() FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION public.zz_fourth(int), auth.zz_fifth() TO catalog_checker;`,
+      check: reports(`'function-extra auth.zz_fifth(); function-extra public.zz_fourth(p integer)'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: a new function in public left open to PUBLIC',
+      inject: `CREATE FUNCTION public.zz_open() RETURNS int LANGUAGE sql AS 'SELECT 1';`,
+      check: reports(`'function-extra public.zz_open()'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: one of the three functions can no longer be run',
+      inject: `REVOKE EXECUTE ON FUNCTION public.storage_reference_arms() FROM catalog_checker, PUBLIC;`,
+      check: reports(`'function-missing public.storage_reference_arms()'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: membership in a role',
+      inject: `GRANT pg_read_all_data TO catalog_checker;`,
+      check: `${reports(`'member-of pg_read_all_data'`)}
+        REVOKE pg_read_all_data FROM catalog_checker;`,
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: attributes, and a per-database override of a setting (LOGIN is not judged)',
+      inject: `ALTER ROLE catalog_checker LOGIN CREATEDB INHERIT CONNECTION LIMIT 11;
+        DO $t$ BEGIN EXECUTE format('ALTER ROLE catalog_checker IN DATABASE %I SET default_transaction_read_only = off', current_database()); END $t$;`,
+      check: `${reports(`'attribute connection limit is not 10; attribute createdb; attribute inherit; setting-missing default_transaction_read_only=on'`)}
+        ALTER ROLE catalog_checker NOLOGIN NOCREATEDB NOINHERIT CONNECTION LIMIT 10;
+        DO $t$ BEGIN EXECUTE format('ALTER ROLE catalog_checker IN DATABASE %I RESET ALL', current_database()); END $t$;`,
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: the role is missing',
+      inject: `ALTER ROLE catalog_checker RENAME TO zz_renamed_away;`,
+      check: `${reports(`'role-missing catalog_checker'`)}
+        ALTER ROLE zz_renamed_away RENAME TO catalog_checker;`,
+      expect: 'pass',
     },
   ],
 }

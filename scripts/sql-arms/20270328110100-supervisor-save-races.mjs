@@ -21,6 +21,8 @@
 //         window   the save is parked holding the roster locks, the filing takes the employee row and waits for them: the save gives way
 //                  ('busy') and the filing commits. CONTROL: the save without NOWAIT waits for the employee row and the filing is the loser.
 //   B   the same window against reclassify_employee, store groups off. CONTROL: without NOWAIT reclassify is the deadlock victim.
+//   B2  the first list of a new detachment (sync_detachment_supervisors as 20270409100100 leaves it, then 20270417100000) vs reclassify_employee
+//       with a slot at that detachment, store groups off: both commit. CONTROL: without 20270417100000 one of them is ended with 40P01.
 //   C   two first allowances for one person + site: the second waits, one active row. CONTROL: without the advisory lock, 23505.
 //   D   the circle of three: a filing for Y, a one-person save for X, a batch for X and Y (save_supervisor_amounts, set_supervisor_since):
 //       all three commit. CONTROL: the batch without its up-front people locks closes the circle and one of them fails.
@@ -36,6 +38,9 @@ const read = (name) => fs.readFileSync(mig(name), 'utf8')
 const HISTORY = read('20270328110000_supervisor_position_history.sql')
 const FNS = read('20270328110100_supervisor_tab_functions.sql')
 const CORE = '20270128120000_gm_filing_core.sql'
+// only the function patch of 20270409100100: its rights and policies are not what these arms judge
+const FIRST_LIST = slice(mig('20270409100100_supervisor_list_function_writes.sql'), 'DO $patch$', '$patch$;')
+const PEOPLE_FIRST = read('20270417100000_supervisor_list_people_lock_first.sql')
 
 // ---- control mutations: each must hit exactly the stated number of times, inside one function, or a control could be the real migration ----
 function inFunction(name, from, to, times = 1, sql = FNS) {
@@ -142,6 +147,12 @@ CREATE FUNCTION fx.file_sql(n int) RETURNS text LANGUAGE sql AS $f$
     'row', jsonb_build_object('guard_id', fx.e(n), 'movement_type', 'resigned', 'detachment_id', '${D1}'::uuid, 'effective_date', ${TODAY}))) $f$;
 CREATE FUNCTION fx.reclassify_sql(n int) RETURNS text LANGUAGE sql AS $f$
   SELECT format('SELECT public.reclassify_employee(%L, ''supervisor'', ''guard'', ''race'')::text', fx.e(n)) $f$;
+-- the same person becomes the Security Assistant of D2, which has no list yet
+CREATE FUNCTION fx.promote_sql(n int) RETURNS text LANGUAGE sql AS $f$
+  SELECT format('SELECT public.reclassify_employee(%L, ''supervisor'', ''sa'', ''race'', p_detachment_id => %L)::text', fx.e(n), '${D2}') $f$;
+CREATE FUNCTION fx.first_list_sql(n int) RETURNS text LANGUAGE sql AS $f$
+  SELECT format('SELECT ''done'' FROM (SELECT public.sync_detachment_supervisors(%L, %L)) x', '${D2}',
+    jsonb_build_array(jsonb_build_object('employee_id', fx.e(n), 'position', 'Supervisor', 'shift', 'DS'))) $f$;
 CREATE FUNCTION fx.allowance_sql(n int, p_amount text) RETURNS text LANGUAGE sql AS $f$
   SELECT format('SELECT ''done'' FROM (SELECT public.apply_supervisor_allowance(%L, %L, %L, %L, NULL, NULL)) x', '${D1}', fx.e(n), p_amount, p_amount) $f$;
 
@@ -258,6 +269,22 @@ ${assert('fx.roster(1) = 0 AND fx.open_periods(1) = 0', 'window: nothing of the 
 const checkFiling = checkWindow('fx.file_sql(1)', '1s', `fx.reply('other') ->> 'status' = 'committed' AND fx.status(1) = 'resigned'`, 'window: the resignation must commit')
 const checkReclassify = checkWindow('fx.reclassify_sql(1)', '4s', `fx.outcome('other') = 'ok' AND (SELECT employee_type FROM public.employees WHERE id = fx.e(1)) = 'guard'`, 'window: reclassify must commit')
 
+// ---- B2: the first list is parked at its roster delete (after its row locks), the role change for the same person + site arrives ------------
+const checkFirstList = `
+${conn('bar')}
+SELECT fx.conn('parked', '60s');
+SELECT fx.conn('other', '4s');
+${park}
+SELECT fx.send('parked', fx.first_list_sql(1));
+SELECT fx.wait_blocked('parked', 'bar');
+SELECT fx.send('other', fx.promote_sql(1));
+SELECT fx.wait_blocked('other', 'parked');
+${commit('bar')}
+SELECT fx.finish('parked');
+SELECT fx.finish('other');
+${must(`fx.outcome('parked') = 'ok' AND fx.outcome('other') = 'ok'`, 'first list: the list and the role change must both commit')}
+${assert(`(SELECT employee_type FROM public.employees WHERE id = fx.e(1)) = 'sa' AND (SELECT array_agg(position) FROM public.detachment_supervisors WHERE employee_id = fx.e(1) AND detachment_id = '${D2}') = ARRAY['Security Assistant']`, 'first list: the later role change must be what is left')}`
+
 // ---- C: two first allowances ---------------------------------------------------------------------------------------------------------------
 const checkAllowance = `
 ${conn('one', 'two')}
@@ -321,8 +348,8 @@ const checkDeleteSite = cascade(
 
 const two = 'SELECT fx.mk(1); SELECT fx.mk(2);'
 // an arm and its control: the same setup and check; `broken` is what the control changes (a mutated payload, or an inject) and must report
-const pair = (name, control, { setup, check, broken, expectError }) => [
-  { name, setup, check, expect: 'pass' },
+const pair = (name, control, { setup, payload, check, broken, expectError }) => [
+  { name, setup, ...(payload && { payload }), check, expect: 'pass' },
   { name: control, setup, check, ...broken, expectError },
 ]
 
@@ -342,6 +369,9 @@ export default {
     ...pair('B. save vs reclassify_employee, store groups off: no deadlock, reclassify commits, the save answers busy',
       'B control: the save without NOWAIT deadlocks reclassify',
       { setup: two, check: checkReclassify, broken: { payload: NO_NOWAIT }, expectError: 'window: reclassify must commit' }),
+    ...pair('B2. first list vs reclassify_employee with a slot at the same new detachment, store groups off: no deadlock, both commit',
+      'B2 control: without the people lock first, one of the two is ended as a deadlock (40P01)',
+      { setup: two, payload: `${payloadOf(FNS)}\n${FIRST_LIST}\n${PEOPLE_FIRST}`, check: checkFirstList, broken: { payload: `${payloadOf(FNS)}\n${FIRST_LIST}` }, expectError: 'other=40P01' }),
     ...pair('C. two first allowances for one person + site: the second waits, one active row, neither fails',
       'C control: without the advisory lock the second call fails on the unique index',
       { setup: two, check: checkAllowance, broken: { payload: NO_ALLOWANCE_LOCK }, expectError: 'neither allowance call may fail' }),

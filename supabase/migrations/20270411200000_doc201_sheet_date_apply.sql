@@ -84,6 +84,10 @@ BEGIN
     RETURN jsonb_build_object('status', 'not_allowed');
   END IF;
 
+  -- the checks after a lock wait need a fresh snapshot per statement: a kept one would miss what committed during the wait
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'doc201_sheet_date_apply_isolation' USING ERRCODE = 'P0001';
+  END IF;
   -- an older upload must not put its dates back over a newer one: the sync's own key, shared and taken before any row lock, then
   -- the sync's own rule. A sync either committed before this and is seen here, or waits for this write.
   PERFORM pg_advisory_xact_lock_shared(hashtext('ew_doc201_sheet_checks_sync'));
@@ -238,6 +242,10 @@ DECLARE
 BEGIN
   IF p_import_id IS NULL OR p_actor IS NULL THEN
     RAISE EXCEPTION 'doc201_sheet_original_receive: invalid arguments' USING ERRCODE = '22023';
+  END IF;
+  -- as in doc201_sheet_date_apply: the checks after a lock wait need a fresh snapshot per statement
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'doc201_sheet_original_receive_isolation' USING ERRCODE = 'P0001';
   END IF;
   -- as in doc201_sheet_date_apply: the sync's key first, before the writer's ledger lock, then the same rule
   PERFORM pg_advisory_xact_lock_shared(hashtext('ew_doc201_sheet_checks_sync'));

@@ -196,6 +196,20 @@ RESET ROLE;
 ${nothingWritten}
 ${assert(`${receipts} = 0`, 'no receipt')}`
 
+// called from a transaction that keeps one snapshot: refused with the function's own isolation error, and nothing is written
+const isolationRefused = (fn, call) => `
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+DO $t$
+BEGIN
+  PERFORM ${call};
+  RAISE EXCEPTION '${fn} was not refused under REPEATABLE READ';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> '${fn}_isolation' THEN RAISE; END IF;
+END $t$;
+COMMIT;
+${nothingWritten}
+${assert(`${receipts} = 0 AND (SELECT count(*) FROM public.doc201_sheet_upload_originals) = 0`, 'no receipt, and the upload keeps its dates open')}`
+
 export default {
   fixture,
   payload: fs.readFileSync(MIG, 'utf8'),
@@ -532,5 +546,12 @@ export default {
         ${assert(`(SELECT count(*) FROM public.doc201_sheet_upload_originals WHERE import_id = '${IMPORT}' AND actor = '${ACTOR}') = 1`, 'service_role reads the one row the receipt made')}
         RESET ROLE;`,
       expect: 'pass' },
+
+    // Failure caught: a caller with one snapshot per transaction waits behind the upload's first original, does not see it and
+    // writes a date after it (or records an original against a sync it cannot see).
+    { name: 'isolation: the date function refuses REPEATABLE READ and writes nothing',
+      setup, check: isolationRefused('doc201_sheet_date_apply', apply()), expect: 'pass' },
+    { name: 'isolation: the receipt function refuses REPEATABLE READ and writes nothing',
+      setup, check: isolationRefused('doc201_sheet_original_receive', receive()), expect: 'pass' },
   ],
 }

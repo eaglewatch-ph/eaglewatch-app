@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useTransition, useRef, useEffect, useMemo, useId } from 'react'
-import { saveSlot, clearSlot, moveSlot } from './slot-actions'
+import { saveSlot, clearSlot, moveSlot, getRecentStarters, type RecentStarter } from './slot-actions'
 import { useUndoRedo } from './UndoRedoProvider'
 import { normalizePhone } from '@/lib/slot-linking/match-pure'
 import type { GuardOption } from './guard-options-loader'
@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 
 interface Props {
   detachmentId: string
@@ -52,6 +53,8 @@ export const PHONES_FAILED_EDIT_NOTICE = 'Phone numbers could not be loaded — 
 // The box's button carries the content; in a table cell its ::after stretches it over the whole (also a tall or rowSpan) cell, so
 // the click target and the focus ring are the box itself. The ring is inset: the table's scroll edge cannot cut it.
 const CELL_BUTTON = 'block w-full cursor-[inherit] text-center outline-none after:absolute after:inset-0 focus-visible:after:ring-[3px] focus-visible:after:ring-inset focus-visible:after:ring-ring/50'
+// One pickable guard in the editor's lists.
+const PICK_ROW = 'w-full px-3 py-2 text-left outline-none transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50'
 
 export default function GuardSlotCell({
   detachmentId, slotNumber, guardName, guardPhone, employeeId, isReliever, guardOptions, rowSpan, mode = 'cell', phonesFailed = false,
@@ -68,6 +71,9 @@ export default function GuardSlotCell({
   const [phone, setPhone] = useState(guardPhone ?? '')
   const [selectedId, setSelectedId] = useState<string | null>(employeeId)
   const [clearPhone, setClearPhone] = useState(false)
+  // Who filed a Start here lately, for a vacant post's open editor. The counter names the opening an answer belongs to.
+  const [recent, setRecent] = useState<RecentStarter[] | null>(null)
+  const openingRef = useRef(0)
   const searchRef = useRef<HTMLInputElement>(null)
   const fieldId = useId()
   // The element the open popover hangs off (the cell or the mark).
@@ -93,6 +99,16 @@ export default function GuardSlotCell({
     ).slice(0, 20)
   }, [search, guardOptions])
 
+  // Only guards the picker offers: nobody outside the viewer's list and no resigned guard. The server's newest-first order stays.
+  const recentGuards = useMemo(() => {
+    if (!recent?.length) return []
+    const byId = new Map(guardOptions.map((g) => [g.id, g]))
+    return recent.flatMap(({ guardId, lastStartAt }) => {
+      const guard = byId.get(guardId)
+      return guard ? [{ guard, lastStartAt }] : []
+    }).slice(0, 5)
+  }, [recent, guardOptions])
+
   // "This phone belongs to X" — a manually-typed number that matches a current
   // guard's contact number almost always means the encoder should link that
   // guard instead of leaving free text (a typed row is invisible to rosters and
@@ -111,6 +127,16 @@ export default function GuardSlotCell({
     setName(g.full_name)
     setPhone(g.phone ?? '')
     setManualMode(false)
+  }
+
+  // An extra on top of the list: a failed read shows no block and no toast. A later opening's answer is never overwritten.
+  async function loadRecent(opening: number) {
+    try {
+      const starters = await getRecentStarters(detachmentId)
+      if (opening === openingRef.current) setRecent(starters)
+    } catch (e) {
+      if (!isNextRedirect(e)) addBreadcrumbLazy('action.rejected', 'slot-cell:recent')
+    }
   }
 
   function openPopover(e: React.MouseEvent<HTMLElement>) {
@@ -134,6 +160,10 @@ export default function GuardSlotCell({
     outsideRef.current = false
     setOpened(true)
     setOpen(true)
+    setRecent(null)
+    const opening = ++openingRef.current
+    // Read when a vacant post's box opens, never at render: a page holds ~1.1k cells.
+    if (!hasValue) void loadRecent(opening)
   }
 
   // A rejected action must not escape the transition (React reports it as an uncaught error). On
@@ -321,6 +351,29 @@ export default function GuardSlotCell({
             />
           </div>
 
+          {!hasValue && !search.trim() && recentGuards.length > 0 && (
+            <div role="group" aria-labelledby={`${fieldId}-recent`} className="mb-2">
+              <p id={`${fieldId}-recent`} className="mb-1 text-xs font-medium text-muted-foreground">Reported here in the last 14 days</p>
+              <div className="divide-y rounded-lg border">
+                {recentGuards.map(({ guard, lastStartAt }) => (
+                  <button
+                    key={guard.id}
+                    type="button"
+                    onClick={() => selectEmployee(guard)}
+                    className={cn(TAP_MD, PICK_ROW, selectedId === guard.id && 'bg-info-bg')}
+                  >
+                    <div className="break-words text-sm font-semibold text-foreground">{guard.full_name}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {guard.guard_code && <span className="font-mono">#{guard.guard_code}</span>}
+                      {guard.guard_code && <span className="mx-1">·</span>}
+                      Last Start <PhtDateTime value={lastStartAt} preset="monthDay" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Guard list */}
           <div className="max-h-40 divide-y overflow-y-auto rounded-lg border">
             {filtered.length > 0 ? filtered.map((g) => (
@@ -328,7 +381,7 @@ export default function GuardSlotCell({
                 key={g.id}
                 type="button"
                 onClick={() => selectEmployee(g)}
-                className={cn(TAP_MD, 'w-full px-3 py-2 text-left outline-none transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50', selectedId === g.id && 'bg-info-bg')}
+                className={cn(TAP_MD, PICK_ROW, selectedId === g.id && 'bg-info-bg')}
               >
                 <div className="break-words text-sm font-semibold text-foreground">{g.full_name}</div>
                 {(g.guard_code || g.detachment_name) && (

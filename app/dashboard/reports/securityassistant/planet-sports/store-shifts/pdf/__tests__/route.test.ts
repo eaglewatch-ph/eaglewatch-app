@@ -26,6 +26,10 @@ vi.mock('@/lib/store-shifts/brand-matrix', () => ({ buildBrandMatrix }))
 vi.mock('@/lib/store-shifts/pdf/build-ps', () => ({ buildPsStoresPdfData }))
 vi.mock('@/lib/store-shifts/pdf/PsStoresSummaryPdf', () => ({ PsStoresSummaryPdf: () => null }))
 vi.mock('@react-pdf/renderer', () => ({ renderToBuffer }))
+const { loadTerritoryStores } = vi.hoisted(() => ({ loadTerritoryStores: vi.fn() }))
+vi.mock('@/lib/sa-territories/load', () => ({
+  loadTerritoryStores, logReadFailure: vi.fn(), resolveTerritoryClientId: vi.fn(),
+}))
 
 const TODAY = '2026-10-06'
 // An admin whose classification may view the SA reports section; override per case.
@@ -107,5 +111,45 @@ describe('GET planet-sports store-shifts pdf — section access', () => {
     const res = await call('')
     expect(res.status).toBe(200)
     expect(loadShiftRollup).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The Territories PDF must print the list on screen, not the whole client: the stores come from the Territories predicate.
+describe('GET planet-sports store-shifts pdf — ?view=territories', () => {
+  const territory = (id: string, area: string) => ({
+    assignee: { kind: 'unassigned' },
+    store: { detachmentId: id, name: `Store ${id}`, storeCode: null, area, city: null, storeRegion: null, lat: 14, lng: 121,
+      status: 'operational', saEmployeeIds: [], needsReview: false, needsReviewReason: null },
+  })
+  const store = (id: string) => ({
+    id, name: `Store ${id}`, brand: null, saRefs: [], dayHours: 12, nightHours: null, basis: 'window', slotsTotal: 1,
+    slotsFilled: 1, windowState: { day: 'complete', night: 'blank' },
+  })
+  beforeEach(() => {
+    loadShiftRollup.mockResolvedValue({ refDate: TODAY, auth: { stores: [] }, perStore: [store('in'), store('out')], dq: [], rows: [] })
+    loadTerritoryStores.mockResolvedValue({ stores: [territory('in', 'Cebu'), territory('out', 'NCR')], sas: [] })
+  })
+  const selection = () => buildPsStoresPdfData.mock.calls[0][4]
+
+  it('hands the builder the ids the screen would list, with the filters in words', async () => {
+    const res = await call('?view=territories&region=Other')
+    expect(res.status).toBe(200)
+    expect([...selection().ids]).toEqual(['in'])
+    expect(selection().filterDesc).toBeTruthy()
+  })
+
+  it('answers with an error, never an unfiltered PDF, when the territory read fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    loadTerritoryStores.mockRejectedValue(new Error('read failed'))
+    const res = await call('?view=territories')
+    expect(res.status).toBe(500)
+    expect(buildPsStoresPdfData).not.toHaveBeenCalled()
+    expect(renderToBuffer).not.toHaveBeenCalled()
+  })
+
+  it('without the view reads no territory rows and passes no selection', async () => {
+    await call('?region=NCR')
+    expect(loadTerritoryStores).not.toHaveBeenCalled()
+    expect(selection()).toBeUndefined()
   })
 })

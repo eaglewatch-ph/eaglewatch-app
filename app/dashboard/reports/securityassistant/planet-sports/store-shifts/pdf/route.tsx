@@ -15,6 +15,7 @@ import { buildPsStoresPdfData } from '@/lib/store-shifts/pdf/build-ps'
 import { PsStoresSummaryPdf } from '@/lib/store-shifts/pdf/PsStoresSummaryPdf'
 import { PS_CONFIG } from '@/lib/store-shifts/clients'
 import { pdfErrorResponse } from '@/lib/pdf/error-response'
+import { loadTerritorySelection } from '@/lib/sa-territories/pdf-selection'
 import { parsePsStoreFilters } from '@/lib/store-shifts/ps-store-filters'
 import { asOfFromSearchParams } from '@/lib/store-shifts/date-range'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -41,7 +42,12 @@ async function handleGET(req: Request) {
   // and man-hours/reliever tables are NOT filtered (whole-client aggregates
   // from a different pipeline) — see PsStoresPdfData.filterNote.
   const filters = parsePsStoreFilters(searchParams)
-  const data = buildPsStoresPdfData(roll, matrix, PS_CONFIG, filters)
+  // ?view=territories: the Territories list's own filters and predicate pick the stores. A failed read throws, so the
+  // PDF is never printed unfiltered.
+  const selection = searchParams.get('view') === 'territories'
+    ? await loadTerritorySelection(supabase, 'planet_sports', roll, searchParams)
+    : undefined
+  const data = buildPsStoresPdfData(roll, matrix, PS_CONFIG, filters, selection)
   const generatedAt = formatPhtDateTime(new Date(), 'medium')
   const buffer = await renderToBuffer(<PsStoresSummaryPdf data={data} generatedAt={generatedAt} />)
   const filename = `planet-sports-store-shifts-${roll.refDate}.pdf`

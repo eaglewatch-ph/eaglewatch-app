@@ -1,0 +1,35 @@
+// Which stores the Territories PDF prints: the territory rows (no homes, session client) joined to the roll-up and run
+// through the screen's own predicate. Any failed read throws; the route answers with its normal error.
+import 'server-only'
+import type { ShiftRollup } from '@/lib/store-shifts/load-shift-rollup'
+import type { StoreSelection } from '@/lib/store-shifts/pdf/build'
+import { TERRITORY_CLIENTS, type TerritoryClientKey } from './clients'
+import { loadTerritoryStores } from './load'
+import { groupOptions, regionOptions } from './region'
+import { SHIFT_CONFIGS, toTerritoryRollup } from './rollup'
+import { describeListFilters, filterListStores, joinStores, listBrands, parseListFilters } from './store-list'
+
+export async function loadTerritorySelection(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- structural Supabase client (repo pattern at the typed-Database boundary)
+  supabase: any,
+  clientKey: TerritoryClientKey,
+  roll: ShiftRollup,
+  searchParams: URLSearchParams,
+): Promise<StoreSelection> {
+  const client = TERRITORY_CLIENTS[clientKey]
+  const { stores, sas } = await loadTerritoryStores(supabase, clientKey)
+  const rollup = toTerritoryRollup(roll, SHIFT_CONFIGS[clientKey], null)
+  const territory = stores.map((c) => c.store)
+  const filters = parseListFilters(searchParams, client, {
+    regions: regionOptions(territory, client.regionGroup),
+    groups: groupOptions(territory),
+    brands: listBrands(roll.perStore),
+  })
+  const picked = filterListStores(joinStores(stores, rollup), filters, {
+    client,
+    saNames: new Map(sas.map((s) => [s.employeeId, s.name])),
+    rollup,
+  })
+  const words = describeListFilters(filters, client)
+  return { ids: new Set(picked.map((s) => s.id)), filterDesc: words.length > 0 ? words.join(' · ') : null }
+}

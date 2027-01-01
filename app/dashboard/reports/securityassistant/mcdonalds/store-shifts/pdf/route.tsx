@@ -14,6 +14,7 @@ import { buildStoresPdfData } from '@/lib/store-shifts/pdf/build'
 import { MCDO_CONFIG } from '@/lib/store-shifts/clients'
 import { StoresSummaryPdf } from '@/lib/mcdo-stores/pdf/StoresSummaryPdf'
 import { pdfErrorResponse } from '@/lib/pdf/error-response'
+import { loadTerritorySelection } from '@/lib/sa-territories/pdf-selection'
 import { parseStoreFilters } from '@/lib/store-shifts/store-filters'
 import { asOfFromSearchParams } from '@/lib/store-shifts/date-range'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -36,7 +37,12 @@ async function handleGET(req: Request) {
   // PDF link carries them in the query string so the PDF's store list/dq
   // match whatever the user is currently looking at.
   const filters = parseStoreFilters(searchParams)
-  const data = buildStoresPdfData(roll, MCDO_CONFIG, filters)
+  // ?view=territories: the Territories list's own filters and predicate pick the stores. A failed read throws, so the
+  // PDF is never printed unfiltered.
+  const selection = searchParams.get('view') === 'territories'
+    ? await loadTerritorySelection(supabase, 'mcdo', roll, searchParams)
+    : undefined
+  const data = buildStoresPdfData(roll, MCDO_CONFIG, filters, selection)
   const generatedAt = formatPhtDateTime(new Date(), 'medium')
   const buffer = await renderToBuffer(<StoresSummaryPdf data={data} generatedAt={generatedAt} />)
   const filename = `mcdonalds-store-shifts-${roll.refDate}.pdf`

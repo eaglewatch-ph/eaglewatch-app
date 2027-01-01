@@ -414,7 +414,6 @@ async function buildPreviewStats(
     excludeBatchId?: string
     source: Doc201ImportSource
     trackerByKey: Map<string, { expiry: string; replacedExpiry: string | null }>
-    renewals: RenewalMaps
   },
 ): Promise<{
   stats: Doc201BatchStats
@@ -422,7 +421,7 @@ async function buildPreviewStats(
   datesMovedEarlierRows: Doc201EarlierDateRow[]
   trackerDatesKeptRows: Doc201TrackerDateKeptRow[]
   fileDateConflict: FileDateConflict | null
-}> {
+} | null> {
   const { typeIdByKey, reminderDaysByType } = await resolveTypes(admin)
   const { employees, licenseByEmployee } = await loadEmployeesLite(admin)
   const lescTypeId = await resolveLescTypeId(admin)
@@ -434,7 +433,11 @@ async function buildPreviewStats(
   const committedBatches = await loadCommittedBatchSummaries(admin)
   const fileDateConflict = checkFileDate(input.fileDate, committedBatches)
   const previousImportDate = await loadPreviousImportDate(admin, input.excludeBatchId)
-  const { pendingByKey, approvedExpiryByKey } = input.renewals
+  // Read AFTER the licences and current records, as the commit does: an approval finishing in between would otherwise be on the
+  // record but missing here, and the preview would list the older file date as an update. Null: the caller stops.
+  const renewals = await loadRenewalMaps(admin)
+  if (!renewals) return null
+  const { pendingByKey, approvedExpiryByKey } = renewals
   const diff = diffDoc201({ matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: input.fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: input.absentOptionalColumns, source: input.source, trackerByKey: input.trackerByKey })
 
   const docLabelByTypeId = buildDocLabelByTypeId(typeIdByKey, lescTypeId)
@@ -511,19 +514,18 @@ export const parseDoc201Import = withRateLimit(null, async (
 
   const trackerByKey = await loadTrackerDates(admin, source)
   if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
-  const renewals = await loadRenewalMaps(admin)
-  if (!renewals) return { error: RENEWAL_CHECK_FAILED }
 
-  const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = await buildPreviewStats(admin, {
+  const built = await buildPreviewStats(admin, {
     source,
     trackerByKey,
-    renewals,
     rows: parsed.rows,
     totalRows: parsed.totalRows,
     absentOptionalColumns: parsed.absentOptionalColumns,
     ignoredDateColumns: parsed.ignoredDateColumns,
     fileDate,
   })
+  if (!built) return { error: RENEWAL_CHECK_FAILED }
+  const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = built
 
   // Stage the preview batch row (holds parsed rows for re-diff on commit).
   // The conflict verdict rides along so the commit can tell "the admin saw this
@@ -589,13 +591,10 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
   const source = sourceOf(batch.source)
   const trackerByKey = await loadTrackerDates(admin, source)
   if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
-  const renewals = await loadRenewalMaps(admin)
-  if (!renewals) return { error: RENEWAL_CHECK_FAILED }
 
-  const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = await buildPreviewStats(admin, {
+  const built = await buildPreviewStats(admin, {
     source,
     trackerByKey,
-    renewals,
     rows: payload.rows,
     // `rowsRead` counts every data row the workbook had, which is not
     // necessarily `rows.length`. Carrying the staged figure forward keeps a
@@ -606,6 +605,8 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
     fileDate: input.fileDate,
     excludeBatchId: input.importId,
   })
+  if (!built) return { error: RENEWAL_CHECK_FAILED }
+  const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = built
 
   const nextPayload = { ...payload, fileDate: input.fileDate, absentOptionalColumns, ignoredDateColumns, fileDateConflict, inferredAsOf }
   const { error } = await (admin as any)

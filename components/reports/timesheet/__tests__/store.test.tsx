@@ -148,6 +148,21 @@ describe('an opened day', () => {
     expect(forbidden()).not.toBeInTheDocument()
   })
 
+  // Failure caught: the closing panel takes the focus back to its own cell, which closes the day just opened: two presses per day.
+  it('opens the next day in one press while another day is open', async () => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    actions.openDay.mockResolvedValue({ error: 'not under test' })
+    open()
+    const row = await screen.findByRole('row', { name: /Alpha Guard/ })
+    fireEvent.click(within(row).getByRole('button', { name: /Dec 1:/ }))
+    await screen.findByRole('dialog', { name: /Dec 1$/ })
+    fireEvent.click(within(row).getByRole('button', { name: /Dec 2:/ }))
+    await screen.findByRole('dialog', { name: /Dec 2$/ })
+    // The focus is given back in a timer of the closing panel.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByRole('dialog', { name: /Dec 2$/ })).toBeTruthy()
+  })
+
   it('shows the day as read when it was opened, not as the store was loaded', async () => {
     actions.openStore.mockResolvedValue({ ok: true, data: view() })
     actions.openDay.mockResolvedValue({

@@ -221,7 +221,9 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
 
   const returnFocus = (e: Event) => {
     e.preventDefault()
-    if (!cardOpen.current) anchorRef.current.focus()
+    // Only when nothing else has the focus by now: taken from the panel of the next day, it would close that one.
+    const taken = document.activeElement && document.activeElement !== document.body
+    if (!cardOpen.current && !taken) anchorRef.current.focus()
   }
 
   const body = (

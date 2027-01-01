@@ -444,8 +444,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         ]}
         activePanel={!showActive ? null : (
           <>
-            <ReturnedLoginsSection anchorId="returned-logins" rows={returnedLogins} canOpenEmployees={canOpenEmployees} />
-            {returnedLogins.length > 0 && <div className="h-8" />}
+            <ReturnedLoginsSection anchorId="returned-logins" rows={returnedLogins} canOpenEmployees={canOpenEmployees} unavailable={replacedData === null} />
+            {(returnedLogins.length > 0 || replacedData === null) && <div className="h-8" />}
             <UsersSection anchorId="admin-accounts" title="Admin accounts" rows={adminRows} empty="No admin accounts yet." isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} now={now} bulkAction="assign-role" />
             <div className="h-8" />
             <UsersSection anchorId="linked-accounts" title="Linked accounts" rows={linkedRows} empty="No linked accounts yet." isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} now={now} bulkAction="assign-role" canPromote />

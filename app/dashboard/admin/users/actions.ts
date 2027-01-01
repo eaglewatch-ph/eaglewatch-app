@@ -378,8 +378,9 @@ async function readReplaceOffer(decision: LinkDecision, userId: string, queueMod
       admin.from('employees').select('id').eq('user_id', old.id),
       admin.from('employees').select('id').contains('linked_user_ids', [old.id]),
     ])
-    if (primary.error || alias.error) return noOffer(unread)
-    if ([...(primary.data ?? []), ...(alias.data ?? [])].some((r: { id: string }) => r.id !== emp.id)) {
+    // A lost connection comes back with no error at all ({ data: null, status: 0 }): that is "could not check", never "nobody holds it".
+    if ([primary, alias].some((r) => r.error || r.status === 0 || !Array.isArray(r.data))) return noOffer(unread)
+    if ([...primary.data, ...alias.data].some((r: { id: string }) => r.id !== emp.id)) {
       return noOffer("The old login is also on another employee's record, so it can't be turned off here.")
     }
     // A login that could not be turned back on is not turned off: only a plain `false` passes.

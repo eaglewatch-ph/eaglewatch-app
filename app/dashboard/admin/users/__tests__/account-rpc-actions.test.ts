@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   hasAdmin: true,
   writes: [] as string[],
   failReadOfProfile: null as string | null,   // a profiles read filtered by this id answers with an error
+  lostRead: null as string | null,   // a read with this `column=value` filter answers like a lost connection in supabase-js
   audit: vi.fn(async () => undefined),
   authUser: null as Record<string, unknown> | null,   // what auth.admin.getUserById answers (null = no such user)
   authLookupThrows: false,
@@ -58,12 +59,14 @@ function makeClient(opts: { hideFromUser?: boolean } = {}) {
       const filters: Array<(r: Row) => boolean> = []
       const q: Record<string, unknown> = {}
       let eqId: unknown
+      let lost = false
       const readError = () => (table === 'profiles' && mocks.failReadOfProfile !== null && eqId === mocks.failReadOfProfile ? { message: 'read failed' } : null)
       const rows = () =>
         (mocks.db[table] ?? []).filter((r) => !(opts.hideFromUser && r.hidden_from_user) && filters.every((f) => f(r)))
       q.select = () => q
-      q.eq = (col: string, val: unknown) => { if (col === 'id') eqId = val; filters.push((r) => r[col] === val); return q }
+      q.eq = (col: string, val: unknown) => { if (col === 'id') eqId = val; lost ||= mocks.lostRead === `${col}=${val}`; filters.push((r) => r[col] === val); return q }
       q.contains = (col: string, vals: unknown[]) => {
+        lost ||= mocks.lostRead === `${col}=${vals}`
         filters.push((r) => Array.isArray(r[col]) && vals.every((v) => (r[col] as unknown[]).includes(v)))
         return q
       }
@@ -77,7 +80,7 @@ function makeClient(opts: { hideFromUser?: boolean } = {}) {
       for (const m of ['update', 'insert', 'delete', 'upsert']) q[m] = () => { mocks.writes.push(`${table}.${m}`); return q }
       q.maybeSingle = async () => (readError() ? { data: null, error: readError() } : { data: rows()[0] ?? null, error: null })
       q.single = async () => (readError() ? { data: null, error: readError() } : { data: rows()[0] ?? null, error: null })
-      q.then = (resolve: (v: unknown) => unknown) => resolve({ data: rows(), error: null })
+      q.then = (resolve: (v: unknown) => unknown) => resolve(lost ? { data: null, error: null, status: 0 } : { data: rows(), error: null })
       return q
     },
   }
@@ -134,6 +137,7 @@ beforeEach(() => {
   mocks.hasAdmin = true
   mocks.writes = []
   mocks.failReadOfProfile = null
+  mocks.lostRead = null
   mocks.gate.mockReset().mockResolvedValue(gateResult())
   mocks.rpc.mockReset().mockResolvedValue({ data: { status: 'ok', granted_roles: ['guard'], email: null }, error: null })
   mocks.createAdminClient.mockClear()
@@ -717,6 +721,8 @@ describe('linking and turning the old login off', () => {
     ['a self sign-up login', () => { replies.marker = { data: true, error: null } }, UNPROVEN],
     ['an unknown self sign-up answer', () => { replies.marker = { data: null, error: null } }, UNPROVEN],
     ['a failed self sign-up check', () => { replies.marker = { data: null, error: { code: '57014' } } }, UNREADABLE],
+    ['a lost primary holder read', () => { mocks.lostRead = `user_id=${OLD}` }, UNREADABLE],
+    ['a lost alias holder read', () => { mocks.lostRead = `linked_user_ids=${OLD}` }, UNREADABLE],
   ])('no offer, and a ticked confirm writes nothing: %s', async (_label, change, reason) => {
     const expected = await confirmation()
     change()

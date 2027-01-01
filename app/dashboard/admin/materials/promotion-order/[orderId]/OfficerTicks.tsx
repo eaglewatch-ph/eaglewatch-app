@@ -24,17 +24,24 @@ interface Props {
 
 export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props) {
   const { write, pending, error } = useRecordWrite()
-  /** Only the lines touched since the last save. */
-  const [edits, setEdits] = useState<Record<number, { ticked: boolean; date: string }>>({})
+  /** Only the lines touched since the last save; `base` is what the line held when its edit began. */
+  const [edits, setEdits] = useState<Record<number, { ticked: boolean; date: string; base: string | null }>>({})
   /** What the last save answered, shown until the page has it too. */
   const [saved, setSaved] = useState<{ version: number; dates: Record<number, string | null> } | null>(null)
   const answered = saved && saved.version > version ? saved : null
 
   const rows = slots.map((slot) => {
     const kept = answered ? answered.dates[slot.slotNo] : slot.signedOn
-    const { ticked, date } = edits[slot.slotNo] ?? { ticked: kept !== null, date: kept ?? '' }
+    const edit = edits[slot.slotNo]
+    // The line was saved by someone else since the edit began, as something other than the edit: the edit does not count.
+    const overtaken = !!edit && kept !== edit.base && kept !== (edit.ticked ? edit.date : null)
+    const live = overtaken ? undefined : edit
+    const { ticked, date } = live ?? { ticked: kept !== null, date: kept ?? '' }
     const value = ticked ? date : null
-    return { slot, kept, ticked, date, value, changed: value !== kept, bad: ticked && (!date || date > today) }
+    return {
+      slot, kept, base: live ? live.base : kept, overtaken, ticked, date, value,
+      changed: value !== kept, bad: ticked && (!date || date > today),
+    }
   })
   const changed = rows.filter((r) => r.changed)
   const bad = changed.some((r) => r.bad)
@@ -54,14 +61,15 @@ export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props)
   return (
     <div className="space-y-3">
       <ul className="space-y-2">
-        {rows.map(({ slot, kept, ticked, date }) => {
+        {rows.map(({ slot, kept, base, overtaken, ticked, date }) => {
           const who = slot.name.trim() || 'No name'
-          const set = (next: { ticked: boolean; date: string }) => setEdits((e) => ({ ...e, [slot.slotNo]: next }))
+          const set = (next: { ticked: boolean; date: string }) => setEdits((e) => ({ ...e, [slot.slotNo]: { ...next, base } }))
           return (
             <li key={slot.slotNo} className="flex flex-col gap-2 rounded-md border p-3 md:flex-row md:items-center md:justify-between">
               <div className="min-w-0 break-words text-sm">
                 <p className="font-semibold">{slot.roleLabel}</p>
                 <p className="text-muted-foreground">{slot.title ? `${who}, ${slot.title}` : who}</p>
+                {canEdit && overtaken && <p role="alert" className="text-warning-fg">Changed by someone else meanwhile. Check this line.</p>}
               </div>
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-3">

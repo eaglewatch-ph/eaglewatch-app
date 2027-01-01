@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { PromotionListSite } from '@/lib/promotion-order/list-build'
 import type { SiteCommander, SiteOrderStatus } from '@/lib/promotion-order/types'
 import OrderStatusStrip from '@/components/promotion-order/OrderStatusStrip'
+import { OfficerTicks } from '../[orderId]/OfficerTicks'
 import DetachmentsTab from '../_list/DetachmentsTab'
 import { filterSites, groupByCommander, orderCount, NO_COMMANDER, type ListFilters } from '../_list/view'
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), strip: vi.fn() }))
+const mocks = vi.hoisted(() => ({ list: vi.fn(), strip: vi.fn(), signatures: vi.fn() }))
 vi.mock('@/lib/promotion-order/list', () => ({ loadPromotionList: mocks.list }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
 vi.mock('../_list/load-strip', () => ({ loadOrderStrip: mocks.strip }))
-vi.mock('../actions', () => ({ waivePromotionChange: vi.fn() }))
+vi.mock('../actions', () => ({ waivePromotionChange: vi.fn(), savePromotionSignatures: mocks.signatures }))
 vi.mock('@/lib/ui/stream-settled', () => ({ whenStreamSettled: () => Promise.resolve() }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -98,5 +99,26 @@ describe('the strip on the Supervisors tab', () => {
     })
     render(<OrderStatusStrip detachmentId="a" renderKey="1" />)
     expect((await screen.findByText(/Newest:/)).textContent).toContain('5 of 5 signed, signed copy still to upload')
+  })
+})
+
+describe('the officer lines of one order', () => {
+  // Saved over a page read again, the older edit would replace the date another administrator saved in the meantime.
+  it('does not send the edit of a line that someone else changed meanwhile', async () => {
+    mocks.signatures.mockResolvedValue({ ok: true, data: { state: 'waiting', version: 3 } })
+    const slot = (slotNo: number, signedOn: string | null) => ({ slotNo, roleLabel: `Officer ${slotNo}`, name: 'Sample', title: null, signedOn })
+    const ticks = (version: number, first: string) => (
+      <OfficerTicks orderId="o1" version={version} today="2026-12-30" canEdit slots={[slot(1, first), slot(2, null)]} />
+    )
+    const date = () => screen.getByLabelText<HTMLInputElement>('Date signed, Officer 1, Sample')
+    const page = render(ticks(1, '2026-12-20'))
+    fireEvent.change(date(), { target: { value: '2026-12-21' } })
+    fireEvent.click(screen.getByLabelText('Signed, Officer 2, Sample'))
+    page.rerender(ticks(2, '2026-12-22'))
+
+    expect(date().value).toBe('2026-12-22')
+    expect(screen.getByRole('alert').textContent).toContain('Changed by someone else')
+    fireEvent.click(screen.getByRole('button', { name: 'Save signatures' }))
+    await waitFor(() => expect(mocks.signatures).toHaveBeenCalledWith({ orderId: 'o1', version: 2, slots: [{ slotNo: 2, signedOn: '2026-12-30' }] }))
   })
 })

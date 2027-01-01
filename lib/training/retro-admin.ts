@@ -116,6 +116,7 @@ export async function loadEnforcedGuardFacts(employeeIds?: string[], extraCurric
 
   const empIds = Array.from(new Set(enrollments.map((e: any) => e.employee_id)))
   // With a basis, its modules are chosen by id below: their ids would not all fit in the request beside the guards'.
+  // The live module row must not decide: a module moved out of its curriculum and back would be left uncounted.
   const basisModules = basis && new Map(basis.modules.filter((m) => basis.curriculumIds.includes(m.curriculum_id)).map((m) => [m.id, m]))
   const completions = basisModules?.size === 0 ? [] : await selectAllInChunks<any>(empIds, (chunk) => {
     const rows = admin
@@ -125,7 +126,7 @@ export async function loadEnforcedGuardFacts(employeeIds?: string[], extraCurric
       .is('superseded_at', null)
       .not('completed_at', 'is', null)
     return basis
-      ? rows.in('training_modules.curriculum_id', basis.curriculumIds)
+      ? rows
       : rows
         .eq('training_modules.is_required', true)
         .eq('training_modules.status', 'published')

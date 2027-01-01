@@ -208,13 +208,13 @@ describe('getRetroLockPreview', () => {
     exemptions: (over.exemptions ?? []).map((site, i) => ({ id: `x${i}`, curriculum_id: 'c1', detachment_id: site })),
     modules: [{ id: 'm1', curriculum_id: 'c1', refresher_interval_value: over.days ?? 30, refresher_interval_unit: 'days' }],
   })
-  // A finished enrolment whose module was completed 60 days ago; the row's own module flags say 365 days.
+  // A finished enrolment whose module was completed 60 days ago; the row's own module says 365 days, another curriculum.
   const finished = (guard: string, site: string) => ({
     ...row(guard, 'c1', 100, { site, enforced: false }), status: 'complete',
   })
   const completion = (guard: string, module = 'm1') => ({
     employee_id: guard, module_id: module, completed_at: daysAgo(60),
-    training_modules: { curriculum_id: 'c1', is_required: true, status: 'published', refresher_interval_value: 365, refresher_interval_unit: 'days' },
+    training_modules: { curriculum_id: 'c2', is_required: true, status: 'published', refresher_interval_value: 365, refresher_interval_unit: 'days' },
   })
 
   // Counted on what the tables said a moment later, then compared with what the basis said: a change made and undone in between got through.
@@ -228,7 +228,8 @@ describe('getRetroLockPreview', () => {
     await expect(getRetroLockPreview({ switchToHard: basisOf(['c1'], { exemptions: ['d2'] }) }, SAVED_SOFT, NOW))
       .resolves.toEqual({ locked: 2, newlyLocked: 2 })
     expect(db.filters).toContainEqual(['training_enrollments', 'in', 'curriculum_id', ['c1']])
-    expect(db.filters.filter(([, , column]) => /retro_enforced|\.active|is_required|\.status/.test(String(column)))).toEqual([])
+    // A filter on the live curriculum drops a module moved out and back before the write: left uncounted, never refused.
+    expect(db.filters.filter(([, , column]) => /retro_enforced|\.active|is_required|\.status|training_modules\.curriculum_id/.test(String(column)))).toEqual([])
   })
 
   // Read live instead, a curriculum enforced after the basis would be counted although the database is not told about it.

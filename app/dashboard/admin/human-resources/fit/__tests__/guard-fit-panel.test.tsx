@@ -2,6 +2,8 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 import { stubPing, settleProbes, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
+import { toast } from 'sonner'
+import { SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh'
 
 // The failures caught: after picking one guard there was no way to pick another; a URL change (Back / Forward) left the
 // page on the old guard; a late or rejected call left the wrong guard's answer, a blank list or a skeleton on screen.
@@ -131,6 +133,25 @@ describe('Guard Fit client: a call that is rejected', () => {
     expect(guardsAsked()).toEqual(['g-a', 'g-a'])
   })
 
+  // The toast stays until something says the server answered: a Retry that works must not leave "can't reach the server" up.
+  it('closes the connection-lost toast once a later call answers', async () => {
+    stubPing({ reachable: false })
+    m.suggest.mockRejectedValueOnce(new Error('socket hang up'))
+    m.roadCheck.mockResolvedValue({ ok: true, routes: [] })
+    m.bands.mockResolvedValue({})
+    render(client('g-a'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    const answered = async (act_: () => void) => {
+      vi.mocked(toast.dismiss).mockClear()
+      act_()
+      await waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith(SAFE_REFRESH_TOAST_ID))
+    }
+    await answered(() => fireEvent.click(screen.getByRole('button', { name: 'Retry' })))
+    await screen.findByText('Site for g-a')
+    await answered(() => fireEvent.click(screen.getByRole('button', { name: ROAD_BUTTON })))
+    await answered(() => fireEvent.click(screen.getByRole('button', { name: 'Crew experience' })))
+  })
+
   it('says the user is signed out, and does not re-read', async () => {
     m.suggest.mockRejectedValueOnce(new Error(SIGNED_OUT_BODY))
     render(client('g-a'))
@@ -198,5 +219,32 @@ describe('Guard Fit client: the road check', () => {
     expect(screen.queryByText(/4\.2 km/)).toBeNull()
     await act(async () => { road.resolve({ ok: true, routes: [{ detachmentId: 'd1', roadKm: 9.9, minutes: 30 }] }) })
     expect(screen.queryByText(/9\.9 km/)).toBeNull()
+  })
+})
+
+describe('Guard Fit client: a guard whose home is not on the map', () => {
+  const withoutHome = (origin: { lat: number; lng: number; source: 'current_site'; label: string } | null) => {
+    const { view } = viewFor('g-a', 'Site for g-a')
+    return {
+      ok: true,
+      view: { ...view, origin, sites: origin ? view.sites : [], inputs: { ...view.inputs, detachmentId: 'd9', detachmentName: 'Demo Post', hasHomeGeocode: false } },
+    }
+  }
+
+  // The summary above names the assigned site: the warning must not deny it (the site is only unusable to measure from).
+  it('does not say an assigned guard has no current site', async () => {
+    m.suggest.mockResolvedValue(withoutHome(null))
+    render(client('g-a'))
+    await screen.findByText('Demo Post')
+    expect(document.body.textContent).toContain("distance can't be measured")
+    expect(document.body.textContent).not.toContain('they have no current site')
+  })
+
+  // The road check needs home coordinates, so here it could only ever answer with an error.
+  it('offers no road check when the km are from the current site', async () => {
+    m.suggest.mockResolvedValue(withoutHome({ lat: 1, lng: 2, source: 'current_site', label: 'current site (Demo Post)' }))
+    render(client('g-a'))
+    await screen.findByText('Site for g-a')
+    expect(screen.queryByRole('button', { name: ROAD_BUTTON })).toBeNull()
   })
 })

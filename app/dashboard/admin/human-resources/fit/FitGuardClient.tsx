@@ -17,7 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
-import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { cn } from '@/lib/utils'
@@ -103,6 +103,7 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
       if (runGenRef.current !== gen) return
       try {
         const r: SuggestResult = await suggestBetterPlacements({ guardId: id, onlyNeed, onlyEligible: onlyQualified })
+        noteServerReached()
         if (runGenRef.current !== gen) return
         if ('error' in r) { setErr(r.error); setView(null) } else setView(r.view)
       } catch (e) {
@@ -140,6 +141,7 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
     setRoadBusy(true)
     try {
       const r = await roadCheckTopPlacements(id, detachmentIds)
+      noteServerReached()
       if (roadGenRef.current !== gen) return
       if (!r.ok) setRoadErr(r.error)
       else setRoadChecks((prev) => ({ ...prev, ...Object.fromEntries(r.routes.map((x) => [x.detachmentId, x])) }))
@@ -157,7 +159,9 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
     bandsAskedRef.current = true
     setBandErr('')
     try {
-      setBandByDet(await loadCrewExperienceBands())
+      const bands = await loadCrewExperienceBands()
+      noteServerReached()
+      setBandByDet(bands)
     } catch (e) {
       addBreadcrumbLazy('action.rejected', 'human-resources:fit:crew-experience')
       setBandErr(actionFailureText(e, "Couldn't load crew experience. Check your connection and try again."))
@@ -195,7 +199,7 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
 
             {!view.origin && (
               <Banner tone="warn" icon={TriangleAlert}>
-                This guard&apos;s home address isn&apos;t on the map yet and they have no current site, so distance can&apos;t be measured.
+                This guard&apos;s home address isn&apos;t on the map yet and {view.inputs.detachmentId ? "their current site can't be measured from" : 'they have no current site'}, so distance can&apos;t be measured.
                 Add a home address on their profile, or use &ldquo;Find home addresses&rdquo; on the Weights page.
               </Banner>
             )}
@@ -218,22 +222,24 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
               {view.sites.length > 0 && (
                 <>
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{view.sites.length} {view.sites.length === 1 ? 'site' : 'sites'}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className={TAP_MD}
-                    disabled={roadBusy}
-                    onClick={() => void roadCheck(guardId, view.sites.slice(0, 3).map((x) => x.detachmentId))}
-                    title="Fetch real road routes (kept for next time)"
-                  >
-                    {roadBusy ? 'Checking road travel…' : view.sites.length === 1 ? 'Check road travel for this site' : `Check road travel for the top ${Math.min(3, view.sites.length)}`}
-                  </Button>
+                  {view.origin?.source === 'home' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className={TAP_MD}
+                      disabled={roadBusy}
+                      onClick={() => void roadCheck(guardId, view.sites.slice(0, 3).map((x) => x.detachmentId))}
+                      title="Fetch real road routes (kept for next time)"
+                    >
+                      {roadBusy ? 'Checking road travel…' : view.sites.length === 1 ? 'Check road travel for this site' : `Check road travel for the top ${Math.min(3, view.sites.length)}`}
+                    </Button>
+                  )}
                 </>
               )}
             </div>
 
-            {roadErr && (
+            {roadErr && view.origin?.source === 'home' && (
               <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger-fg">
                 <p className="min-w-0 flex-1 break-words">{roadErr}</p>
                 <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => void roadCheck(guardId, view.sites.slice(0, 3).map((x) => x.detachmentId))}>

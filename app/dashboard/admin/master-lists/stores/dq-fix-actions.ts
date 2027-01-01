@@ -80,9 +80,8 @@ export const clearDutyWindow = withRateLimit(
     if (!input?.detId || !isShift(input.shift)) return { ok: false, error: 'Invalid request.' }
     const c = COLS[input.shift]
     const supabase = await createClient()
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     // pii-read: open-columns — the columns are the duty start and end pair of one shift
-    const { data: row } = await (supabase as any).from('detachments')
+    const { data: row } = await (supabase as any).from('detachments') // eslint-disable-line @typescript-eslint/no-explicit-any
       .select(`id, ${c.start}, ${c.end}`).eq('id', input.detId).maybeSingle()
     if (!row) return { ok: false, error: 'Store not found.' }
     const start = row[c.start] as string | null
@@ -96,9 +95,8 @@ export const clearDutyWindow = withRateLimit(
     // yields 0 rows instead of silently deleting the newer window. .select('id')
     // makes a 0-row update (changed row, RLS, row vanished) visible instead of
     // reporting a success that changed nothing.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     // pii-read: open-columns — the columns are the duty start and end pair of one shift
-    let upd = (supabase as any).from('detachments')
+    let upd = (supabase as any).from('detachments') // eslint-disable-line @typescript-eslint/no-explicit-any
       .update({ [c.start]: null, [c.end]: null }).eq('id', input.detId)
     upd = start == null ? upd.is(c.start, null) : upd.eq(c.start, start)
     upd = end == null ? upd.is(c.end, null) : upd.eq(c.end, end)
@@ -140,18 +138,16 @@ export const undoClearDutyWindow = withRateLimit(
     if (t.start == null && t.end == null) return { ok: false, error: 'Invalid undo token.' }
     const c = COLS[t.shift]
     const supabase = await createClient()
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     // pii-read: open-columns — the columns are the duty start and end pair of one shift
-    const { data: row } = await (supabase as any).from('detachments')
+    const { data: row } = await (supabase as any).from('detachments') // eslint-disable-line @typescript-eslint/no-explicit-any
       .select(`id, ${c.start}, ${c.end}`).eq('id', t.detId).maybeSingle()
     if (!row) return { ok: false, error: 'Store not found.' }
     if (!blank(row[c.start]) || !blank(row[c.end])) return { ok: false, error: 'The window was changed since — undo skipped.' }
     // The write is itself conditional on both columns still being NULL, so a
     // re-set landing between the read above and this write cannot be clobbered
     // (0 rows hit → skipped, never a silent overwrite or a false success).
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     // pii-read: open-columns — the columns are the duty start and end pair of one shift
-    const { data: hit, error } = await (supabase as any).from('detachments')
+    const { data: hit, error } = await (supabase as any).from('detachments') // eslint-disable-line @typescript-eslint/no-explicit-any
       .update({ [c.start]: t.start ?? null, [c.end]: t.end ?? null })
       .eq('id', t.detId).is(c.start, null).is(c.end, null).select('id')
     if (error) return { ok: false, error: 'Undo failed. Try again.' }

@@ -10,6 +10,7 @@
 // they inherit the client-level default and incidents do reach the contact.
 
 import type { AnomalyRule, AnomalyResult, AnomalyItem, AnomalyCtx } from '../types'
+import { requireAdmin } from '@/lib/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { siteInheritsClientRecipients } from '@/lib/detachments/data-gap'
 import { dataCompletenessHref } from '@/lib/detachments/data-completeness-href'
@@ -58,7 +59,8 @@ export const missingCiRecipientsRule: AnomalyRule = {
     const { supabase } = ctx
 
     // 1. Load all active detachments with their own CI recipients + client FK.
-    // Recipient lists are read by the server; the dashboard that runs this rule is gated to the admin tier.
+    // Recipient lists are read by the server. The card's visibility goes by classification, so the admin role is demanded here.
+    await requireAdmin()
     const { data: active, error } = await (createAdminClient() as any)
       .from('detachments')
       .select('id, name, client_id, client_email_recipients')

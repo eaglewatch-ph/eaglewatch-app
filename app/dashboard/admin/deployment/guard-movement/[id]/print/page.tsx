@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import PrintView from './PrintView'
 import { loadAoPrintData, resolveAoSignatureImages } from './load-print-data'
@@ -13,6 +14,8 @@ export default async function AssignmentOrderPrintPage({
 }: {
   params: Promise<{ id: string }>
 }) {
+  // Here as well as in the layout: the loader reads the site phone with the service role.
+  await requireAdmin()
   const { id } = await params
   const r = await loadAoPrintData(await createClient(), id)
   if (!r.ok) return <div className="p-6 text-sm text-gray-500">{r.message}</div>

@@ -52,7 +52,8 @@ export default async function SingleDmcPage({
   params: Promise<{ detachment_id: string; period_code: string }>
 }) {
   const access = await getAdminAccess()
-  if (!access || !canViewSection(access, 'manhour-dmc')) redirect('/dashboard')
+  // The admin role too: canViewSection also admits a classified profile without it, and this page reads with the service role.
+  if (!access?.isAdmin || !canViewSection(access, 'manhour-dmc')) redirect('/dashboard')
 
   const canWrite = canEditSection(access, 'manhour-dmc')
   const { detachment_id: detachmentId, period_code: periodCode } = await params

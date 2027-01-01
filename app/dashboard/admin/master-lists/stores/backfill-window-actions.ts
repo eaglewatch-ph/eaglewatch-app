@@ -135,9 +135,8 @@ export const backfillDutyWindows = withRateLimit(
 
     for (const u of plan.updates) {
       // Compare-and-set: only write while every column in the payload is still NULL.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       // pii-read: open-columns — the compare-and-set columns are duty window columns only
-      let upd = (supabase.from('detachments') as any).update(u.payload).eq('id', u.id)
+      let upd = (supabase.from('detachments') as any).update(u.payload).eq('id', u.id) // eslint-disable-line @typescript-eslint/no-explicit-any
       for (const key of Object.keys(u.payload)) upd = upd.is(key, null)
       const { data: hit, error } = await upd.select('id')
       if (error) {
@@ -234,9 +233,8 @@ export const undoBackfillDutyWindows = withRateLimit(
     for (const [id, written] of Object.entries(sites)) {
       // Null each written column only while it still holds the written value
       // (Postgres compares the `time` column to 'HH:MM' as HH:MM:00, so .eq is exact).
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       // pii-read: open-columns — the compare-and-set columns are duty window columns only
-      let upd = (supabase.from('detachments') as any)
+      let upd = (supabase.from('detachments') as any) // eslint-disable-line @typescript-eslint/no-explicit-any
         .update(Object.fromEntries(Object.keys(written).map((k) => [k, null])))
         .eq('id', id)
       for (const [k, val] of Object.entries(written)) upd = upd.eq(k, val)

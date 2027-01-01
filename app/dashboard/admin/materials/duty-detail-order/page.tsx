@@ -1,5 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { requireAdmin } from '@/lib/auth'
+import { canEditSection } from '@/lib/admin-rbac/access'
+import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { loadDdoDashboard } from '@/lib/ddo/dashboard-data'
 import {
   filterDdoRows, sortDdoRows, summarizeDdoCounts, parseEmailPauseParam, parseAutoEmailParam,
@@ -17,7 +19,9 @@ type SP = {
 }
 
 export default async function Page({ searchParams }: { searchParams: Promise<SP> }) {
-  const access = await getAdminAccess()
+  // Before loadDdoDashboard, which reads contact details with the service role (it also serves a cron, so the gate is here).
+  await requireAdmin()
+  const access = await requireAdminSection('materials')
   const canEdit = canEditSection(access, 'materials')
 
   const sp = await searchParams

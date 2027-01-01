@@ -31,7 +31,7 @@ export async function dataGapIdsForRows(
     .from('clients')
     .select('id, client_email_recipients')
   // A failed read must not look like "no recipients": that would mark every inheriting site as a gap.
-  if (clientError) throw new Error(`Could not read the client email recipients: ${clientError.message}`)
+  if (clientError) throw new Error('Could not read the client email recipients.')
   const clientRecipMap = new Map<string, string[]>()
   for (const c of (clientData ?? []) as { id: string; client_email_recipients: string[] | null }[]) {
     if ((c.client_email_recipients ?? []).length > 0) {
@@ -52,7 +52,7 @@ export async function dataGapIdsForRows(
       supabase.from('idof_entries').select('detachment_id').in('detachment_id', chunk),
     ])
     // A failed read must not look like "no gaps".
-    if (colsError) throw new Error(`Could not read the detachment contact fields: ${colsError.message}`)
+    if (colsError) throw new Error('Could not read the detachment contact fields.')
     for (const c of (cols ?? [])) colRows.push(c)
     for (const e of (idof ?? []) as { detachment_id: string | null }[]) {
       if (e.detachment_id) idofSet.add(e.detachment_id)

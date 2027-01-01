@@ -68,7 +68,7 @@ export async function loadAoPrintData(supabase: any, id: string, cache?: AoPrint
   ] = await Promise.all([
     (supabase as any).from('employees').select('full_name, first_name, last_name, guard_code, previous_guard_codes, position').eq('id', report.guard_id).maybeSingle(),
     memo(cache, `detachment:${report.detachment_id}`, () =>
-      // The site phone is read by the server: requireAdmin() in guard-movement/layout.tsx gates both print screens.
+      // The site phone is read by the server: each print page demands the admin role itself before calling this loader.
       (createAdminClient() as any).from('detachments').select('name, address_1, address_2, contact_number, client_id, ddo_shift_hours').eq('id', report.detachment_id).maybeSingle()),
     report.ao_sic_id
       ? (supabase as any).from('employees').select('full_name, position').eq('id', report.ao_sic_id).maybeSingle()

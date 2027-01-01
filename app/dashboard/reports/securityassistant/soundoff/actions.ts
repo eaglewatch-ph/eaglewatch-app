@@ -73,6 +73,8 @@ type SubmitSAResult = {
 }
 
 const LIST_PATH = '/dashboard/reports/securityassistant/soundoff'
+// An End whose form named another Start than the open one: filing it would change that duty's paid hours.
+const OPEN_START_CHANGED_MESSAGE = 'Your open Start of Duty changed since this page was opened, so this End of Duty was not saved. Please reload the page and file your End of Duty again.'
 // A guard refusal whose open Start is no longer there when re-read (it was closed or removed in between).
 // The edit page's hidden version (sa_soundoff_edit_version, read DB-side at load) is missing or no longer matches the row.
 const EDIT_PAGE_STALE = 'This page is out of date — reload it and try again.'
@@ -162,6 +164,11 @@ export async function submitSASoundoff(
       (latestStart.id === formData.get('expected_start_id') || isQueuedStartOf(formData, latestStart.client_submission_id))
     if (type === 'end' && latestStart && !provenStart && endNeedsStartProof(formData, savedOffline, latestStart.submitted_at)) {
       return lateResult(queuedEndNoStartMessage('sa'))
+    }
+    // The form named the Start it was ending: never file it onto another one, unless that one is the Start queued before this End.
+    const namedStartId = ((formData.get('expected_start_id') as string | null) ?? '').trim()
+    if (type === 'end' && openStart && namedStartId && openStart.id !== namedStartId && !isQueuedStartOf(formData, openStart.client_submission_id)) {
+      return savedOffline ? lateResult(queuedEndNoStartMessage('sa')) : { error: OPEN_START_CHANGED_MESSAGE }
     }
     if (type === 'start' && openStart) {
       return {

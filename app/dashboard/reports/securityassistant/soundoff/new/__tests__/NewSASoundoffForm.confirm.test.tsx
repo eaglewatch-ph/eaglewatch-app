@@ -24,7 +24,8 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/offline/submit-with-offline-fallback', () => ({
   submitWithOfflineFallback: async (opts: { online: () => Promise<void> }) => { await opts.online(); return { queued: false } },
 }))
-vi.mock('@/lib/offline/use-online-status', () => ({ isOnline: () => true, useOnlineStatus: () => true }))
+let online = true
+vi.mock('@/lib/offline/use-online-status', () => ({ isOnline: () => online, useOnlineStatus: () => online }))
 vi.mock('@/lib/offline/idb', () => ({ idbGetAll: vi.fn().mockResolvedValue([]) }))
 vi.mock('@/lib/use-is-super-admin', () => ({ useIsSuperAdmin: () => true }))
 vi.mock('@/lib/monitoring/use-submit-telemetry', () => ({
@@ -67,7 +68,7 @@ beforeEach(() => {
   deleteSASoundoff.mockRejectedValue(nextRedirect())   // success arrives as a redirect rejection
   window.confirm = vi.fn(() => true)
 })
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); online = true })
 
 describe('NewSASoundoffForm "Delete & refile" confirmation', () => {
   it('opens an in-app alertdialog, never window.confirm, and does nothing yet', async () => {
@@ -211,5 +212,13 @@ describe('NewSASoundoffForm End of Duty', () => {
     fireEvent.submit(container.querySelector('form')!)
     await waitFor(() => expect(submitSASoundoff).toHaveBeenCalled())
     expect((submitSASoundoff.mock.calls[0][1] as FormData).get('expected_start_id')).toBe('open-1')
+  })
+
+  // Catches: a cached page opened offline naming a long-closed Start, so a genuine End is refused.
+  it('names no Start on a page opened offline', () => {
+    online = false
+    const { container } = render(<NewSASoundoffForm cities={['Cebu']} userId="u1" openDuty={{ id: 'open-1', submitted_at: '2026-10-05T01:00:00Z', shift: 'DS' }} />)
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    expect(container.querySelector('input[name="expected_start_id"]')).toBeNull()
   })
 })

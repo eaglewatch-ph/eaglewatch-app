@@ -56,6 +56,8 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
   const [busy, setBusy] = useState(false)
   const [queued, setQueued] = useState(false)
   const [type, setType] = useState('')
+  // False on a page opened offline: an old cached copy whose openDuty may be long closed, so its End names no Start.
+  const [liveRender] = useState(isOnline)
   const [isDeleting, startDeleteTransition] = useTransition()
   // "Delete & refile" confirm: the target id is captured at click time and kept in
   // its own state, `open` is driven separately. Cancel only closes the dialog —
@@ -405,7 +407,7 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
         </div>
 
         {/* The Start this End was filed against, kept in the offline queue payload: it proves which duty a queued End closes (#761). */}
-        {type === 'end' && openDuty && <input type="hidden" name="expected_start_id" value={openDuty.id} />}
+        {type === 'end' && openDuty && liveRender && <input type="hidden" name="expected_start_id" value={openDuty.id} />}
 
         {isDayOff && openDuty && !state?.day_off_open_duty && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">

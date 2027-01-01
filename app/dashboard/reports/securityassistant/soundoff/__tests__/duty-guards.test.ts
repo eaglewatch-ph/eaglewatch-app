@@ -239,6 +239,22 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     expect(inserted()).toBe(false)
   })
 
+  // Catches: a form opened for a Start since closed elsewhere, ending the replacement Start and changing its paid hours.
+  it('writes nothing for a queued End whose form named another Start', async () => {
+    openDuty()
+    expect(await submitSASoundoff({}, end(50 / 60, { queued_start_submission: '', expected_start_id: 's-old' }))).toMatchObject({ late: true, error: expect.stringMatching(/Do not file a new Start/) })
+    expect(inserted()).toBe(false)
+  })
+
+  // Catches: the same stale form sent with signal, ending the replacement Start.
+  it('writes nothing for an online End whose form named another Start', async () => {
+    openDuty()
+    const fd = end(0, { expected_start_id: 's-old' })
+    fd.delete('saved_ms_ago')
+    expect((await submitSASoundoff({}, fd)).error).toMatch(/open Start of Duty changed/)
+    expect(inserted()).toBe(false)
+  })
+
   // Catches: the proof rule refusing a genuine End (the duty stays open and the SA's hours are not recorded).
   it.each<[string, number, Record<string, string>]>([
     ['of the Start queued before it on the phone (stamped when it was sent)', 3, { queued_start_submission: 'cs-start' }],
@@ -247,6 +263,7 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     ['saved before it the same day, by an older app that notes nothing', 3, {}],
     ['naming the open Start, although the save time reads a day early', 27, { expected_start_id: 's3' }],
     ['naming the open Start, with the phone clock moved back', -2, { expected_start_id: 's3' }],
+    ['of the Start queued before it, although the form named an earlier one', 3, { queued_start_submission: 'cs-start', expected_start_id: 's-old' }],
   ])('files an End %s', async (_case, hoursAgo, extra) => {
     openDuty()
     await expect(submitSASoundoff({}, end(hoursAgo, extra))).rejects.toMatchObject({ digest: expect.stringContaining('sa_soundoff_submitted') })

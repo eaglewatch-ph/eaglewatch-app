@@ -9,7 +9,8 @@
 //  • totalDays is computed ONLY when every listed employment is dated —
 //    a partial total must never understate real service;
 //  • overlapping records interval-merge so they can't double-count.
-import { mergeIntervals, daysBetween } from './intervals'
+import { mergeIntervals, daysBetween, sumMergedDays } from './intervals'
+import { fmtDate } from './format'
 import { isNeverStartedExit } from './constants'
 
 export type EmploymentEpisodeInput = {
@@ -56,6 +57,18 @@ export function spanMonthsLabel(start: string, end: string): string {
   if (months < 12) return `${months} mo`
   const y = Math.floor(months / 12), m = months % 12
   return m ? `${y} yr ${m} mo` : `${y} yr`
+}
+
+/** One-line note on the non-current employments (the Years of Service card). */
+export function priorEmploymentNote(employments: EmploymentRow[]): string {
+  const priors = employments.filter(e => !e.isCurrent)
+  const codes = priors.map(e => e.guardCode ?? '—').join(', ')
+  const dated = priors.every(e => e.startDate && e.endDate)
+  if (!dated) return `+ earlier employment under ${codes} — dates not yet on file`
+  // Interval-merge before summing (same as buildEmploymentHistory's
+  // totalDays) — priors can overlap and must not be double-counted.
+  const days = sumMergedDays(priors.map(e => ({ start: e.startDate!, end: e.endDate! })))
+  return `+ ${formatDaysYrMo(days)} under ${codes}`
 }
 
 export function buildEmploymentHistory(

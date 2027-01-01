@@ -158,12 +158,9 @@ export async function submitSASoundoff(
     seenStartAt = openStart?.submitted_at ?? null
     // A queued End that could be another duty's needs proof of its Start (#761, #789): the form named it, or it is the Start queued before
     // this End on the phone. Without it, that duty is neither closed by this End nor proof it was already ended.
-    if (
-      type === 'end' && latestStart &&
-      latestStart.id !== formData.get('expected_start_id') &&
-      !isQueuedStartOf(formData, latestStart.client_submission_id) &&
-      endNeedsStartProof(savedOffline, latestStart.submitted_at)
-    ) {
+    const provenStart = !!latestStart &&
+      (latestStart.id === formData.get('expected_start_id') || isQueuedStartOf(formData, latestStart.client_submission_id))
+    if (type === 'end' && latestStart && !provenStart && endNeedsStartProof(formData, savedOffline, latestStart.submitted_at)) {
       return lateResult(queuedEndNoStartMessage('sa'))
     }
     if (type === 'start' && openStart) {
@@ -201,8 +198,8 @@ export async function submitSASoundoff(
       // Start at all do we fall back to the "file a Start first" message.
       // A queued End (#761): that closing End is THIS duty's only when it was filed after this one was saved; an older one
       // closed an earlier duty and this End's Start never arrived, so it must not be told "already ended" or to file a Start now.
-      // With an unknown save time (at = null) only an End proven to be this duty's gets past the check above.
-      if (closingEnd && (!savedOffline || savedOffline.at === null || Date.parse(closingEnd.submitted_at) >= savedOffline.at)) {
+      // With an unknown save time (at = null) it is this duty's only when the Start is proven.
+      if (closingEnd && (!savedOffline || (savedOffline.at === null ? provenStart : Date.parse(closingEnd.submitted_at) >= savedOffline.at))) {
         return {
           already_ended: {
             id: closingEnd.id,

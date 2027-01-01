@@ -13,17 +13,21 @@ import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 /** Milliseconds between saving and sending, both read from the phone, so a phone clock that is simply wrong does not matter. Signed: negative = the clock moved back. */
 export const SAVED_MS_AGO_FIELD = 'saved_ms_ago'
 
-/** The clientSubmissionId of the Start queued before an End on the same phone (lib/offline/queue.ts adds it at enqueue). Phone text: compare only, never log. */
+/**
+ * The clientSubmissionId of the Start queued before an End on the same phone, empty when there is none (lib/offline/queue.ts adds it at
+ * enqueue; absent from an older app, or when the queue could not be read). Phone text: compare only, never log.
+ */
 export const QUEUED_START_FIELD = 'queued_start_submission'
 
 /** How far back the phone's clock may move before a save time counts as unknown. */
 export const CLOCK_SLACK_MS = 60_000
 
 /**
- * A save this close after Manila midnight may be from the day before. The errors add up: a clock correction (up to CLOCK_SLACK_MS) plus
- * the trip to the server (the offline runner stops waiting after HANDLER_TIMEOUT_MS, lib/offline/run-queue.ts: 120 s).
+ * How late a computed save time may read. The errors add up: a clock correction (up to CLOCK_SLACK_MS) plus the trip to the server (the
+ * offline runner stops waiting after HANDLER_TIMEOUT_MS, lib/offline/run-queue.ts: 120 s). So a save this close after Manila midnight
+ * may be from the day before, and one this close after a Start was filed may be from before it.
  */
-const MIDNIGHT_MARGIN_MS = 5 * 60_000
+const SAVE_TIME_MARGIN_MS = 5 * 60_000
 
 /** When a queued submission was saved; `at` null = the phone's clock moved back, so the day is unknown. The whole value is null for an online filing. */
 export type QueuedSave = { at: number | null } | null
@@ -60,7 +64,7 @@ export function lateSendRefusal(save: QueuedSave, type: string | null, filer: 'g
     return `${why}, so we cannot tell which day it was. If it is for today, file it again now. Otherwise ${who}, then tap Discard.`
   }
   if (save.at === null) return cannotTell(`Your phone's clock changed after this ${what} was saved`)
-  if (phtDayOfMs(save.at - MIDNIGHT_MARGIN_MS) !== phtDayOfMs(save.at)) return cannotTell(`This ${what} was saved close to midnight`)
+  if (phtDayOfMs(save.at - SAVE_TIME_MARGIN_MS) !== phtDayOfMs(save.at)) return cannotTell(`This ${what} was saved close to midnight`)
   if (phtDayOfMs(save.at) === phtDayOfMs(writeMs)) return null
   const who = filer === 'guard' ? 'Ask your SA to file it for that day' : 'Tell head office so they can add it for that day'
   return `This ${what} was saved on ${formatPhtDateTime(new Date(save.at), 'medium')} but only reached us today, so it was not recorded. ${who}, then tap Discard.`
@@ -69,11 +73,15 @@ export function lateSendRefusal(save: QueuedSave, type: string | null, filer: 'g
 /**
  * A queued End saved before a duty's Start was filed, or at an unknown time, is that duty's End only when proven (the form named that
  * Start, or isQueuedStartOf). A queued Start is filed when it is SENT, so its own End was saved before it; a Start filed later from
- * elsewhere looks the same by time, and filing the End there would change that duty's paid hours. An End saved at or after the Start
- * needs no proof (a Start filed online, then an offline End).
+ * elsewhere looks the same by time, and filing the End there would change that duty's paid hours. An End saved SAVE_TIME_MARGIN_MS or
+ * more after the Start needs no proof (a Start filed online, then an offline End).
+ * A phone that noted nothing about its queue (QUEUED_START_FIELD absent) cannot give that proof: only an End saved on an earlier Manila
+ * day than the Start needs it.
  */
-export function endNeedsStartProof(save: QueuedSave, startAt: string): boolean {
-  return save !== null && (save.at === null || save.at < Date.parse(startAt))
+export function endNeedsStartProof(fd: FormData, save: QueuedSave, startAt: string): boolean {
+  if (save === null) return false
+  if (!fd.has(QUEUED_START_FIELD)) return save.at !== null && phtDayOfMs(save.at) < phtDateOf(startAt)
+  return save.at === null || save.at - SAVE_TIME_MARGIN_MS < Date.parse(startAt)
 }
 
 /** Is the Start with this client_submission_id the one queued before this End on the phone? */

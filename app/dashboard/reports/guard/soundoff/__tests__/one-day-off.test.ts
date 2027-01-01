@@ -839,9 +839,11 @@ describe('submitGuardSoundoff — which Start a queued End may close', () => {
 
   // Catches: a night End saved at 6 AM closing the Start somebody filed at 8 AM, which records a short duty as the guard's hours.
   it.each<[string, number, Record<string, string>]>([
-    ['saved before it, with no proof', 3, {}],
+    ['saved before it, with no proof', 3, { queued_start_submission: '' }],
+    ['saved on an earlier day, by an older app that notes nothing', 10, {}],
+    ['computed 1 minute after it (the save time reads a little late)', 59 / 60, { queued_start_submission: '' }],
     ['saved before it, queued after another Start', 3, { queued_start_submission: 'cs-other' }],
-    ['with an unknown save time (phone clock moved back)', -2, {}],
+    ['with an unknown save time (phone clock moved back)', -2, { queued_start_submission: '' }],
   ])('writes nothing for an End %s', async (_case, hoursAgo, extra) => {
     openDuty()
     const res = await submitGuardSoundoff({}, end(hoursAgo, extra))
@@ -853,6 +855,8 @@ describe('submitGuardSoundoff — which Start a queued End may close', () => {
   it.each<[string, number, Record<string, string>]>([
     ['of the Start queued before it on the phone (stamped when it was sent)', 3, { queued_start_submission: 'cs-start' }],
     ['saved after a Start filed online', 0, {}],
+    ['saved 10 minutes after the Start, with no queued Start on the phone', 50 / 60, { queued_start_submission: '' }],
+    ['saved before it the same day, by an older app that notes nothing', 3, {}],
     ['naming the open Start, although the save time reads a day early', 27, { expected_start_id: 'st-3' }],
     ['naming the open Start, with the phone clock moved back', -2, { expected_start_id: 'st-3' }],
     ['of the Start queued before it, with the phone clock moved back', -2, { queued_start_submission: 'cs-start' }],

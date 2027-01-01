@@ -208,9 +208,11 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
 
   // Catches: a night End saved at 6 AM closing the Start filed at 8 AM, which records a short duty as the SA's hours.
   it.each<[string, number, Record<string, string>]>([
-    ['saved before it, with no proof', 3, {}],
+    ['saved before it, with no proof', 3, { queued_start_submission: '' }],
+    ['saved on an earlier day, by an older app that notes nothing', 10, {}],
+    ['computed 1 minute after it (the save time reads a little late)', 59 / 60, { queued_start_submission: '' }],
     ['saved before it, queued after another Start', 3, { queued_start_submission: 'cs-other' }],
-    ['with an unknown save time (phone clock moved back)', -2, {}],
+    ['with an unknown save time (phone clock moved back)', -2, { queued_start_submission: '' }],
   ])('writes nothing for an End %s', async (_case, hoursAgo, extra) => {
     openDuty()
     expect(await submitSASoundoff({}, end(hoursAgo, extra))).toMatchObject({ late: true, error: expect.stringMatching(/Do not file a new Start/) })
@@ -226,10 +228,23 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     expect(inserted()).toBe(false)
   })
 
+  // Catches: an unproven End with an unknown save time, from an older app, told another duty's End was its own, so it gets discarded.
+  it('does not say already ended for an unproven End whose save time is unknown', async () => {
+    const start = { id: 's3', submitted_at: '2026-05-05T08:00:00+08:00', shift: 'NS', client_submission_id: 'cs-start' }
+    const closed = { id: 'e3', submitted_at: '2026-05-05T08:30:00+08:00', shift: 'NS' }
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: [{ data: start }, { data: closed }], insert: { error: null } } } })
+    const res = await submitSASoundoff({}, end(-2))
+    expect(res.already_ended).toBeUndefined()
+    expect(res.error).toMatch(/tell head office.*Do not file a new Start/)
+    expect(inserted()).toBe(false)
+  })
+
   // Catches: the proof rule refusing a genuine End (the duty stays open and the SA's hours are not recorded).
   it.each<[string, number, Record<string, string>]>([
     ['of the Start queued before it on the phone (stamped when it was sent)', 3, { queued_start_submission: 'cs-start' }],
     ['saved after a Start filed online', 0, {}],
+    ['saved 10 minutes after the Start, with no queued Start on the phone', 50 / 60, { queued_start_submission: '' }],
+    ['saved before it the same day, by an older app that notes nothing', 3, {}],
     ['naming the open Start, although the save time reads a day early', 27, { expected_start_id: 's3' }],
     ['naming the open Start, with the phone clock moved back', -2, { expected_start_id: 's3' }],
   ])('files an End %s', async (_case, hoursAgo, extra) => {

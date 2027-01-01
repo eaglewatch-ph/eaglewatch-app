@@ -282,16 +282,18 @@ function soundoffType(payload: QueueItem['payload']): string | undefined {
 /**
  * A queued End notes the Start queued before it on this phone (newest row of its account and family, whatever its status), so the server
  * can tell its own Start from a later one (lib/soundoff/late-send.ts, #789). Read at enqueue: a Start that was sent leaves the queue.
- * idbGetAll answers [] on a failed read, so this never blocks the save.
+ * No queued Start is noted as empty. A failed read notes nothing (the phone could not say) and never blocks the save.
  */
 async function withQueuedStart(item: NewQueueItem): Promise<NewQueueItem> {
   const family = orderingFamily(item.formId)
   if (family === null || !Array.isArray(item.payload) || soundoffType(item.payload) !== 'end') return item
-  const newest = (await idbGetAll<QueueItem>('queue'))
+  const read = await idbGetAllChecked<QueueItem>('queue')
+  if (!read.ok) return item
+  const newest = read.rows
     .filter((r) => r.userId === item.userId && orderingFamily(r.formId) === family)
     .reduce<QueueItem | null>((a, b) => (a && isOlder(b, a) ? a : b), null)
-  if (!newest || soundoffType(newest.payload) !== 'start') return item
-  return { ...item, payload: [...item.payload, [QUEUED_START_FIELD, newest.clientSubmissionId]] }
+  const startId = newest && soundoffType(newest.payload) === 'start' ? newest.clientSubmissionId : ''
+  return { ...item, payload: [...item.payload, [QUEUED_START_FIELD, startId]] }
 }
 
 /** A7: admitted only under the item's own account, read from the cookie NOW. */

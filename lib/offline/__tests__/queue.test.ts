@@ -260,19 +260,28 @@ describe('enqueue notes the Start queued before an End', () => {
     expect(await noted((await save(form, 'end')).id)).toBe(stopped.cs)
   })
 
-  // Catches: an End claiming an older Start that is not the one it follows.
-  it('adds nothing when the newest row of the same account and family is not a Start', async () => {
-    expect(await noted((await save('guard-soundoff', 'end')).id)).toBeUndefined() // nothing queued
+  // Catches: an End claiming an older Start that is not the one it follows, or sent like an older app's, which skips the proof rule.
+  it('notes an empty id when the newest row of the same account and family is not a Start', async () => {
+    expect(await noted((await save('guard-soundoff', 'end')).id)).toBe('') // nothing queued
     await clearQueue()
     await save('guard-soundoff', 'start')
     await save('guard-soundoff', 'end')
-    expect(await noted((await save('guard-soundoff', 'end')).id)).toBeUndefined() // newest is an End
+    expect(await noted((await save('guard-soundoff', 'end')).id)).toBe('') // newest is an End
     await clearQueue()
     await save('sa-soundoff', 'start') // the other family
     mockLocalUser('u2')
     await save('guard-soundoff', 'start', { userId: 'u2' }) // another account on this phone
     mockLocalUser('u1')
-    expect(await noted((await save('guard-soundoff', 'end')).id)).toBeUndefined()
+    expect(await noted((await save('guard-soundoff', 'end')).id)).toBe('')
+  })
+
+  // Catches: a failed queue read passed off as "no queued Start", so a genuine Start + End pair loses its End; or the save blocked.
+  it('saves the End without the field when the queue cannot be read', async () => {
+    await save('guard-soundoff', 'start')
+    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(() => { throw new DOMException('x', 'UnknownError') })
+    const end = await save('guard-soundoff', 'end')
+    vi.restoreAllMocks()
+    expect(await noted(end.id)).toBeUndefined()
   })
 })
 

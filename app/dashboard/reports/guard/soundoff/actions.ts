@@ -586,7 +586,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
       return { error: noOpenStart }
     }
     // A queued End that could be another duty's needs proof of its Start (#761, #789): the form named it, or it is the Start queued before this End on the phone. Before the micro-shift question below: a replay confirms that one by itself.
-    if (type === 'end' && openStart && openStart.id.toLowerCase() !== expectedStartId && endNeedsStartProof(savedOffline, openStart.submitted_at)) {
+    if (type === 'end' && openStart && openStart.id.toLowerCase() !== expectedStartId && endNeedsStartProof(formData, savedOffline, openStart.submitted_at)) {
       let startSubmission: string | null = null
       if (formData.get(QUEUED_START_FIELD)) {
         // my_open_start does not return the submission id.

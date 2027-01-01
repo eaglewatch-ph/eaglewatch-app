@@ -20,6 +20,8 @@ import { setDetachmentStatus, saveDetachmentLifecycle } from '@/lib/detachments/
 import { TERMINATION_COPY, validateTerminationDate, validateReopen, mapTerminationDbError, makeStatusUndoToken, type ReopenChoice } from '@/lib/detachments/termination'
 import { parseLifecycleForm, lifecycleChanged, type DetachmentFormState } from '@/lib/detachments/lifecycle-form'
 import { upsertScreeningCriteriaFromForm } from '@/lib/screening/data'
+import { changedScreeningColumns, parseScreeningForm } from '@/lib/screening/form'
+import { changedColumns, readOpenedFormValues } from '@/lib/detachments/opened-values'
 import { SUPERVISOR_DAY_OFF_VALUES } from '@/types/master-lists'
 import { matchClientByName } from '@/lib/website-leads/client-match'
 import { markInquiryConverted, isInquiryConverted } from '@/lib/website-leads/conversion'
@@ -132,6 +134,8 @@ const VALID_RELIEVER_RATIOS: RelieverRatio[] = ['4:1', '5:1', '6:1']
 
 const BATCH_REQUIRED_ERROR = 'Choose a payroll batch for this store. The DMC and payroll periods need it.'
 const OUT_OF_DATE_ERROR = 'This page is out of date. Reload it and save again.'
+// An update that matches no row returns no error.
+const NOT_UPDATED_ERROR = 'The detachment was not updated: it may have been removed, or your access changed. Reload and try again.'
 
 function parseFormData(fd: FormData): ReturnType<typeof _parseFormDataInner> | { _error: string } {
   return _parseFormDataInner(fd)
@@ -625,49 +629,26 @@ export async function updateDetachment(
   if (formData.get('supervisors_loaded') !== null) return { error: 'This page is out of date. Nothing was saved. Reload the page and try again.' }
   const supabase = await createClient()
 
-  // EagerUploader pre-uploads on selection; the finished URL arrives via the
-  // hidden <input name="photo_url">. Empty string means no new photo —
-  // leave photo_url unchanged by omitting it from the payload.
-  const preUploaded = (formData.get('photo_url') as string | null)?.trim()
-  const photoUrl: string | undefined = preUploaded || undefined
-
   // Before anything: without the values the form opened with, a blank field cannot be told from an untouched one.
   const opened = readOpenedRequirements(formData)
-  if (!opened) return { error: OUT_OF_DATE_ERROR }
+  const openedForm = readOpenedFormValues(formData)
+  if (!opened || !openedForm) return { error: OUT_OF_DATE_ERROR }
+
+  // EagerUploader pre-uploads on selection; the finished URL arrives via the
+  // hidden <input name="photo_url">. Empty string means no new photo, and a URL
+  // this form already saved is not new either (the uploader keeps it) —
+  // leave photo_url unchanged by omitting it from the payload.
+  const preUploaded = (formData.get('photo_url') as string | null)?.trim()
+  const photoUrl: string | undefined = preUploaded && preUploaded !== openedForm.get('photo_url') ? preUploaded : undefined
 
   const parsed = parseFormData(formData)
   if ('_error' in parsed) return { error: parsed._error }
-  const payload = photoUrl ? { ...parsed, photo_url: photoUrl } : parsed
+  const openedParsed = parseFormData(openedForm)
+  if ('_error' in openedParsed) return { error: OUT_OF_DATE_ERROR }
 
-  // The McDo store-type gate runs before ANY write, in both directions (a clients-only editor forging Corporate is refused too).
-  const storeType = await planStoreTypeChange(formData, payload.client_id)
-  if ('error' in storeType) return { error: storeType.error }
-
-  if (!['NCR', 'Luzon', 'Visayas', 'Mindanao'].includes(payload.area)) {
-    return { error: 'Area must be NCR, Luzon, Visayas, or Mindanao' }
-  }
-
-  // The City combobox's proxy input is `required`, but a server action is its own
-  // endpoint. The detachments write trigger stores the canonical spelling.
-  if (!payload.city) return { error: 'City is required.' }
-
-  // Only the requirement units the editor changed are checked, written and audited: a stored value nobody touched (even an
-  // out-of-range one) is left alone, and a form opened before another editor's change cannot undo it.
-  const changedUnits = changedRequirementUnits(opened, readRequirementValues((column) => formData.get(column)))
-  const requirements = parseRequirementValues(formData, changedUnits)
-  if ('error' in requirements) return { error: requirements.error }
-  const untouched: string[] = REQUIREMENT_UNITS.filter((u) => !changedUnits.includes(u.id)).flatMap((u) => u.columns)
-
-  // Map View: if the address/name changed, the existing coordinates are no
-  // longer trustworthy. Auto re-geocode (Places-first) inline so the map
-  // self-heals without a manual batch run; if Google can't resolve it right
-  // now, fall back to flagging stale so the next batch retries. Manual pins
-  // stay locked (never auto-overwritten).
-  //
-  // We fetch ALL tracked form fields in one round-trip so the same snapshot
-  // can be used for both the geocode check (below) and the per-field audit
-  // diff (after the update). geocode_source is included for the geocode
-  // check but is not part of UPDATE_TRACKED_KEYS (it's a system column).
+  // We fetch ALL tracked form fields in one round-trip so the same snapshot serves every check below, the geocode
+  // decision and the per-field audit diff (after the update). geocode_source is included for the geocode check but is
+  // not part of UPDATE_TRACKED_KEYS (it's a system column).
   const preUpdateSelect = [...UPDATE_TRACKED_KEYS, 'geocode_source'].join(', ')
   // The stored contact fields are read by the server, after requireAdmin() and the Clients edit gate above.
   const { data: currentData, error: currentError } = await (createAdminClient() as any)
@@ -680,8 +661,38 @@ export async function updateDetachment(
     console.error('[updateDetachment] could not read the detachment before saving', { detachmentId: id, error: currentError })
     return { error: 'Could not read this detachment, so nothing was saved. Reload and try again.' }
   }
+  const current = currentData as Record<string, unknown>
+
+  // Only what the editor changed is written (another editor's newer value in an untouched field stays), and every
+  // decision below judges the stored row with those changes over it. The requirement fields go by their own units.
+  const changed = changedColumns(openedParsed, parsed)
+  const changedUnits = changedRequirementUnits(opened, readRequirementValues((column) => formData.get(column)))
+  const changes: Record<string, unknown> = Object.fromEntries(
+    [...changed, ...REQUIREMENT_UNITS.filter((u) => changedUnits.includes(u.id)).flatMap((u) => u.columns)]
+      .map((column) => [column, (parsed as Record<string, unknown>)[column]]),
+  )
+  if (photoUrl) changes.photo_url = photoUrl
+  const payload = { ...current, ...changes } as unknown as typeof parsed & Record<string, unknown>
+
+  // The McDo store-type gate runs before ANY write, in both directions (a clients-only editor forging Corporate is refused too).
+  const storeType = await planStoreTypeChange(formData, payload.client_id ?? null)
+  if ('error' in storeType) return { error: storeType.error }
+
+  if (!['NCR', 'Luzon', 'Visayas', 'Mindanao'].includes(payload.area)) {
+    return { error: 'Area must be NCR, Luzon, Visayas, or Mindanao' }
+  }
+
+  // The City combobox's proxy input is `required`, but a server action is its own
+  // endpoint. The detachments write trigger stores the canonical spelling.
+  if (!payload.city) return { error: 'City is required.' }
+
+  // Only the requirement units the editor changed are checked, written and audited: a stored value nobody touched (even an
+  // out-of-range one) is left alone, and a form opened before another editor's change cannot undo it.
+  const requirements = parseRequirementValues(formData, changedUnits)
+  if ('error' in requirements) return { error: requirements.error }
+
   // Use a typed view for the phone validator — it only needs two columns.
-  const currentLoc = currentData as {
+  const currentLoc = current as {
     contact_number: string | null
     dmc_signatory_phone: string | null
     geocode_source?: string
@@ -689,28 +700,30 @@ export async function updateDetachment(
   // Every store needs a payroll batch: the DMC and payroll periods resolve through it. A store that was created
   // without one (the IDOF import stub) may keep it empty until someone picks one — like the unchanged phones below,
   // an unchanged empty batch is grandfathered; a store that HAS a batch can never be cleared.
-  const storedBatchId = (currentData as { batch_id?: string | null } | null)?.batch_id
+  const storedBatchId = current.batch_id
   if (!payload.batch_id && storedBatchId !== null) return { error: BATCH_REQUIRED_ERROR }
   // Only reject phone values the admin actually entered/changed — a non-conforming
   // legacy value left untouched must not block an unrelated edit on this row.
-  const phoneError = validateDetachmentPhones(parsed, currentLoc)
+  const phoneError = validateDetachmentPhones(payload, currentLoc)
   if (phoneError) return { error: phoneError }
-
-  // A column left out of the write is left out of the audit diff too: diffFields reads a missing key as null.
-  for (const column of untouched) delete (payload as Record<string, unknown>)[column]
 
   // Only guard a rename (or a re-parent onto another client). A row that already
   // collides with a sibling must stay editable — otherwise the two existing
   // Cabanatuan rows could never be touched again, including to fix them.
-  const prevName = (currentData as { name?: string } | null)?.name ?? null
-  const prevClientId = (currentData as { client_id?: string | null } | null)?.client_id ?? null
-  if (payload.name !== prevName || payload.client_id !== prevClientId) {
+  const prevName = current.name ?? null
+  const prevClientId = current.client_id ?? null
+  if (payload.name !== prevName || (payload.client_id ?? null) !== prevClientId) {
     const dupError = await checkDuplicateName(supabase, formData, {
       name: payload.name, clientId: payload.client_id, excludeId: id,
     })
     if (dupError) return { error: dupError }
   }
 
+  // Map View: if the address/name changed, the existing coordinates are no
+  // longer trustworthy. Auto re-geocode (Places-first) inline so the map
+  // self-heals without a manual batch run; if Google can't resolve it right
+  // now, fall back to flagging stale so the next batch retries. Manual pins
+  // stay locked (never auto-overwritten).
   if (
     currentLoc && currentLoc.geocode_source !== 'manual' &&
     locationFieldsChanged(currentLoc as never, payload as never)
@@ -722,14 +735,14 @@ export async function updateDetachment(
       city: (p.city as string | null) ?? null,
       area: (p.area as string | null) ?? null,
     })
-    if (out.lat != null && out.lng != null) {
-      p.latitude = out.lat; p.longitude = out.lng
-      p.geocode_precision = out.precision; p.geocode_source = out.source
-      p.geocoded_at = new Date().toISOString(); p.geocode_stale = false
-      p.geocode_query = out.query
-    } else {
-      p.geocode_stale = true
-    }
+    const geocoded = out.lat != null && out.lng != null
+      ? {
+          latitude: out.lat, longitude: out.lng, geocode_precision: out.precision, geocode_source: out.source,
+          geocoded_at: new Date().toISOString(), geocode_stale: false, geocode_query: out.query,
+        }
+      : { geocode_stale: true }
+    Object.assign(p, geocoded)
+    Object.assign(changes, geocoded)
   }
 
   // Status + start date + termination date are saved TOGETHER through the lifecycle RPC (the DB trigger is the final
@@ -747,9 +760,12 @@ export async function updateDetachment(
   let storeTypeNote: string | null = null
   // The requirement values the row stores, once any part of this save wrote it: the form's "opened with" moves to them.
   let storedRequirements: RequirementValues | null = null
+  // The other columns this save committed: the form's "opened with" moves for those only.
+  const saved = new Set<string>()
   const done = (r: DetachmentFormState): DetachmentFormState => {
     let out: DetachmentFormState = committed ? { ...r, lifecycle: committed } : r
     if (storedRequirements) out = { ...out, requirements: storedRequirements }
+    if (saved.size > 0) out = { ...out, saved: [...saved] }
     if (storeTypeSaved) out.storeType = storeTypeSaved
     if (storeTypeNote) {
       const { ok: _ok, warning: _w, ...rest } = out
@@ -779,14 +795,17 @@ export async function updateDetachment(
   // every later write succeeded, and a link saved before a refused lifecycle step would otherwise go unaudited.
   let linkSaved = false
   {
-    const cur = (currentData ?? {}) as { parent_detachment_id?: string | null; is_main_office?: boolean | null }
-    const before = { parent_detachment_id: cur.parent_detachment_id ?? null, is_main_office: cur.is_main_office === true }
-    const after = { parent_detachment_id: payload.parent_detachment_id, is_main_office: payload.is_main_office }
+    const linkOf = (r: Record<string, unknown>) => ({ parent_detachment_id: r.parent_detachment_id ?? null, is_main_office: r.is_main_office === true })
+    const before = linkOf(current)
+    const after = linkOf(payload)
     const linkChanges = diffFields(before, after, LINK_KEYS)
     if (linkChanges.length > 0) {
-      const { error: linkError } = await supabase.from('detachments').update(after as never).eq('id', id)
+      const link = Object.fromEntries(linkChanges.map((c) => [c.field, c.after]))
+      const { data: linked, error: linkError } = await supabase.from('detachments').update(link as never).eq('id', id).select('id')
       if (linkError) return { error: mapTerminationDbError(linkError) }
+      if (!linked?.length) return { error: NOT_UPDATED_ERROR }
       linkSaved = true
+      for (const c of linkChanges) saved.add(c.field)
       storedRequirements = toRequirementValues(currentData as Record<string, unknown>)
       try {
         await logAuditEvent({
@@ -817,15 +836,18 @@ export async function updateDetachment(
       storedRequirements = toRequirementValues(currentData as Record<string, unknown>)
     }
   }
-  // status / start_date / end_date were saved above (or are unchanged) — never write them here.
-  // The link keys were saved by their own step above — never write them again here.
-  // The supervisor day-off has its own action on the Supervisors tab; only Add Detachment writes it with the form.
-  const { status: _s, start_date: _sd, end_date: _ed, parent_detachment_id: _pd, is_main_office: _mo, supervisor_day_off: _off, ...rest } = payload as Record<string, unknown>
+  // `changes` never holds status / start_date / end_date (saved above) or the supervisor day-off (its own action on the
+  // Supervisors tab; only Add Detachment writes it with the form). The link keys were saved by their own step above —
+  // never write them again here.
+  const { parent_detachment_id: _pd, is_main_office: _mo, ...rest } = changes
   // A batchless save (stored batch was null, see above) leaves the column out: writing null could erase a batch another admin assigned since the read.
   if (!payload.batch_id) delete rest.batch_id
-  // The row comes back as stored (the uniform trigger may re-spell a label).
-  const { data: written, error } = await supabase
-    .from('detachments').update(rest as never).eq('id', id).select(REQUIREMENT_COLUMNS.join(', '))
+  // Nothing left to write: no update. The row comes back as stored (the uniform trigger may re-spell a label).
+  const { data: written, error: writeError } = Object.keys(rest).length === 0
+    ? { data: [current], error: null }
+    : await supabase.from('detachments').update(rest as never).eq('id', id).select(REQUIREMENT_COLUMNS.join(', '))
+  const row = (written as unknown as Record<string, unknown>[] | null)?.[0]
+  const error = writeError ?? (row ? null : { message: NOT_UPDATED_ERROR })
   if (error) {
     if (!committed && !linkSaved) return { error: retiredRefMessage(error) ?? error.message }
     // Partial save: name what committed. The lifecycle triple is handed back (done) so the form's hidden baseline moves
@@ -834,40 +856,39 @@ export async function updateDetachment(
     return done({ error: `The ${parts.join(' and ')} ${parts.length === 1 && parts[0] === 'main/sub link' ? 'was' : 'were'} saved, but the other changes were not: ${retiredRefMessage(error) ?? error.message}` })
   }
 
-  const row = (written as unknown as Record<string, unknown>[] | null)?.[0]
   if (row) storedRequirements = toRequirementValues(row)
+  for (const column of changed) saved.add(column)
+  if (photoUrl) saved.add('photo_url')
 
   // The McDo store type goes in right after the post write, before any best-effort step that can return early.
   if (storeType.change) {
     const why = await applyStoreTypeChange(id, { change: storeType.change, reviewerId: storeType.reviewerId })
     if (why) storeTypeNote = await storeTypeFailureText(supabase, id, why)
     else storeTypeSaved = { classification: storeType.change.to }
+  } else if (payload.client_id !== MCDO_CLIENT_ID && parsed.client_id === MCDO_CLIENT_ID && resolveStoreTypeChange(formData).change) {
+    // This form still shows McDonald's, but another editor moved the post to another company: say what was left out.
+    storeTypeNote = 'Post saved, but the McDo store type was not changed: the post moved to another company since you opened the form. Reload to see it.'
   }
+
+  // The lifecycle triple as it stands after this save: the committed one when the RPC saved it, otherwise what the
+  // database already held (the form's copy may be stale — another admin may have moved it meanwhile — and an untouched
+  // triple must not be logged as a change this save never made).
+  const cur = currentData as { status: string; start_date: string | null; end_date: string | null }
+  const lifecycleAfter = committed
+    ? { status: committed.status, start_date: committed.startDate, end_date: committed.endDate }
+    : { status: cur.status, start_date: cur.start_date, end_date: cur.end_date }
 
   // Per-field audit history (best-effort — must never block the save).
   // Re-throw NEXT_REDIRECT so any redirect() further up the call stack still works.
   try {
-    if (currentData) {
-      // The lifecycle triple in the diff is what this save actually did: the committed triple when the RPC saved
-      // it, otherwise what the database already held (the form's copy may be stale — another admin may have moved
-      // it meanwhile — and an untouched triple must not be logged as a change this save never made).
-      const cur = currentData as { status: string; start_date: string | null; end_date: string | null }
-      const lifecycleAfter = committed
-        ? { status: committed.status, start_date: committed.startDate, end_date: committed.endDate }
-        : { status: cur.status, start_date: cur.start_date, end_date: cur.end_date }
-      const changes = diffFields(
-        currentData as Record<string, unknown>,
-        { ...(payload as Record<string, unknown>), ...lifecycleAfter },
-        FIELD_DIFF_KEYS.filter((k) => !untouched.includes(k)),
-      )
-      if (changes.length > 0) {
-        await logAuditEvent({
-          action: AUDIT_ACTIONS.detachment.update,
-          resourceType: 'detachment',
-          resourceId: id,
-          metadata: { fields: changes.map((c) => c.field), changes },
-        })
-      }
+    const diff = diffFields(current, { ...payload, ...lifecycleAfter }, FIELD_DIFF_KEYS)
+    if (diff.length > 0) {
+      await logAuditEvent({
+        action: AUDIT_ACTIONS.detachment.update,
+        resourceType: 'detachment',
+        resourceId: id,
+        metadata: { fields: diff.map((c) => c.field), changes: diff },
+      })
     }
   } catch (e) {
     if ((e as { digest?: string }).digest?.startsWith('NEXT_REDIRECT')) throw e
@@ -875,7 +896,9 @@ export async function updateDetachment(
   }
 
   try {
-    await upsertScreeningCriteriaFromForm(formData, { detachmentId: id })
+    const screeningOpened = parseScreeningForm(openedForm)
+    await upsertScreeningCriteriaFromForm(formData, { detachmentId: id }, screeningOpened)
+    for (const column of changedScreeningColumns(screeningOpened, parseScreeningForm(formData))) saved.add(column)
   } catch (e) {
     return done({ error: `Detachment saved, but screening criteria could not be saved: ${e instanceof Error ? e.message : 'unknown error'}` })
   }
@@ -888,9 +911,9 @@ export async function updateDetachment(
   // client form already reflects the user's edits, so staying put + the banner
   // is the desired "saved, stay on page" UX.
   revalidatePath(LIST_PATH)
-  if (shouldNudgeMissingRecipients({ status: parsed.status, client_email_recipients: parsed.client_email_recipients }))
+  if (shouldNudgeMissingRecipients({ status: lifecycleAfter.status, client_email_recipients: payload.client_email_recipients }))
     return done({ ok: true, warning: MISSING_RECIPIENTS_NUDGE })
-  if (detachmentEmailCollidesWithClient({ email: parsed.email, client_email_recipients: parsed.client_email_recipients }))
+  if (detachmentEmailCollidesWithClient({ email: payload.email, client_email_recipients: payload.client_email_recipients }))
     return done({ ok: true, warning: EMAIL_COLLISION_WARNING })
   return done({ ok: true })
 }

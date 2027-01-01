@@ -33,6 +33,11 @@ export function parseScreeningForm(fd: FormData): ScreeningPatch {
     min_education,
   }
 }
+/** The columns two patches disagree on. */
+export function changedScreeningColumns(a: ScreeningPatch, b: ScreeningPatch): (keyof ScreeningPatch)[] {
+  return (Object.keys(b) as (keyof ScreeningPatch)[]).filter((k) => a[k] !== b[k])
+}
+
 export function screeningPatchIsEmpty(p: ScreeningPatch): boolean {
   return p.min_age == null && p.max_age == null && p.min_height_cm == null && p.min_education == null
 }

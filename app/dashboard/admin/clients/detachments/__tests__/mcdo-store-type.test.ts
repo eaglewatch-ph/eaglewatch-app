@@ -101,6 +101,7 @@ import { createDetachment, updateDetachment } from '../actions'
 import { resolveLocation } from '@/lib/detachments/resolve-location'
 import { logAuditEvent } from '@/lib/audit-log'
 import { readRequirementValues } from '@/lib/client-requirements/parse'
+import { openedFormValues } from '@/lib/detachments/opened-values'
 
 // A first manhours line and one supervisor, which createDetachment requires for an active store.
 const SETUP: Record<string, string> = {
@@ -114,6 +115,8 @@ function form(over: Record<string, string | null> = {}) {
     name: 'Synthetic Post', city: 'Quezon City', area: 'NCR', status: 'single_post', reliever_ratio: '5:1', client_email_recipients: 'ops@example.com',
     client_id: MCDO, batch_id: '00000000-0000-4000-8000-0000000000b1', mcdo_store_type: 'franchise', mcdo_store_type_expected: '',
     requirements_opened: JSON.stringify(readRequirementValues(() => null)),
+    // The edit form opened on the stored row.
+    detachment_opened: JSON.stringify(openedFormValues((m.results['detachments.select'] as { data: Record<string, unknown> }).data, null)),
   }
   for (const [k, v] of Object.entries({ ...base, ...over })) if (v !== null) fd.set(k, v)
   return fd
@@ -132,8 +135,8 @@ beforeEach(() => {
   m.screening.mockResolvedValue(undefined)
   m.adminRpc.mockResolvedValue({ data: [{ outcome: 'saved', id: 'idof-1', store_status: 'single_post', store_end_date: null }], error: null })
   m.results = {
-    'detachments.select': { data: { name: 'Synthetic Post', client_id: 'other-client', status: 'single_post', start_date: null, end_date: null }, error: null },
-    'detachments.update': { data: null, error: null },
+    'detachments.select': { data: { name: 'Synthetic Post', area: 'NCR', client_id: 'other-client', status: 'single_post', start_date: null, end_date: null }, error: null },
+    'detachments.update': { data: [{ id: POST }], error: null },
     'detachments.insert': { data: { id: POST }, error: null },
     'detachment_supervisors.select': { data: [], error: null },
     'employees.select': { data: [{ id: 'sup-1', full_name: 'Synthetic Supervisor', employee_type: 'supervisor', status: 'on_duty' }], error: null },
@@ -218,6 +221,15 @@ describe('updateDetachment — McDo store type', () => {
     expect(r).toMatchObject({ ok: true })
     expect(m.core).not.toHaveBeenCalled()
     expect(m.gateSections).not.toContain('reports-sa')
+  })
+
+  it('a store type set on a post that another editor moved to another company is not saved, and the form says so', async () => {
+    // The form opened while the post was still McDonald's; the stored row is 'other-client' by now.
+    const stored = (m.results['detachments.select'] as { data: Record<string, unknown> }).data
+    const r = await updateDetachment(POST, {}, form({ detachment_opened: JSON.stringify(openedFormValues({ ...stored, client_id: MCDO }, null)) }))
+    expect(m.core).not.toHaveBeenCalled()
+    expect(m.updates.every((u) => !('client_id' in u))).toBe(true)
+    expect(r.error).toBe('Post saved, but the McDo store type was not changed: the post moved to another company since you opened the form. Reload to see it.')
   })
 
   it('Franchise over a roving post sends an empty seen list, and a non-empty roving list is refused with a Reconcile pointer', async () => {
@@ -410,7 +422,7 @@ describe('updateDetachment — a form that posts a roster is refused', () => {
 describe('updateDetachment — supervisor day-off', () => {
   it.each<[string, string | null]>([['not posted', null], ['posted by an old form', 'friday']])('is never written or logged (%s)', async (_case, posted) => {
     m.results['detachments.select'] = {
-      data: { name: 'Synthetic Post', client_id: MCDO, status: 'single_post', start_date: null, end_date: null, supervisor_day_off: ['monday'] },
+      data: { name: 'Synthetic Post', area: 'NCR', client_id: MCDO, status: 'single_post', start_date: null, end_date: null, supervisor_day_off: ['monday'] },
       error: null,
     }
     expect(await updateDetachment(POST, {}, form({ supervisor_day_off: posted }))).toMatchObject({ ok: true })

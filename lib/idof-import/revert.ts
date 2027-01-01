@@ -3,14 +3,17 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 
 // partial: rows were already removed/un-enriched but the revert could not finish or be marked, so it must not be run again.
+// unfinished: the cleanup itself stopped, so imported rows may remain; without it only the status write failed.
 export type RevertOutcome =
   | { ok: true; deleted: number; cleared: number }
-  | { error: string; partial?: { deleted: number; cleared: number } }
+  | { error: string; partial?: { deleted: number; cleared: number; unfinished?: true } }
 
-// Fixed copy (never a raw DB message): the run is still revertible on screen, but reverting
-// again would re-null fields that may have been hand-filled since.
+// Fixed copy (never a raw DB message) for the two partial outcomes: the run is still revertible on screen,
+// but reverting again would re-null fields that may have been hand-filled since.
 export const REVERT_STATUS_FAILED_MESSAGE =
   'The imported rows were removed, but this import could not be marked as reverted. Do not revert it again. Refresh the page, and if it still shows as active, report it.'
+export const REVERT_UNFINISHED_MESSAGE =
+  'This import was only partly undone, so some of its rows may still be there. Do not revert it again. Refresh the page, check the rows, and report it.'
 
 // Per-run undo. Created rows are deleted; enriched rows get exactly the fields
 // recorded in run.enriched nulled (enrichment only ever filled empties, so
@@ -38,13 +41,12 @@ export async function revertRun(
   // "Hours changed on a date" splits a line and adds the copy to this run, and that can commit after the read above: handle what is
   // listed, read again, and repeat until a read lists nothing new. A delete waits for the split's row lock, so once a line is gone
   // any split of it has committed and the next read shows its copy.
-  // After the first pass rows are already changed, so a failure there is `partial`, never "try again".
+  // Once a row has been cleared, or after the first pass, a failure is `partial`, never "try again". Before that only deletes
+  // have landed, and a retry is safe: deleting an id that is gone does nothing.
   const deleted = new Set<string>()
   const cleared = new Set<string>()
-  const partial = (): RevertOutcome => ({
-    error: REVERT_STATUS_FAILED_MESSAGE,
-    partial: { deleted: deleted.size, cleared: cleared.size },
-  })
+  const counts = () => ({ deleted: deleted.size, cleared: cleared.size })
+  const unfinished = (): RevertOutcome => ({ error: REVERT_UNFINISHED_MESSAGE, partial: { ...counts(), unfinished: true } })
   let listed: { created_entry_ids?: string[] | null; enriched?: Record<string, string[]> | null } = run
   for (let pass = 1; ; pass++) {
     const ids = (listed.created_entry_ids ?? []).filter((id) => !deleted.has(id))
@@ -55,7 +57,7 @@ export async function revertRun(
       const { error } = await (admin as any).from('idof_entries').delete().in('id', ids.slice(i, i + 50))
       if (error) {
         console.error('[idof-import] revert: delete failed', { runId, error })
-        if (pass > 1) return partial()
+        if (pass > 1 || cleared.size > 0) return unfinished()
         return { error: userFacingDbError(error, 'Could not delete the imported rows — the run was left revertible, try again.') }
       }
     }
@@ -67,7 +69,7 @@ export async function revertRun(
       const { error } = await (admin as any).from('idof_entries').update(patch).eq('id', entryId)
       if (error) {
         console.error('[idof-import] revert: un-enrich failed', { runId, error })
-        if (pass > 1) return partial()
+        if (pass > 1 || cleared.size > 0) return unfinished()
         return { error: userFacingDbError(error, 'Could not undo the import on a row — the run was left revertible, try again.') }
       }
       cleared.add(entryId)
@@ -80,7 +82,7 @@ export async function revertRun(
     if (againError || !again) ({ data: again, error: againError } = await reread())
     if (againError || !again) {
       console.error('[idof-import] revert: run re-read failed', { runId, error: againError })
-      return partial()
+      return unfinished()
     }
     listed = again
   }
@@ -96,7 +98,7 @@ export async function revertRun(
   if (statusError) ({ error: statusError } = await markReverted())
   if (statusError) {
     console.error('[idof-import] revert: status update failed', { runId, error: statusError })
-    return partial()
+    return { error: REVERT_STATUS_FAILED_MESSAGE, partial: counts() }
   }
   return { ok: true, deleted: deleted.size, cleared: cleared.size }
 }

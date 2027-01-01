@@ -52,6 +52,9 @@ const admin = {
 const STATUS_FAILED_MSG =
   'The imported rows were removed, but this import could not be marked as reverted. Do not revert it again. Refresh the page, and if it still shows as active, report it.'
 
+const UNFINISHED_MSG =
+  'This import was only partly undone, so some of its rows may still be there. Do not revert it again. Refresh the page, check the rows, and report it.'
+
 const RAW = { code: '23503', message: 'update or delete on table "idof_entries" violates foreign key constraint "x_fkey" on table "y"' }
 
 beforeEach(() => {
@@ -83,6 +86,17 @@ describe('revertRun — error text', () => {
   it('a raw un-enrich error is replaced by the fixed fallback', async () => {
     updateError = RAW
     expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: 'Could not undo the import on a row — the run was left revertible, try again.' })
+  })
+
+  // Each un-enrich commits on its own: "try again" would re-null a field filled on the cleared row since.
+  it('an un-enrich that fails after another row was cleared on the first pass gives the unfinished result', async () => {
+    loadResult = { data: { id: 'r1', status: 'committed', created_entry_ids: ['e1'], enriched: { e2: ['guard_count'], e3: ['guard_count'] } }, error: null }
+    failOnId = 'e3'
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({
+      error: UNFINISHED_MSG,
+      partial: { deleted: 1, cleared: 1, unfinished: true },
+    })
+    expect(statusCalls).toBe(0)
   })
 
   it('a P0001 business message still passes through', async () => {
@@ -129,9 +143,9 @@ describe('revertRun — a line split while it runs', () => {
   })
 
   // Rows are already cleared by now: "try again" would re-null fields filled since.
-  it('a second read that fails twice gives the partial result and does not mark the run', async () => {
+  it('a second read that fails twice gives the unfinished result and does not mark the run', async () => {
     rereadResults = [{ data: null, error: RAW }]
-    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: STATUS_FAILED_MSG, partial: { deleted: 1, cleared: 1 } })
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: UNFINISHED_MSG, partial: { deleted: 1, cleared: 1, unfinished: true } })
     expect(reads).toBe(3)
     expect(statusCalls).toBe(0)
   })
@@ -145,10 +159,10 @@ describe('revertRun — a line split while it runs', () => {
   it.each([
     ['delete', 'e1-copy', { deleted: 1, cleared: 1 }],
     ['un-enrich', 'e2-copy', { deleted: 2, cleared: 1 }],
-  ])('a failed %s on the second pass gives the partial result', async (_write, id, partial) => {
+  ])('a failed %s on the second pass gives the unfinished result', async (_write, id, counts) => {
     rereadResults = [grown]
     failOnId = id
-    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: STATUS_FAILED_MSG, partial })
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: UNFINISHED_MSG, partial: { ...counts, unfinished: true } })
     expect(statusCalls).toBe(0)
   })
 })

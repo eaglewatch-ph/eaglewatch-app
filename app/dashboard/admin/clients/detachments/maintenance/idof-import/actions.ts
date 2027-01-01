@@ -174,7 +174,7 @@ export async function commitIdofImport(input: {
   return { ok: true, created: outcome.created, enriched: outcome.enriched }
 }
 
-// statusUpdateFailed: rows were removed but the run could not be marked reverted; the panel hides
+// statusUpdateFailed: rows were changed but the revert could not finish, or could not mark the run reverted; the panel hides
 // Undo for it so the message's "do not revert again" cannot be undone by one more click.
 export type RevertOut =
   | { ok: true; deleted: number; cleared: number }
@@ -186,14 +186,18 @@ export async function revertIdofImport(runId: string): Promise<RevertOut> {
   const admin = createAdminClient()
   const outcome = await revertRun(admin, runId, g.userId)
   if ('error' in outcome) {
-    // The rows were removed but the run could not be marked reverted: the data change still
-    // needs its audit trail, so log it (flagged) before returning the error to the client.
+    // The cleanup did not finish, or only the run could not be marked reverted: the data change still
+    // needs its audit trail, so log it (flagged for which) before returning the error to the client.
     if (outcome.partial) {
       await logAuditEvent({
         action: AUDIT_ACTIONS.idof.import_revert,
         resourceType: 'idof_import_run',
         resourceId: runId,
-        metadata: { deleted: outcome.partial.deleted, cleared: outcome.partial.cleared, status_update_failed: true },
+        metadata: {
+          deleted: outcome.partial.deleted,
+          cleared: outcome.partial.cleared,
+          ...(outcome.partial.unfinished ? { cleanup_unfinished: true } : { status_update_failed: true }),
+        },
       })
       return { error: outcome.error, statusUpdateFailed: true }
     }

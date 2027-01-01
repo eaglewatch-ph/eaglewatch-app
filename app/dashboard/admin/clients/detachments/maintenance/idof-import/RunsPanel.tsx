@@ -21,7 +21,7 @@ const STATUS_STYLES: Record<string, string> = {
 export default function RunsPanel({ runs }: { runs: ImportRunRow[] }) {
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // Runs whose revert removed the rows but could not be marked reverted: Undo stays hidden for
+  // Runs whose revert changed rows but could not finish or be marked reverted: Undo stays hidden for
   // the rest of the page session so it cannot be run a second time.
   const [incomplete, setIncomplete] = useState<Set<string>>(() => new Set())
   const [pending, startTransition] = useTransition()

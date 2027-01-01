@@ -1,5 +1,5 @@
-// revertIdofImport: a revert whose status write failed (rows already removed) still gets its
-// audit event, flagged status_update_failed, and the client gets only { error }.
+// revertIdofImport: a partial revert (cleanup unfinished, or only the status write failed) still gets
+// its audit event, flagged for which of the two, and the client gets { error, statusUpdateFailed }.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const { revertRun, logAuditEvent } = vi.hoisted(() => ({ revertRun: vi.fn(), logAuditEvent: vi.fn() }))
@@ -48,6 +48,13 @@ describe('revertIdofImport audit', () => {
       action: 'idof.import_revert', resourceType: 'idof_import_run', resourceId: 'r1',
       metadata: { deleted: 3, cleared: 2, status_update_failed: true },
     })
+  })
+
+  it('partial (cleanup unfinished): audits with cleanup_unfinished instead, returns { error, statusUpdateFailed }', async () => {
+    revertRun.mockResolvedValue({ error: 'partly undone', partial: { deleted: 3, cleared: 2, unfinished: true } })
+    expect(await revertIdofImport('r1')).toEqual({ error: 'partly undone', statusUpdateFailed: true })
+    expect(logAuditEvent).toHaveBeenCalledTimes(1)
+    expect(logAuditEvent.mock.calls[0][0].metadata).toStrictEqual({ deleted: 3, cleared: 2, cleanup_unfinished: true })
   })
 
   it('plain error (nothing completed): no audit event', async () => {

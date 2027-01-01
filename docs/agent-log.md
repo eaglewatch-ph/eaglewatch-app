@@ -437,3 +437,4 @@ full record.
 - 2026-12-31 · #767 · Edit store: merging a store type no longer blocks a good save (#731) · risk medium · rounds 2 · arbiter 1 · merged · Codex 7d: 783 runs (314 high)
 - 2026-12-31 · #775 · Timesheet race test no longer fails when a test session starts late (#770) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 784 runs (314 high)
 - 2027-01-01 · #771 · Retry works on old saved reports, and a turned-off login stops re-sending photos (#759, #760) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · merged — prod smoke pending · Codex 7d: 786 runs (314 high)
+- 2027-01-01 · #775 · Timesheet race test no longer fails when a test session starts late (#770) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · merged · Codex 7d: 790 runs (315 high)

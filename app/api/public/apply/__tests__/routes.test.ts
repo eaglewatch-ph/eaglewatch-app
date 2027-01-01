@@ -193,6 +193,17 @@ describe('phone replies', () => {
     expect(res.headers.get('set-cookie')).toBeNull()
   })
 
+  // Catches (#745): a phone that blocks cookies answered like one whose record is gone, so its page drops the number;
+  // or a deleted record answered like a blocked cookie, so its page keeps a number that no longer exists.
+  it('says noCookie only when no cookie came with the poll', async () => {
+    const bare = await state(request('state'))
+    expect(await bare.json()).toEqual({ ok: true, state: { kind: 'none', noCookie: true } })
+    expect(bare.headers.get('set-cookie')).toBeNull()
+    expect(asked).toEqual([])
+    const unknown = await state(request('state', { cookie: `ewi_apply=${'a'.repeat(43)}` }))
+    expect(await unknown.json()).toEqual({ ok: true, state: { kind: 'none' } })
+  })
+
   // Catches: a database hiccup answering `none`, so the phone drops the number it is showing.
   it('answers a database error with 500 try_again, not none', async () => {
     const cookie = phoneCookie(await signUp(1))

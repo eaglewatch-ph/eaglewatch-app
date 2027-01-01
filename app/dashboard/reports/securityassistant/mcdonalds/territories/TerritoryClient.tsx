@@ -4,6 +4,7 @@
 // map, exports and the proposal editor. The filters are client-only URL state (useListFilters, h22): the server never filters
 // by them. Shade, Lines, colour, hidden SAs, the open SA and the open store are plain client state. No clock reads: "today"
 // comes from the server. Hours and guards arrive after the page (useRollup); until then they show as loading, never as 0.
+// Each store's last inspection and today's sound-offs arrive the same way (useStoreFacts).
 // `?sa=<name>|none` (a Dashboard link) opens that SA's row; opening or closing a row takes it out of the address.
 //
 // Admin editor (PR B): when the page hands in `proposalEditor`, a Current / Proposed toggle, the ProposalPanel and the store
@@ -42,7 +43,7 @@ import { MCDO_TERRITORY_CLIENT, type TerritoryClientConfig } from '@/lib/sa-terr
 import UnmappedStoresList, { type UnmappedStoreItem } from './UnmappedStoresList'
 import { useListFilters } from './useListFilters'
 import { useProposalRows } from './useProposalRows'
-import { useRollup } from './useRollup'
+import { useRollup, useStoreFacts } from './useRollup'
 
 /** What an admin viewer's page adds: the client's drafts, the selected one with its rows, and the SAs a store can move to. */
 export interface ProposalEditorData {
@@ -118,10 +119,12 @@ export default function TerritoryClient({
   canViewEmployees = false,
   canViewDetachments = false,
   today,
+  storeFacts,
 }: TerritoryClientProps) {
   const { writeParams } = useUrlParams()
   const isMobile = useIsMobile()
   const rollup = useRollup(rollupPromise)
+  const facts = useStoreFacts(storeFacts)
   const filterState = useListFilters(client, data.stores, rollup)
   const { filters, query, sa: saParam } = filterState
   const saTarget = useMemo(() => resolveSaParam(saParam, data.sas, data.stores), [saParam, data.sas, data.stores])
@@ -406,6 +409,8 @@ export default function TerritoryClient({
     client,
     saNames,
     rollup,
+    facts,
+    viewer: data.viewer,
     isMobile,
     canViewEmployees,
     canViewDetachments,

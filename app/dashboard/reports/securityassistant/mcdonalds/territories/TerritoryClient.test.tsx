@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { TerritoryMapProps } from './TerritoryMapView'
 import { PLANET_SPORTS_TERRITORY_CLIENT } from '@/lib/sa-territories/clients'
-import type { ClassifiedStore, StoreAssignee, TerritoryPageData, TerritoryRollup, TerritorySa, TerritoryStore } from '@/lib/sa-territories/types'
+import type { ClassifiedStore, StoreAssignee, StoreFacts, TerritoryPageData, TerritoryRollup, TerritorySa, TerritoryStore } from '@/lib/sa-territories/types'
 import type { StoreRollup } from '@/lib/store-shifts/manpower-rollup'
 
 // A tiny stand-in for Next's URL sync: replaceState/pushState update the query and re-render useSearchParams users.
@@ -580,5 +580,56 @@ describe('Export PNG', () => {
     fireEvent.click(exportItem('Map PNG'))
     expect(downloads.download).not.toHaveBeenCalled()
     expect(screen.getByTestId('png-error').textContent).toBe('Could not create the picture. Try again.')
+  })
+})
+
+describe('last inspection and sound-offs', () => {
+  const idsOf = (d: TerritoryPageData, sa: string) =>
+    d.stores.filter((c) => c.assignee.kind === 'sa' && c.assignee.employeeId === sa).map((c) => c.store.detachmentId)
+  const facts = (storeIds: string[], over: Partial<StoreFacts> = {}): StoreFacts => ({
+    scope: 'all',
+    storeIds,
+    lastInspection: { ok: true, byStore: Object.fromEntries(storeIds.map((id) => [id, '2027-01-01T01:00:00+00:00'])) },
+    soundoffsToday: { ok: true, byStore: {} },
+    ...over,
+  })
+  const openFirstStore = (sa: string) => {
+    if (openButton(sa).getAttribute('aria-expanded') !== 'true') fireEvent.click(openButton(sa))
+    fireEvent.click(within(within(row(sa)).getAllByTestId('store-row')[0]).getByRole('button'))
+    return within(row(sa)).getAllByTestId('store-row')[0]
+  }
+  const show = async (d: TerritoryPageData, f: StoreFacts) => {
+    await act(async () => {
+      render(<TerritoryClient today="2027-01-02" data={d} storeFacts={Promise.resolve(f)} />)
+    })
+  }
+  const asSa = () => data({ viewer: { isAdmin: false, ownEmployeeId: 'a', canSeeHomes: true } })
+
+  it('an admin sees the date and "None yet" for a store with no sound-off today', async () => {
+    const d = data()
+    await show(d, facts(d.stores.map((c) => c.store.detachmentId)))
+    const store = openFirstStore('Ana')
+    expect(store.textContent).toContain('Last inspection')
+    expect(store.querySelector('time')?.getAttribute('dateTime')).toBe('2027-01-01')
+    expect(store.textContent).toContain('Sound-offs todayNone yet')
+  })
+
+  // Another SA's store would read "never inspected" to someone who may not read those inspections.
+  it("an SA sees their own store's rows and neither row on another SA's store", async () => {
+    const d = asSa()
+    await show(d, facts(idsOf(d, 'a'), { scope: 'own', lastInspection: { ok: true, byStore: {} } }))
+    expect(openFirstStore('Ana').textContent).toContain('Your last inspectionYou have none on record')
+    const other = openFirstStore('Ben')
+    expect(other.textContent).not.toContain('inspection')
+    expect(other.textContent).not.toContain('Sound-offs today')
+  })
+
+  // A failed read shown as "None on record" or "None yet" would report a visit or a sound-off as missing.
+  it('a failed read says "unavailable", never none', async () => {
+    const d = data()
+    await show(d, facts(d.stores.map((c) => c.store.detachmentId), { lastInspection: { ok: false }, soundoffsToday: { ok: false } }))
+    const store = openFirstStore('Ana')
+    expect(store.textContent).toContain('Last inspectionunavailable')
+    expect(store.textContent).toContain('Sound-offs todayunavailable')
   })
 })

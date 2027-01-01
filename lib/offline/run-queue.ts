@@ -69,12 +69,12 @@
 import { contentTypeFor } from '@/lib/storage/photo-bucket-limits'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { retiredRefOutcome } from '@/lib/storage/retired-ref-error'
-import { uploadWithProgress, type XhrUploadResult, type XhrUploadOpts } from '@/lib/storage/upload-photo-xhr'
-import { clearDraftsByPrefix, removeDraft } from '@/lib/forms/draft-storage'
+import { uploadWithProgress, checkLoginActive, type XhrUploadResult, type XhrUploadOpts } from '@/lib/storage/upload-photo-xhr'
+import { clearDraftsByPrefix, DEFAULT_TTL_MS, removeDraft } from '@/lib/forms/draft-storage'
 import { draftClearTargets } from './replay-draft-clear'
 import {
   listQueueChecked, claimSending, completeSend, restampSending, checkpointPhoto, checkpointUsable, reclaimIfExpired, failIfPending, isHeldByFamily,
-  isSendingLeaseExpired, nextLeaseExpiry, sendingSince, SENDING_LEASE_MS,
+  isSendingLeaseExpired, nextLeaseExpiry, sendingSince, accountRefusedAt, SENDING_LEASE_MS,
   type QueueItem, type PendingPhoto, type SendOutcome, type CompleteAnswer,
 } from './queue'
 import { accountGateResult, getQueueHandler, type ReplayContext, type ReplayResult } from './queue-handlers'
@@ -120,6 +120,8 @@ export { backoffMs, storedEligibleAt }
 export interface RunQueueDeps {
   /** Injectable upload transport (defaults to PR6's uploadWithProgress). */
   upload?: UploadFn
+  /** Injectable login check (defaults to checkLoginActive). */
+  checkLogin?: typeof checkLoginActive
   /** Injectable clock for backoff tests. */
   now?: () => number
   /** Called when a replay succeeded with a note (nothing new saved) — QueueRunner toasts it. */
@@ -291,14 +293,18 @@ function blobToFile(p: PendingPhoto): File {
 
 type UploadResult =
   | { ok: true; urls: Record<string, string[]> }
-  | { ok: false; permanentError?: string; /** the account changed: nothing more was uploaded */ stopped?: true; /** the row is no longer ours */ lost?: true; /** storage refused the upload because the login is not active (#724) */ loginOff?: true }
+  | { ok: false; permanentError?: string; /** the account changed: nothing more was uploaded */ stopped?: true; /** the row is no longer ours */ lost?: true; /** the login is not active: storage refused the upload (#724), or the check before it said so (#760) */ loginOff?: true }
 
 /**
  * Upload the row's photos in order, skipping every photo that already uploaded (a usable stored checkpoint, or this
  * tab's own memory of one whose write did not stick), and checkpoint each new upload before the next starts.
+ * A row an account gate refused before asks, once, whether the login is active before its first upload (#760).
  */
-async function uploadPending(item: QueueItem, a: Attempt, upload: UploadFn, now: () => number, signal: AbortSignal): Promise<UploadResult> {
+async function uploadPending(
+  item: QueueItem, a: Attempt, upload: UploadFn, checkLogin: typeof checkLoginActive, now: () => number, signal: AbortSignal,
+): Promise<UploadResult> {
   const urls: Record<string, string[]> = {}
+  let askLogin = accountRefusedAt(item) !== undefined
   // Seed with the already-uploaded URLs the form captured before going offline.
   for (const g of item.doneUrls) (urls[g.field] ??= []).push(...g.urls)
   for (const [i, p] of item.pendingPhotos.entries()) {
@@ -310,6 +316,12 @@ async function uploadPending(item: QueueItem, a: Attempt, upload: UploadFn, now:
     if (done) { (urls[p.field] ??= []).push(done.url); continue }
     // The account can change between photos: stop before spending data on a row that is no longer this session's.
     if (!ownerSignedIn(item)) return { ok: false, stopped: true }
+    // With the login off storage refuses only after the body is sent: ask first. No answer uploads as usual.
+    if (askLogin) {
+      askLogin = false
+      if ((await checkLogin({ expectedUserId: item.userId, signal })) === 'inactive') return { ok: false, loginOff: true }
+      if (!ownerSignedIn(item)) return { ok: false, stopped: true }
+    }
     const path = `${p.folder}/${item.userId}/${now()}-${crypto.randomUUID()}.${safeExtension({ name: p.name, type: p.blob.type }, 'jpg')}`
     const res = await upload(blobToFile(p), { bucket: p.bucket, path, signal, expectedUserId: item.userId })
     // Storage refused the file for its size/type: the same blob never succeeds, so fail the item instead of retrying forever.
@@ -530,9 +542,12 @@ async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: 
     // Only the item's OWN account's draft (exact key, plus per-record variants): another account's
     // unsubmitted draft for the same form is not ours to clear (F13).
     // (Beyond 12 supervisor: only the replayed detachment's draft, nothing for an edit; see replay-draft-clear.ts.)
-    const targets = draftClearTargets(item)
-    for (const key of targets.exact) removeDraft(key)
-    for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
+    // A draft expires after DEFAULT_TTL_MS: past that age the report's own is gone, so one found now is newer and unsent.
+    if (now() - item.savedAt <= DEFAULT_TTL_MS) {
+      const targets = draftClearTargets(item)
+      for (const key of targets.exact) removeDraft(key)
+      for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
+    }
     if (result.note && ownerSignedIn(item) && !notedAnnounced.has(item.id)) { notedAnnounced.add(item.id); deps.onNote?.(item, result.note) }
   } else if (result.transient) {
     // One refusal time for the row's stamp and the form's hold: a tab suspended during the write must not restart the hold's countdown at resume.
@@ -626,7 +641,7 @@ async function sendPending(
     let up: UploadResult
     let threw: { error: unknown } | null = null
     try {
-      up = await uploadPending(item, attempt, upload, now, uploads.signal)
+      up = await uploadPending(item, attempt, upload, deps.checkLogin ?? checkLoginActive, now, uploads.signal)
     } catch (e) {
       up = { ok: false }
       threw = { error: e }

@@ -114,6 +114,41 @@ async function resolveToken(
   return typeof r === 'string' ? 'timeout' : r
 }
 
+const LOGIN_CHECK_TIMEOUT_MS = 10_000
+
+/**
+ * Is this account's login still active? Asked before sending a photo storage may refuse only after the whole body is up (#760).
+ * NEVER throws: only a plain true / false from the database counts, everything else (no token, another account, timeout, any
+ * other reply) is 'unknown'.
+ */
+export async function checkLoginActive(
+  { expectedUserId, signal }: { expectedUserId: string; signal?: AbortSignal },
+): Promise<'active' | 'inactive' | 'unknown'> {
+  const request = new AbortController()
+  const abort = () => request.abort()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const resolved = await resolveToken(createClient(), signal, expectedUserId)
+    if (typeof resolved === 'string' || signal?.aborted) return 'unknown'
+    signal?.addEventListener('abort', abort, { once: true })
+    timer = setTimeout(abort, LOGIN_CHECK_TIMEOUT_MS)
+    const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/is_active_user`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${resolved.token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, 'content-type': 'application/json' },
+      body: '{}',
+      signal: request.signal,
+    })
+    if (res.status !== 200) return 'unknown'
+    const body: unknown = await res.json()
+    return body === true ? 'active' : body === false ? 'inactive' : 'unknown'
+  } catch {
+    return 'unknown'
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
 // Matched on the body's message, not the status: an expired token is also answered 403 "Unauthorized".
 function isRowPolicyRefusal(body: string): boolean {
   try {

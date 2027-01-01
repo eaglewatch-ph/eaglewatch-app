@@ -7,7 +7,7 @@ import {
   QUEUE_VERSION, enqueue, listQueue, countPending, claimSending, completeSend,
   dequeue, clearFailed, subscribeQueueChange, STALE_MS, isWaiting, reclaimIfExpired,
   SENDING_LEASE_MS, isSendingLeaseExpired, sendingSince, nextLeaseExpiry,
-  OfflineQueueError, _resetQueueRetryStreakForTests, noteSaveSucceeded, RETRY_STREAK_WINDOW_MS, type QueueItem,
+  retryFailed, OfflineQueueError, _resetQueueRetryStreakForTests, noteSaveSucceeded, RETRY_STREAK_WINDOW_MS, type QueueItem,
 } from '@/lib/offline/queue'
 import type { LocalSession } from '@/lib/offline/local-session'
 import { markSignedOutLatch, resetSignedOutLatchForTests } from '@/lib/offline/notices'
@@ -197,6 +197,8 @@ describe('queue', () => {
     // The sound-off forms are dated by the server at replay: a late send would file a day-off or a duty under the wrong day.
     ['a block on a guard day-off or sound-off', 'Finish your required training first. This report is still saved on this phone.', 'failed', 'guard-soundoff'],
     ['a block on an SA day-off or sound-off', 'Finish your required training first. This report is still saved on this phone.', 'failed', 'sa-soundoff'],
+    // Without visit dates the server dates an SP inspection at replay too.
+    ['a block on an undated SP inspection', 'Finish your required training first. This report is still saved on this phone.', 'failed', 'sa-inspection-sp-mcdo'],
   ])('an old report last bumped yesterday by %s reads %s -> %s', async (_name, error, status, formId?: string) => {
     const day = 24 * 60 * 60 * 1000
     await idbPut('queue', { ...baseItem({ id: 'a', formId }), v: 1, status: 'pending', attempts: 0, savedAt: Date.now() - STALE_MS - day })
@@ -237,6 +239,54 @@ describe('queue', () => {
     expect(await reclaimIfExpired('a', 'Sending was interrupted.', now, now)).toBe('applied')
     expect((await listQueue())[0].status).toBe('pending')
     expect((await listQueue())[0].blockedAt).toBe(now - 2 * day)
+  })
+
+  // #759: Retry writes the tap time, or the row it just revived is read as too old again at once.
+  it('after Retry the 14 days run again from the tap (#759)', async () => {
+    await idbPut('queue', { ...baseItem({ id: 'a' }), v: 1, status: 'failed', attempts: 1, savedAt: Date.now() - 2 * STALE_MS })
+    const tapped = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: tapped })
+    try {
+      expect(await retryFailed('a')).toBe('applied')
+      vi.setSystemTime(tapped + STALE_MS - 1000)
+      expect((await listQueue())[0].status).toBe('pending')
+      vi.setSystemTime(tapped + STALE_MS + 1000)
+      expect((await listQueue())[0].status).toBe('failed')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // An old row mid-send also reads as failed: Retry must not take it from the tab sending it (a double send), but
+  // must revive it once that tab's lease has run out.
+  it('Retry never takes an old row from a live send, only from one whose lease ran out (#759)', async () => {
+    const row = { ...baseItem({ id: 'a' }), v: 1, status: 'sending', attempts: 1, savedAt: Date.now() - 2 * STALE_MS, sendingAt: Date.now(), sendToken: 't' }
+    await idbPut('queue', row)
+    expect(await retryFailed('a')).toBe('lost')
+    expect(await idbGetAll('queue')).toEqual([row])
+    await idbPut('queue', { ...row, sendingAt: Date.now() - SENDING_LEASE_MS - 1000 })
+    expect(await retryFailed('a')).toBe('applied')
+  })
+
+  // #759: the failed list can still show a row just after the phone changed account; Retry must not give it 14 more days.
+  it("Retry does nothing to a row of an account that is not the one signed in (#759)", async () => {
+    const row = { ...baseItem({ id: 'a' }), v: 1, status: 'failed', attempts: 1, savedAt: Date.now() - 2 * STALE_MS }
+    await idbPut('queue', row)
+    mockLocalUser('u2')
+    expect(await retryFailed('a')).toBe('lost')
+    expect(await idbGetAll('queue')).toEqual([row])
+  })
+
+  // #759: with no visit dates the server dates an SP inspection when it arrives: sent late, it is paid in the wrong period.
+  it.each([
+    ['sa-inspection-sp-mcdo', 'lost', [['a', 'b']]],
+    ['sa-inspection-sp-ps', 'lost', [['a', 'b']]],
+    ['sa-inspection-sp-mcdo', 'applied', [['visit_fields_v', '1']]],
+    ['sa-inspection-sp-ps', 'applied', [['visit_fields_v', '1']]],
+    ['sa-inspection-sp-mcdo', 'lost', [['visit_fields_v', '1'], ['visit_fields_v', '0']]],
+  ] as Array<[string, string, Array<[string, string]>]>)('Retry on a %s over 14 days old answers %s for payload %j (#759)', async (formId, answer, payload) => {
+    await idbPut('queue', { ...baseItem({ id: 'a', formId, payload }), v: 1, status: 'failed', attempts: 1, savedAt: Date.now() - STALE_MS - 1000 })
+    expect(await retryFailed('a')).toBe(answer)
   })
 
   it('subscribeQueueChange fires on mutation', async () => {

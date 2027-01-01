@@ -15,7 +15,7 @@ vi.mock('@/lib/supabase/client', () => ({
   }),
 }))
 
-import { uploadWithProgress } from '@/lib/storage/upload-photo-xhr'
+import { checkLoginActive, uploadWithProgress } from '@/lib/storage/upload-photo-xhr'
 import { VIDEO_BAD_TYPE_MESSAGE, VIDEO_TOO_LARGE_MESSAGE } from '@/lib/storage/video-bucket-limits'
 
 class FakeXHR {
@@ -255,5 +255,39 @@ describe('uploadWithProgress — abort during the browser session lookup', () =>
     ac.abort()
     await expect(uploadWithProgress(file(), { bucket: 'photos', path: 'p.jpg', signal: ac.signal })).resolves.toEqual({ ok: false, error: 'Upload cancelled' })
     expect(FakeXHR.count).toBe(0)
+  })
+})
+
+// #760: the offline queue asks this before it spends a blocked guard's data. Only a plain false may stop an upload, and a
+// request that hangs must end: no other deadline covers it, so it would stall the whole queue.
+describe('checkLoginActive', () => {
+  const signedIn = () => Promise.resolve({ data: { session: { access_token: 'tok-123', user: { id: 'u1' } } } })
+  const reply = (status: number, body: string) => Promise.resolve(new Response(body, { status }))
+
+  it.each([
+    ['true', () => reply(200, 'true'), 'active'],
+    ['false', () => reply(200, 'false'), 'inactive'],
+    ['a refused token', () => reply(401, 'false'), 'unknown'],
+    ['another body', () => reply(200, '{"message":"x"}'), 'unknown'],
+    ['a dead network', () => Promise.reject(new TypeError('Failed to fetch')), 'unknown'],
+  ])('answers %s', async (_name, answer, expected) => {
+    sessionImpl.fn = signedIn
+    const fetchMock = vi.fn((_url: string, _init: RequestInit) => answer())
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(checkLoginActive({ expectedUserId: 'u1' })).resolves.toBe(expected)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('https://proj.supabase.co/rest/v1/rpc/is_active_user')
+    expect(init).toMatchObject({ method: 'POST', body: '{}', headers: { authorization: 'Bearer tok-123', apikey: 'anon-key' } })
+  })
+
+  it('gives up on a request that never answers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    sessionImpl.fn = signedIn
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+    })))
+    const p = checkLoginActive({ expectedUserId: 'u1' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(p).resolves.toBe('unknown')
   })
 })

@@ -61,6 +61,23 @@ describe('RequirementsEditor', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('Retry after a failed conflict Reload reloads the form, so the next save sends the new version', async () => {
+    const theirs = { ...loaded(), version: 2, values: toRequirementValues({ ojt_days: 9 }) }
+    load.mockResolvedValue(theirs).mockResolvedValueOnce(loaded()).mockResolvedValueOnce({ error: "Couldn't load" })
+    save.mockResolvedValueOnce({ error: 'Changed since you opened them. Reload.', conflict: true })
+      .mockResolvedValue({ ok: true, version: 3, followed: 0 })
+    type(await open(), '5')
+    clickSave()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reload' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(field('OJT days').value).toBe('9'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    type(field('OJT days'), '8')
+    clickSave()
+    await waitFor(() => expect(success).toHaveBeenCalled())
+    expect(save.mock.calls[1][0]).toMatchObject({ expectedVersion: 2 })
+  })
+
   it('sends a half-typed number as typed, never as blank (blank clears the stored value)', async () => {
     load.mockResolvedValue(loaded())
     save.mockResolvedValue({ error: 'OJT days must be a whole number from 0 to 60.' })

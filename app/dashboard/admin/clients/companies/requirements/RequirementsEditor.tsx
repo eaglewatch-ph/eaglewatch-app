@@ -57,7 +57,8 @@ type Loaded = RequirementEditorData & { opened: RequirementInputs; draft: Requir
 export default function RequirementsEditor({ clientId, clientName, uniform, onClose }: Props) {
   const safeRefresh = useSafeRefresh()
   const [data, setData] = useState<Loaded | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  // `factsOnly`: which read failed, so Retry repeats that one.
+  const [loadError, setLoadError] = useState<{ text: string; factsOnly: boolean } | null>(null)
   const [saveError, setSaveError] = useState<{ text: string; conflict?: boolean } | null>(null)
   const [follow, setFollow] = useState(true)
   const [askDiscard, setAskDiscard] = useState(false)
@@ -65,14 +66,14 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
   const [uniformBusy, setUniformBusy] = useState(false)
   const [isSaving, startSave] = useTransition()
 
-  const fetchEditor = useCallback(async (): Promise<RequirementEditorData | null> => {
+  const fetchEditor = useCallback(async (factsOnly = false): Promise<RequirementEditorData | null> => {
     try {
       const res = await loadRequirementEditor(clientId)
       if ('ok' in res) return res
-      setLoadError(res.error)
+      setLoadError({ text: res.error, factsOnly })
     } catch (e) {
       addBreadcrumbLazy('action.rejected', 'clients:requirement-editor')
-      setLoadError(actionFailureText(e, LOAD_FAILED))
+      setLoadError({ text: actionFailureText(e, LOAD_FAILED), factsOnly })
     }
     return null
   }, [clientId])
@@ -93,7 +94,7 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
   // Only the facts, for a form already open: adopting a newer version or values would let the next save overwrite another editor's change,
   // and would drop what is typed.
   const refreshFacts = async () => {
-    const fresh = await fetchEditor()
+    const fresh = await fetchEditor(true)
     if (fresh) setData((d) => (d ? { ...d, facts: fresh.facts } : d))
   }
 
@@ -202,7 +203,7 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
           <DialogTitle className="break-words pr-10 leading-snug">{clientName}: client requirements</DialogTitle>
           <DialogDescription>Its detachments follow these unless they have their own value.</DialogDescription>
         </DialogHeader>
-        {loadError && <LoadFailedAlert what="the client's requirements" error={loadError} onRetry={() => { setLoadError(null); void (data ? refreshFacts() : load()) }} />}
+        {loadError && <LoadFailedAlert what="the client's requirements" error={loadError.text} onRetry={() => { setLoadError(null); void (loadError.factsOnly ? refreshFacts() : load()) }} />}
         {!data && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
         {data && draft && (
           <div className="min-w-0 space-y-4">

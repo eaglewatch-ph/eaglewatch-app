@@ -1,5 +1,5 @@
 'use client'
-import { useState, useRef, useTransition } from 'react'
+import { useState, useRef, useTransition, useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { findPlacements, saveAsApplicant, loadCrewExperienceBands, type FindPlacementsResult } from './actions'
@@ -97,7 +97,11 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
     run({ lat, lng })
   }
 
-  const shown = sites.filter((s) => (!onlyNeed || s.need.need > 0) && (!onlyQualified || !s.screening || s.screening.pass))
+  // Memoized: a new list on every key press makes the map refit and lose the user's view.
+  const shown = useMemo(
+    () => sites.filter((s) => (!onlyNeed || s.need.need > 0) && (!onlyQualified || !s.screening || s.screening.pass)),
+    [sites, onlyNeed, onlyQualified],
+  )
 
   // Consolidate same-cluster sites into one card (the nearest member represents
   // the group; `shown` is distance-sorted so the first per cluster is nearest).
@@ -237,7 +241,7 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
         </ul>
 
         {canEdit && origin && sites.length > 0 && !employeeId && (
-          <SaveApplicantBlock draft={draft} setDraft={setDraft} origin={origin} address={address} matched={shown} stage2={stage2}
+          <SaveApplicantBlock draft={draft} setDraft={setDraft} origin={origin} matched={shown} stage2={stage2}
             credentials={{ birthDate, heightFt, heightIn, education }} searching={pending} />
         )}
       </div>
@@ -297,11 +301,10 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
   )
 }
 
-function SaveApplicantBlock({ draft, setDraft, origin, address, matched, stage2, credentials, searching }: {
+function SaveApplicantBlock({ draft, setDraft, origin, matched, stage2, credentials, searching }: {
   draft: ApplicantDraft
   setDraft: (draft: ApplicantDraft) => void
   origin: Origin
-  address: string
   matched: RankedPlacementSite[]
   stage2: boolean
   credentials: { birthDate: string; heightFt: string; heightIn: string; education: string }
@@ -321,7 +324,7 @@ function SaveApplicantBlock({ draft, setDraft, origin, address, matched, stage2,
         height_feet: stage2 && credentials.heightFt ? Number(credentials.heightFt) : null,
         height_inches: stage2 && credentials.heightIn ? Number(credentials.heightIn) : null,
         educational_attainment: stage2 ? credentials.education || null : null,
-        address_text: address || origin.label,
+        address_text: origin.label,
         origin: { lat: origin.lat, lng: origin.lng, precision: origin.precision },
         matched,
       })

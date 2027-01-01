@@ -29,6 +29,25 @@ describe('Guard Fit weights form', () => {
     await waitFor(() => expect(m.refresh).toHaveBeenCalledTimes(1))
   })
 
+  // A rejected save may have committed, so a re-read is owed: a later answer that revalidates nothing must not drop it.
+  it.each([
+    ['an address look-up', 'Find home addresses'],
+    ['a refused save', 'Save weights'],
+  ])('still re-reads after a rejected save when %s answers next', async (_, button) => {
+    const ping = stubPing({ reachable: false })
+    m.save.mockRejectedValueOnce(new Error('socket hang up')).mockResolvedValue({ error: "Couldn't save the weights. Try again." })
+    m.pool.mockResolvedValue({ ok: true, processed: 0, succeeded: 0, remaining: 0 })
+    render(<FitWeightsForm initial={DEFAULT_FIT_WEIGHTS} canEdit />)
+    fireEvent.keyDown(screen.getAllByRole('slider')[0], { key: 'ArrowRight' })
+    const save = screen.getByRole('button', { name: 'Save weights' })
+    fireEvent.click(save)
+    await waitFor(() => expect(save).toHaveProperty('disabled', false))
+    expect(m.refresh).not.toHaveBeenCalled()
+    ping.setReachable(true)
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    await waitFor(() => expect(m.refresh).toHaveBeenCalledTimes(1))
+  })
+
   it('says a rejected address look-up did not finish', async () => {
     m.pool.mockRejectedValue(new Error('socket hang up'))
     render(<FitWeightsForm initial={DEFAULT_FIT_WEIGHTS} canEdit />)

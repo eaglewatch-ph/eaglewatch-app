@@ -50,8 +50,10 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights | nul
     setStatus(null)
     try {
       const r = await saveFitWeights(w)
-      noteServerReached()
+      const owed = noteServerReached()
       setStatus('error' in r ? { ok: false, msg: r.error } : { ok: true, msg: 'Saved' })
+      // A refused save revalidated nothing: run the re-read an earlier rejected call still owes.
+      if (owed && 'error' in r) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
     } catch (e) {
       addBreadcrumbLazy('action.rejected', 'human-resources:fit-weights:save')
       setStatus({ ok: false, msg: actionFailureText(e, maybeDoneText('Save', 'saved')) })
@@ -63,10 +65,12 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights | nul
     setGeo(null)
     try {
       const r = await geocodeAssignablePool()
-      noteServerReached()
+      const owed = noteServerReached()
       if ('error' in r) setGeo({ ok: false, msg: r.error })
       else if (r.processed === 0) setGeo({ ok: true, msg: 'No home addresses left to look up.' })
       else setGeo({ ok: true, msg: `Found ${r.succeeded} of ${r.processed} home addresses.${r.remaining > 0 ? ` ${r.remaining} more not tried yet.` : ''}` })
+      // The look-up never revalidates this page, so an owed re-read is still owed.
+      if (owed) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
     } catch (e) {
       addBreadcrumbLazy('action.rejected', 'human-resources:fit-weights:find-addresses')
       setGeo({ ok: false, msg: actionFailureText(e, failedText('Address look-up')) })

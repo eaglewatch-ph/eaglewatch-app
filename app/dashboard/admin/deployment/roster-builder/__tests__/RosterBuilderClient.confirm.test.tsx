@@ -5,9 +5,10 @@ import { deferred, dialogBtn, nextRedirect, clickWhenEnabled, confirmBtn, dialog
 
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 const deleteRosterDraft = vi.fn()
+const buildRoster = vi.fn()
 const listDrafts = vi.fn()
 vi.mock('../actions', () => ({
-  buildRoster: vi.fn(),
+  buildRoster: (...a: unknown[]) => buildRoster(...a),
   saveRosterDraft: vi.fn(),
   getDraft: vi.fn(),
   deleteRosterDraft: (...a: unknown[]) => deleteRosterDraft(...a),
@@ -189,5 +190,21 @@ describe('RosterBuilderClient delete-draft confirmation', () => {
     expect(toast.error).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
     expect(listDrafts).not.toHaveBeenCalled()
+  })
+})
+
+describe('RosterBuilderClient transfer-mode switch', () => {
+  // Catches: a refused rebuild leaving the switch on the new mode over the old list (Save draft would store that mode).
+  it('a refused rebuild puts the switch back and shows the sentence', async () => {
+    const sentence = "Couldn't load the roster \u2014 reload and try again."
+    buildRoster.mockResolvedValueOnce({ error: sentence })
+    renderBuilder()
+    // The toolbar renders twice (phone and side-rail layouts); both follow the same state.
+    const radio = (name: string) => screen.getAllByRole('radio', { name })[0]
+    fireEvent.click(radio('Any on-duty transfers'))
+    expect((await screen.findAllByText(sentence))[0]).toHaveAttribute('role', 'alert')
+    expect(buildRoster).toHaveBeenCalledWith('det-1', 'any')
+    expect(radio('Surplus-only transfers')).toBeChecked()
+    expect(radio('Any on-duty transfers')).not.toBeChecked()
   })
 })

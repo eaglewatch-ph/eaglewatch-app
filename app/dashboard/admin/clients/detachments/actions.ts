@@ -856,6 +856,9 @@ export async function updateDetachment(
     const why = await applyStoreTypeChange(id, { change: storeType.change, reviewerId: storeType.reviewerId })
     if (why) storeTypeNote = await storeTypeFailureText(supabase, id, why)
     else storeTypeSaved = { classification: storeType.change.to }
+  } else if (payload.client_id !== MCDO_CLIENT_ID && parsed.client_id === MCDO_CLIENT_ID && resolveStoreTypeChange(formData).change) {
+    // This form still shows McDonald's, but another editor moved the post to another company: say what was left out.
+    storeTypeNote = 'Post saved, but the McDo store type was not changed: the post moved to another company since you opened the form. Reload to see it.'
   }
 
   // The lifecycle triple as it stands after this save: the committed one when the RPC saved it, otherwise what the

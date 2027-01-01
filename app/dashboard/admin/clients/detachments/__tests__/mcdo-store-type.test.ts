@@ -211,6 +211,15 @@ describe('updateDetachment — McDo store type', () => {
     expect(m.gateSections).not.toContain('reports-sa')
   })
 
+  it('a store type set on a post that another editor moved to another company is not saved, and the form says so', async () => {
+    // The form opened while the post was still McDonald's; the stored row is 'other-client' by now.
+    const stored = (m.results['detachments.select'] as { data: Record<string, unknown> }).data
+    const r = await updateDetachment(POST, {}, form({ detachment_opened: JSON.stringify(openedFormValues({ ...stored, client_id: MCDO }, null)) }))
+    expect(m.core).not.toHaveBeenCalled()
+    expect(m.updates.every((u) => !('client_id' in u))).toBe(true)
+    expect(r.error).toBe('Post saved, but the McDo store type was not changed: the post moved to another company since you opened the form. Reload to see it.')
+  })
+
   it('Franchise over a roving post sends an empty seen list, and a non-empty roving list is refused with a Reconcile pointer', async () => {
     // Failure caught (#2776): no seenStoreIds meant no list check, so leaving roving silently deleted the post's whole roving store list.
     m.core.mockResolvedValue({ error: 'x', listChanged: true })

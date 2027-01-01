@@ -8,7 +8,8 @@ import { OFFLINE_TOAST_TEXT, SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh
 import { PLANET_SPORTS_TERRITORY_CLIENT } from '@/lib/sa-territories/clients'
 import type { TerritoryMapProps } from './TerritoryMapView'
 import type { ProposalRow } from '@/lib/sa-territories/proposals'
-import type { ClassifiedStore, ProposalSummary, StoreAssignee, TerritoryPageData, TerritoryStore } from '@/lib/sa-territories/types'
+import type { ClassifiedStore, ProposalSummary, StoreAssignee, TerritoryPageData, TerritoryRollup, TerritoryStore } from '@/lib/sa-territories/types'
+import type { StoreRollup } from '@/lib/store-shifts/manpower-rollup'
 
 // ---- stand-ins -------------------------------------------------------------------------------------------------------
 const PATH = '/dashboard/reports/securityassistant/mcdonalds/territories'
@@ -53,8 +54,8 @@ vi.mock('./apply-actions', () => applyActions)
 // Leaflet cannot run in jsdom: a stub draws one focusable button per pin (the real map marks its pin paths the same way,
 // data-pin-id) and forwards clicks to onPinClick, which is only passed in Proposed mode.
 vi.mock('./TerritoryMap.dynamic', () => ({
-  default: ({ model, onPinClick }: TerritoryMapProps) => (
-    <div data-testid="territory-map" data-clickable={String(onPinClick !== undefined)}>
+  default: ({ model, onPinClick, focusKey }: TerritoryMapProps) => (
+    <div data-testid="territory-map" data-clickable={String(onPinClick !== undefined)} data-focus={focusKey ?? ''}>
       {model.pins.map((p) => (
         <button
           key={p.id}
@@ -99,6 +100,8 @@ const store = (id: string, assignee: StoreAssignee, over: Partial<TerritoryStore
     ...over,
   },
 })
+const rollStub = (id: string) =>
+  ({ id, name: `Store ${id}`, area: 'Luzon', saRefs: [], netRelieverTotal: 0, vacancies: 0 }) as unknown as StoreRollup
 const A: StoreAssignee = { kind: 'sa', employeeId: 'a' }
 const B: StoreAssignee = { kind: 'sa', employeeId: 'b' }
 
@@ -200,6 +203,35 @@ describe('Proposed view', () => {
 
     fireEvent.click(screen.getByLabelText('Only stores that change SA'))
     expect(screen.getAllByTestId('pin').map((p) => p.getAttribute('data-pin-id'))).toEqual(['s1'])
+  })
+
+  // Proposed prints a change, not a count: both sides must hold the stores only the roll-up knows.
+  it('an unchanged proposal totals the same stores as Current, those outside territories included', async () => {
+    const rolls = ['s1', 's2', 's3', 's4', 'outside'].map(rollStub)
+    const rollup: TerritoryRollup = { ok: true, stores: rolls, dq: [], noWindowIds: [], shiftCounts: {}, phonesUnavailable: false, storeGroups: null }
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={selectedEditor()} rollup={Promise.resolve(rollup)} />)
+    })
+    expect(toggle('Proposed').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('total-row').textContent).toContain('Total: 5 stores')
+  })
+
+  // A map still focused on an SA who has no row fades every pin, and there is no open row to close.
+  it.each([
+    ['a search removes the open row', [], 'a', () => fireEvent.change(screen.getByLabelText('Search store, city or SA'), { target: { value: 'Ben' } })],
+    [
+      'Current has no row for a proposal-only group',
+      [{ detachmentId: 's2', proposedEmployeeId: null, proposedSaLabel: 'TBD Mia', baseEmployeeIds: ['a'] }],
+      'label:TBD Mia',
+      () => fireEvent.click(toggle('Current')),
+    ],
+  ])('the map drops the focus when %s', (_why, rows: ProposalRow[], key, leave) => {
+    render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={selectedEditor(rows)} />)
+    const focus = () => screen.getByTestId('territory-map').getAttribute('data-focus')
+    fireEvent.click(document.querySelector(`li[data-sa-key="${key}"] button[aria-expanded]`) as HTMLElement)
+    expect(focus()).toBe(key)
+    leave()
+    expect(focus()).toBe('')
   })
 
   it('Current shows the real assignments again and hides the filter', () => {
@@ -1163,7 +1195,8 @@ describe('Apply', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 describe('exports in Proposed', () => {
   const rollup = Promise.resolve({
-    ok: true as const, stores: [], dq: [], noWindowIds: [], shiftCounts: {}, phonesUnavailable: false, storeGroups: null,
+    ok: true as const, stores: pageData().stores.map((c) => rollStub(c.store.detachmentId)),
+    dq: [], noWindowIds: [], shiftCounts: {}, phonesUnavailable: false, storeGroups: null,
   })
   const openExports = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Export' }), { key: 'Enter' })
   const disabled = (name: string) => screen.getByRole('menuitem', { name }).getAttribute('aria-disabled')

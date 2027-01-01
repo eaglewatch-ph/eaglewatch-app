@@ -296,6 +296,9 @@ export default function TerritoryClient({
       }
     })
   }, [rollup, listToday, ctx, groupsShown, listShown.length, sort, delta])
+  // The open SA counts only while the list has its row: a search or leaving the proposal can take the row away, and a map
+  // still focused on it would fade every pin with nothing left to close.
+  const openKey = rowModels.some((r) => r.group.key === focusKey) ? focusKey : null
 
   const noWindow = useMemo(() => new Set(rollup?.ok ? rollup.noWindowIds : []), [rollup])
   const colourByUnfilled = colorBy === 'unfilled' && rollup?.ok === true
@@ -326,7 +329,7 @@ export default function TerritoryClient({
         sas: allSas,
         palette,
         hidden,
-        focusKey,
+        focusKey: openKey,
         shade,
         showLines,
         ownEmployeeId: data.viewer.ownEmployeeId,
@@ -334,7 +337,7 @@ export default function TerritoryClient({
         colorBy: colourByUnfilled ? 'unfilled' : 'sa',
         unfilled: rollup?.ok ? new Map(rollup.stores.map((r) => [r.id, r.vacancies])) : undefined,
       }),
-    [shown, inProposed, onlyChanged, movedIds, allSas, data.viewer.ownEmployeeId, palette, hidden, focusKey, shade, showLines, moves, colourByUnfilled, rollup],
+    [shown, inProposed, onlyChanged, movedIds, allSas, data.viewer.ownEmployeeId, palette, hidden, openKey, shade, showLines, moves, colourByUnfilled, rollup],
   )
 
   // The PNG's legend says what the pins are coloured by.
@@ -497,7 +500,7 @@ export default function TerritoryClient({
   // Typing in the search box must not re-frame the map, so `q` is not part of it. Filters that need the numbers re-frame
   // once those arrive.
   const needsRollup = filters.brand !== 'all' || filters.shift !== 'all' || filters.hours !== 'all' || filters.issuesOnly || filters.noWindowOnly
-  const fitKey = `${facetKey}|${focusKey ?? ''}|${inProposed && onlyChanged ? 'moved' : ''}|${needsRollup && rollup?.ok ? 'ready' : ''}`
+  const fitKey = `${facetKey}|${openKey ?? ''}|${inProposed && onlyChanged ? 'moved' : ''}|${needsRollup && rollup?.ok ? 'ready' : ''}`
 
   return (
     // Under 760 px the map comes first, then the filters and the proposal tools, then the list: one column ordered by `order-*`
@@ -620,18 +623,23 @@ export default function TerritoryClient({
             hidden={hidden}
             onToggleHidden={toggleHidden}
             onShowAll={showAll}
-            openKey={focusKey}
+            openKey={openKey}
             onToggleKey={toggleKey}
             canCreateEmployee={canCreateEmployee}
             inProposed={inProposed}
-            total={{ count: listShown.length, byRegion, change: delta ? delta.total : null }}
+            // The change is between the two whole lists, so both sides hold the stores only the roll-up knows.
+            total={{
+              count: listShown.length,
+              byRegion,
+              change: listToday ? { current: listToday.length, proposed: listShown.length, delta: listShown.length - listToday.length } : null,
+            }}
             onClearFilters={filterState.clear}
             landingKey={landingKey}
           />
         </div>
         <div className="order-1 mt-3 flex min-w-0 flex-col border min-[760px]:order-2 min-[760px]:mt-0 min-[760px]:min-h-0 min-[760px]:flex-1 min-[760px]:border-0">
           <MapPanel
-            map={{ model, fitKey, focusKey, onPinClick: inProposed ? openPopup : undefined }}
+            map={{ model, fitKey, focusKey: openKey, onPinClick: inProposed ? openPopup : undefined }}
             shade={shade}
             onShade={setShade}
             showLines={showLines}

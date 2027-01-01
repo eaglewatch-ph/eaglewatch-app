@@ -449,3 +449,4 @@ full record.
 - 2027-01-01 · #748 · One upload of the 201 tracker sheet loads new dates, then originals; imports keep a corrected renewal date (#595) · risk high · rounds 8 · arbiter 8 (opus 1) · merged · Codex 7d: 849 runs (342 high)
 - 2027-01-01 · #802 · Client requirements tabs: set once per client, change per detachment · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 850 runs (343 high)
 - 2027-01-01 · #784 · Account and store contact details are read by the server; names replace e-mails in lists · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 850 runs (343 high)
+- 2027-01-01 · #784 · Account and store contact details are read by the server; names replace e-mails in lists · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 1) · merged · Codex 7d: 855 runs (345 high)

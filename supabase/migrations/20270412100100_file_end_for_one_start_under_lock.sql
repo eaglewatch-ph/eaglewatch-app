@@ -1,7 +1,7 @@
--- supabase/migrations/20270412100000_file_end_for_one_start_under_lock.sql
+-- supabase/migrations/20270412100100_file_end_for_one_start_under_lock.sql
 -- WHY. "File End" files a staff End for ONE named Start. The app reads the Start and what follows it, then inserts: two filers at once both pass the read and both End rows land (and a Start trashed in between still
 --   takes one). A guard's own End is already judged under the per-guard lock through the header x-ew-expected-start; staff filings skipped guard_soundoffs_open_start_check on its first line.
--- WHAT. One branch before that line: a live staff End (filed_on_behalf) that carries x-ew-expected-start lands only when the named Start is a live Start of this guard, strictly before the End, with no other live
+-- WHAT. One branch before that line: a live staff End (filed_on_behalf) that carries x-ew-expected-start lands only when the named Start is a live Start of this guard at the End's store, strictly before the End, with no other live
 --   Start or End of the guard at or after it; else EWS03 open_start_changed. No header = as before. Nothing else changes and no data is changed.
 -- HOW. Patched IN PLACE on the live body (skill eaglewatch-db-changes, hot-function shape): skipped when already there, refused when the anchor is not found exactly once.
 -- ORDER. Either way round: the old app sends no header on a staff End, and without this file the new app's header is ignored.
@@ -23,7 +23,7 @@ declare
     end if;
     if v_expected is not null and not exists (
       select 1 from public.guard_soundoffs s
-       where s.guard_id = new.guard_id and s.id::text = lower(v_expected) and s.type = 'start' and s.deleted_at is null and s.submitted_at < new.submitted_at
+       where s.guard_id = new.guard_id and s.detachment_id = new.detachment_id and s.id::text = lower(v_expected) and s.type = 'start' and s.deleted_at is null and s.submitted_at < new.submitted_at
          and not exists (select 1 from public.guard_soundoffs o
                           where o.guard_id = s.guard_id and o.id <> s.id and o.type in ('start', 'end') and o.deleted_at is null and o.submitted_at >= s.submitted_at)) then
       raise exception using errcode = 'EWS03', message = 'open_start_changed';

@@ -1820,7 +1820,7 @@ export async function createGuardSoundoffAsSA(input: {
     })
     .select('id')
     .single()
-    // The End names the Start it was stamped from: the database judges it again under the guard lock (20270412100000), so two File Ends at once cannot both land.
+    // The End names the Start it was stamped from: the database judges it again under the guard lock (20270412100100), so two File Ends at once cannot both land.
     return await (input.type === 'end' && input.closesStartId != null ? insertQuery.setHeader('x-ew-expected-start', input.closesStartId) : insertQuery)
   }, { label: 'soundoff-sa-filed', deadlockOnly: true })
   if (error) {

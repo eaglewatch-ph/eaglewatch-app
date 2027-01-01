@@ -54,7 +54,11 @@ export async function upsertScreeningCriteriaFromForm(
       if (Object.values(write).every((v) => v == null)) return
       error = (await (supabase as any).from('screening_criteria').insert({ ...write, ...key })).error
       // Another editor created the row in between.
-      if (error?.code === '23505') ({ data: rows, error } = await update())
+      if (error?.code === '23505') {
+        ({ data: rows, error } = await update())
+        // That row is gone again: nothing was stored.
+        if (!error && !rows?.length) throw new Error('someone else changed them at the same time. Please save again.')
+      }
     }
     if (error) throw new Error(error.message)
     if (rows?.[0] && screeningPatchIsEmpty(rows[0])) {

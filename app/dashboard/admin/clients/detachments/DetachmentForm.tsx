@@ -308,7 +308,7 @@ export default function DetachmentForm({
   const isEditing = !!dv.id
   // What the controls mounted with. An edit form keeps showing it when the page re-renders with a newer row, so an untouched
   // field posts what it opened with and stays unwritten. Company, Area and "Part of" do follow the row, and what they are
-  // compared with follows them (their effects below).
+  // compared with follows them (below); a Company or Area chosen here and not yet saved stays, with what it is compared with.
   const [mounted] = useState(() => ({ row: dv, screening: detachmentScreening ?? null }))
   const shown = isEditing ? mounted.row : dv
   // A store created without a batch (the IDOF import stub) may stay batchless on edit; the server grandfathers it. Judged on
@@ -319,7 +319,7 @@ export default function DetachmentForm({
     () => openedFormValues(dv as Record<string, unknown>, detachmentScreening ?? null),
   )
   const sentValues = useRef<FormValues>({})
-  // Declared before the Company and "Part of" effects: in one commit, the row's value wins over the sent one.
+  // Declared before the "Part of" effect: in one commit, the row's value wins over the sent one.
   useEffect(() => {
     const columns = state.saved
     if (columns) setOpenedValues((o) => movedFormValues(o, sentValues.current, columns))
@@ -357,15 +357,28 @@ export default function DetachmentForm({
   const needsSetup = !isEditing && requiresInitialSetup(status)
   // Mirrored so the first manhours line's start date can follow it.
   const [basicStartDate, setBasicStartDate] = useState(dv.start_date ?? '')
+  // An edit takes a newer row up one render after it arrives: by then the save's own move above is in openedValues.
+  const [rowClient, setRowClient] = useState<string | null>(null)
+  // The edit form's picker is uncontrolled: it remounts when a row moves the Company away from what it shows.
+  const [pickerMounts, setPickerMounts] = useState(0)
+  if (rowClient !== null) {
+    setRowClient(null)
+    if (clientId === openedValues.client_id || clientId === rowClient) {
+      if (rowClient !== clientId) setPickerMounts((n) => n + 1)
+      setClientId(rowClient)
+      setOpenedValues((o) => ({ ...o, client_id: rowClient }))
+    }
+  }
   // Re-sync when the prefilled client changes via a soft (RSC) navigation —
   // e.g. the inquiry-conversion "Create client" redirect adds ?client_id=….
   // Mirrors the uncontrolled select's `key`-based re-init; re-applies the smart
   // default only while the user hasn't manually picked a status (create only).
   useEffect(() => {
     const next = dv.client_id ?? ''
+    if (isEditing) { setRowClient(next); return }
     setClientId(next)
     setOpenedValues((o) => ({ ...o, client_id: next }))
-    if (!isEditing && !statusTouched) {
+    if (!statusTouched) {
       setStatus(dominantSet.has(next) ? 'single_post' : 'operational')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -387,11 +400,16 @@ export default function DetachmentForm({
   // Area is controlled so the Part-of picker can follow it (it offers only mains in the same area). `detachments.area` is
   // NOT NULL, so the 'NCR' fallback only matters on create.
   const [area, setArea] = useState(dv.area ?? 'NCR')
-  useEffect(() => {
-    const next = dv.area ?? 'NCR'
-    setArea(next)
-    setOpenedValues((o) => ({ ...o, area: next }))
-  }, [dv.area])
+  // Taken up one render late, like the Company.
+  const [rowArea, setRowArea] = useState<string | null>(null)
+  useEffect(() => { setRowArea(dv.area ?? 'NCR') }, [dv.area])
+  if (rowArea !== null) {
+    setRowArea(null)
+    if (area === openedValues.area || area === rowArea) {
+      setArea(rowArea)
+      setOpenedValues((o) => ({ ...o, area: rowArea }))
+    }
+  }
   // Must be a STABLE reference: DetachmentPicker re-runs its search effect whenever searchOpts changes identity.
   // Same company as this detachment (live as the Company picker changes); never itself, never another sub,
   // never the main office. The integrity trigger is the backstop for same company + area.
@@ -557,13 +575,13 @@ export default function DetachmentForm({
               </div>
               <div>
                 <label htmlFor="detachment-client" className="block text-sm font-medium text-gray-700 mb-1">Company</label>
-                {/* key on dv.client_id so the uncontrolled picker re-initialises when the
+                {/* key so the uncontrolled picker re-initialises when the row's client is taken up, e.g. the
                     prefilled client changes via a soft (RSC) navigation — e.g. after the
                     "Create client" conversion redirect adds ?client_id=… (it reads
                     defaultValue on mount only). We mirror the value into `clientId` state
                     (onChange + the effect above) to drive the Status default/warning. */}
-                <ClientPicker key={`client-${dv.client_id ?? 'none'}`} id="detachment-client" name="client_id"
-                  clients={clients} defaultValue={dv.client_id ?? ''}
+                <ClientPicker key={`client-${isEditing ? pickerMounts : dv.client_id ?? 'none'}`} id="detachment-client" name="client_id"
+                  clients={clients} defaultValue={isEditing ? clientId : dv.client_id ?? ''}
                   onChange={handleClientChange} onBusyChange={setClientAdding} canAddClient={canAddClient} />
               </div>
               {mcdoStoreType && clientId === MCDO_CLIENT_ID && (

@@ -707,6 +707,19 @@ describe('updateDetachment writes only what the editor changed (#675)', () => {
       expect(r.error).toBeUndefined()
       expect(current).toMatchObject({ max_age: 50, min_education: 'College Graduate' })
     })
+
+    // Failure caught: that row being removed again before the retry, and a criterion that was never stored reported as saved.
+    it('reports a field that found no row on the retry', async () => {
+      current = null
+      meanwhile = (step) => {
+        if (step !== 'insert') return
+        current = { min_education: 'College Graduate' }
+        meanwhile = (next) => { if (next === 'update') current = null }
+      }
+      const r = await updateDetachment(ID, {}, screenFd({ screen_max_age: '50' }, null))
+      expect(r.error).toMatch(/screening criteria could not be saved/)
+      expect(r.saved ?? []).not.toContain('max_age')
+    })
   })
 
   // Failure caught: the uploader keeping its finished URL, so a later save of the same form writes that photo back over a

@@ -336,6 +336,35 @@ describe('DetachmentForm — what the form opened with (#675)', () => {
     expect(input(container, 'parent_detachment_id').dataset.disabled).toBe('false')
   })
 
+  // Failure caught: a newer row replacing the Area or Company just chosen here, so the save silently drops the choice; and,
+  // once saved, the form still treating it as unsaved, so later rows are ignored and "Part of" stays locked.
+  it('an unsaved Area and Company outlive a newer row; once saved they follow rows again', async () => {
+    const posted: FormData[] = []
+    const action = vi.fn(async (_: DetachmentFormState, fd: FormData): Promise<DetachmentFormState> => {
+      posted.push(fd)
+      return { ok: true, saved: ['area', 'client_id'] }
+    })
+    const props = { action, clients: [...clients, { id: 'zed', name: 'Zed Test Co' }], batches: [], cityOptions: [], cityPerms: NO_PERMS,
+      cityDegraded: false, uniformTypeOptions: [], uniformTypePerms: NO_PERMS, uniformTypeDegraded: false, userId: 'user-1' }
+    const { container, rerender } = render(<DetachmentForm {...props} defaultValues={stored as never} />)
+    const form = container.querySelector(`form#${FORM_ID}`) as HTMLFormElement
+    const row = (over: object) => rerender(<DetachmentForm {...props} defaultValues={{ ...stored, ...over } as never} />)
+    const shown = () => [input(container, 'area').value, input(container, 'client_id').value]
+    fireEvent.change(input(container, 'area'), { target: { value: 'Luzon' } })
+    fireEvent.change(screen.getByLabelText('Company'), { target: { value: 'acme' } })
+    row({ area: 'Visayas', client_id: 'zed' })
+    await act(async () => { fireEvent.submit(form) })
+    expect(shown()).toEqual(['Luzon', 'acme'])
+    expect([posted[0].get('area'), posted[0].get('client_id')]).toEqual(['Luzon', 'acme'])
+    expect([opened(posted[0]).area, opened(posted[0]).client_id]).toEqual(['NCR', 'globe'])
+    row({ area: 'Luzon', client_id: 'acme' })
+    expect(input(container, 'parent_detachment_id').dataset.disabled).toBe('false')
+    row({ area: 'Mindanao', client_id: 'globe' })
+    expect(shown()).toEqual(['Mindanao', 'globe'])
+    await act(async () => { fireEvent.submit(form) })
+    expect([opened(posted[1]).area, opened(posted[1]).client_id]).toEqual(['Mindanao', 'globe'])
+  })
+
   // Failure caught: someone else assigning a batch under the open form, whose blank selector then turns required and
   // blocks every save.
   it('a batch assigned by someone else leaves the blank selector optional', () => {

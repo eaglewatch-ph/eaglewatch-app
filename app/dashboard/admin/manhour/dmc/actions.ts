@@ -563,7 +563,7 @@ export async function sendForDigitalSigning(input: {
   // the period code reaches the client's email subject and body: only the shape the app uses for DMC period codes goes on (the function repeats it)
   if (typeof input.periodCode !== 'string' || !PERIOD_CODE_RE.test(input.periodCode)) return { ok: false, error: PERIOD_CODE_REFUSED }
 
-  const supabase = await createClient()
+  if (!hasAdminClient()) return { ok: false, error: 'The signing link could not be created. Please try again.' }
   // The portal address is read by the server, after the DMC edit gate above.
   const sb = createAdminClient() as any
 
@@ -581,8 +581,7 @@ export async function sendForDigitalSigning(input: {
   // editor cannot call it through PostgREST and skip the audit row and the email below. The function takes the session's user as p_actor and
   // re-checks that account's manhour-dmc edit right, the client's opt-in and portal email under a per-client-period lock, mints the token and
   // expiry itself, and revokes the other live links + inserts the new one in ONE transaction.
-  if (!hasAdminClient()) return { ok: false, error: 'The signing link could not be created. Please try again.' }
-  const { data: issued, error: issueErr } = await (createAdminClient() as any).rpc('dmc_issue_sign_token', {
+  const { data: issued, error: issueErr } = await sb.rpc('dmc_issue_sign_token', {
     p_actor: gate.access.userId,
     p_client_id: input.clientId,
     p_period_code: input.periodCode,

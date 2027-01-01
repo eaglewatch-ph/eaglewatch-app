@@ -111,7 +111,7 @@ export function MismatchesClient({ rows, canEdit }: { rows: MismatchRow[]; canEd
     return (
       <EmptyState
         kind="nothing-yet"
-        message="No guards to show. A guard can only be checked once their site has requirements: add them on a detachment's Requirements tab, and anyone who doesn't fit will appear here."
+        message="No guards to show. A guard can only be checked once their site has requirements: add them on a detachment's Client requirements tab, and anyone who doesn't fit will appear here."
       />
     )
   }

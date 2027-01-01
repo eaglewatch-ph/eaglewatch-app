@@ -16,7 +16,7 @@ export type IdofSaveResult = { error?: string; field?: string; ask?: boolean }
 // unreachable by session roles. The old session-client writes were also stopped by is_active_user() in RLS; the service role bypasses that, so
 // the active-admin check lives in the gate (requireSectionEdit alone lets an inactive profile through as a non-admin).
 const ANSWER_REQUIRED = 'Another change just made this the last line. Choose whether to close the store automatically.'
-const IDOF_STALE = 'This line was changed by someone else while you were editing. Reload the page and try again.'
+export const IDOF_STALE = 'This line was changed by someone else while you were editing. Reload the page and try again.'
 export type RpcSaved = { id: string; storeStatus: string | null; storeEndDate: string | null }
 
 export async function saveIdofViaRpc(args: {

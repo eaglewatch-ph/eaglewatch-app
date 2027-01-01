@@ -161,3 +161,29 @@ describe('IdofRowActions — Hours changed on a date', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 })
+
+describe('IdofRowActions — the windows inside the store form', () => {
+  const openView = () => fireEvent.click(screen.getByRole('button', { name: 'View' }))
+
+  it('Save sends the line as it was when the window opened, not as a refresh has since made it', async () => {
+    const { rerender } = render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={entry} canEdit />)
+    openView()
+    const save = await screen.findByRole('button', { name: 'Save' })
+    rerender(<IdofRowActions detachmentId="site" detachmentName="Site" entry={{ ...entry, end_date: '2026-02-28' }} canEdit />)
+    fireEvent.click(save)
+    await waitFor(() => expect(actions.updateIdof).toHaveBeenCalled())
+    expect((actions.updateIdof.mock.calls[0][3] as FormData).get('loaded_line')).toBe('12|2026-01-01|')
+  })
+
+  // The windows are portals, but React change events still bubble from them to a <form> around the row.
+  it('typing in a window does not reach the surrounding form (which would mark the store as unsaved)', async () => {
+    const changed = vi.fn()
+    render(<form onChange={changed}><IdofRowActions detachmentId="site" detachmentName="Site" entry={entry} canEdit /></form>)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /actions$/ }))
+    await user.click(screen.getByRole('menuitem', { name: 'Hours changed on a date' }))
+    fireEvent.change(await screen.findByLabelText('Hours from that date'), { target: { value: '10' } })
+    expect(screen.getByLabelText('Hours from that date')).toHaveValue(10)
+    expect(changed).not.toHaveBeenCalled()
+  })
+})

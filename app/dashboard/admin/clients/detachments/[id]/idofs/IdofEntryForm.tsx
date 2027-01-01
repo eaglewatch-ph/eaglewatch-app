@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import type { LivePost } from '@/lib/post-proposals/types'
 import { shouldAskAutoClose } from './auto-close-ask'
-import { parseIdofForm } from './parse-idof-form'
+import { parseIdofForm, loadedLineKey } from './parse-idof-form'
 import { applySyntheticEndDate, formatCapDate, startPassesSyntheticCap } from './validate-idof'
 import { previewIdofChange, type PreviewViewState } from './preview'
 import IdofMatchPreview from './IdofMatchPreview'
@@ -150,6 +150,8 @@ export default function IdofEntryForm({ action, detachmentId, detachmentName, de
   const [state, formAction] = useActionState<IdofFormState, FormData>(action, {})
   const [isPending, startTransition] = useTransition()
   const dv = defaultValues
+  // The line as the inputs first showed it (updateIdof refuses a save over a changed one): frozen, because a refresh changes `dv` only.
+  const [loadedLine] = useState(() => (editingId ? loadedLineKey(dv) : null))
   const legacyLink = photoHref(dv.attachment_url)
   // Report-owned rows have exactly one writer — the report's own approve/
   // reject/unapprove flow (see IdofRowActions). The row-actions menu already
@@ -539,6 +541,7 @@ export default function IdofEntryForm({ action, detachmentId, detachmentName, de
     <>
     <form ref={formRef} data-dirty={dirty ? 'true' : 'false'} onSubmit={handleSubmit} onChange={handleFormEdit} onInput={handleFormEdit} className={FORM_LAYOUT}>
       {nextPath && <input type="hidden" name="next" value={nextPath} />}
+      {loadedLine !== null && <input type="hidden" name="loaded_line" value={loadedLine} />}
       {isReportOwned && (
         <div className={cn(LEFT_COL, 'rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2.5 flex items-start justify-between gap-3')}>
           <div>

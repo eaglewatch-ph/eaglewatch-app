@@ -25,6 +25,7 @@ const CHANGE_REFUSED: Record<string, string> = {
 const UNDO_REFUSED: Record<string, string> = {
   stale: "Nothing was undone: the lines changed after this (or it was already undone). Reload the page and check the store's IDOF lines.",
   not_found: "Nothing was undone: a line is no longer there. Reload the page and check the store's IDOF lines.",
+  decrease_line: "Nothing was undone: a decrease line now covers the same dates. Correct the hours by hand on the store's IDOF lines.",
 }
 
 async function callRpc(

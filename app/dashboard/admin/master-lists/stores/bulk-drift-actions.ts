@@ -8,6 +8,9 @@ import type { IdofHoursLine, IdofHoursUndo } from '@/app/dashboard/admin/clients
 import { saveDutyShift } from './duty-actions'
 import { addHoursToTime } from './duty-utils'
 
+const SHARED_LINE_CONFLICT =
+  'Day and night share an IDOF line but need different hours. Nothing was changed. Correct the hours by hand on the line.'
+
 export interface BulkResolveItem {
   detachmentId: string
   shift: 'ds' | 'ns'
@@ -51,11 +54,26 @@ export async function bulkResolveDrift(input: {
   // Lines this run already changed, with the hours they got. A line covering day and night sits in both of a store's
   // items: sending it again as first shown would be refused as stale.
   const done = new Map<string, number>()
+  // A line two shifts share has one hours value: two different targets cannot both be met, so neither is sent.
+  const target = new Map<string, number>()
+  const conflicted = new Set<string>()
+  if (direction === 'idof') {
+    for (const item of items) {
+      for (const l of item.lines ?? []) {
+        if ((target.get(l.id) ?? item.newHours) !== item.newHours) conflicted.add(l.id)
+        target.set(l.id, item.newHours)
+      }
+    }
+  }
 
   for (const item of items) {
     try {
       if (direction === 'idof') {
         const shown = item.lines ?? []
+        if (shown.some((l) => conflicted.has(l.id))) {
+          failed.push({ detachmentId: item.detachmentId, shift: item.shift, error: SHARED_LINE_CONFLICT })
+          continue
+        }
         const lines = shown.filter((l) => done.get(l.id) !== item.newHours)
         if (shown.length && !lines.length) { updated += 1; continue } // the other shift already set every line
         const res = await matchIdofHours({

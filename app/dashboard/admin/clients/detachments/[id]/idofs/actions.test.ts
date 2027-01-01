@@ -94,7 +94,8 @@ function makeSupabaseStub(opts: {
         if (opts.deleteError) return { data: null, error: opts.deleteError, count: null }
         return { data: null, error: null, count: opts.deleteCount ?? 1 }
       }
-      return { data: table === 'detachments' ? { name: 'Test Site' } : (opts.idofRow ?? null), error: null }
+      // No idofRow given = a plain line with no hours or dates (matches idofFormData's loaded_line); null = the line is gone.
+      return { data: table === 'detachments' ? { name: 'Test Site' } : opts.idofRow === undefined ? {} : opts.idofRow, error: null }
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const query: any = {
@@ -139,6 +140,7 @@ function idofFormData(overrides: Record<string, string> = {}): FormData {
   fd.set('post_type', 'permanent')
   fd.set('start_date', '2026-09-01')
   fd.set('mon_ds_count', '1')
+  fd.set('loaded_line', '||')
   for (const [k, v] of Object.entries(overrides)) fd.set(k, v)
   return fd
 }
@@ -312,12 +314,13 @@ describe('updateIdof — idofSaved on the redirect', () => {
 
 describe('updateIdof — imported rows with a synthesized end date', () => {
   const synthRow = { augmentation_report_id: null, post_type: 'temporary', end_date: '2023-12-31', synthetic_end_date: true, import_source: 'sheet' }
+  const form = (o: Record<string, string> = {}) => idofFormData({ loaded_line: '||2023-12-31', ...o })
   const updatePayload = (writes: Write[]) => writes.find((w) => w.table === 'idof_entries' && w.op === 'update')?.payload as Record<string, unknown>
 
   it('blank End Date keeps the stored capped date: end_date is not written and synthetic_end_date is untouched', async () => {
     const { client, writes } = makeSupabaseStub({ idofRow: synthRow })
     createClient.mockResolvedValue(client)
-    await updateIdof(DETACHMENT_ID, 'idof-1', {}, idofFormData({ post_type: 'temporary', start_date: '2023-05-01', remarks: 'only a remark' }))
+    await updateIdof(DETACHMENT_ID, 'idof-1', {}, form({ post_type: 'temporary', start_date: '2023-05-01', remarks: 'only a remark' }))
     const p = updatePayload(writes)
     expect(p.remarks).toBe('only a remark')
     expect('end_date' in p).toBe(false)
@@ -327,7 +330,7 @@ describe('updateIdof — imported rows with a synthesized end date', () => {
   it('blank End Date with a Start Date moved past the capped date is refused with an End Date field error, nothing written', async () => {
     const { client, writes } = makeSupabaseStub({ idofRow: synthRow })
     createClient.mockResolvedValue(client)
-    const res = await updateIdof(DETACHMENT_ID, 'idof-1', {}, idofFormData({ post_type: 'temporary', start_date: '2026-09-01' }))
+    const res = await updateIdof(DETACHMENT_ID, 'idof-1', {}, form({ post_type: 'temporary', start_date: '2026-09-01' }))
     expect(res).toEqual({
       error: 'This imported line has an auto-filled end date of 31 Dec 2023. Enter its real end date to move the start date past it.',
       field: 'end_date',
@@ -339,7 +342,7 @@ describe('updateIdof — imported rows with a synthesized end date', () => {
   it('a Start Date past the cap with a typed real End Date saves and clears synthetic_end_date', async () => {
     const { client, writes } = makeSupabaseStub({ idofRow: synthRow })
     createClient.mockResolvedValue(client)
-    await updateIdof(DETACHMENT_ID, 'idof-1', {}, idofFormData({ post_type: 'temporary', start_date: '2026-09-01', end_date: '2026-12-01' }))
+    await updateIdof(DETACHMENT_ID, 'idof-1', {}, form({ post_type: 'temporary', start_date: '2026-09-01', end_date: '2026-12-01' }))
     const p = updatePayload(writes)
     expect(p.end_date).toBe('2026-12-01')
     expect(p.synthetic_end_date).toBe(false)
@@ -348,7 +351,7 @@ describe('updateIdof — imported rows with a synthesized end date', () => {
   it('a typed real End Date is written and clears synthetic_end_date', async () => {
     const { client, writes } = makeSupabaseStub({ idofRow: synthRow })
     createClient.mockResolvedValue(client)
-    await updateIdof(DETACHMENT_ID, 'idof-1', {}, idofFormData({ post_type: 'temporary', end_date: '2026-10-15' }))
+    await updateIdof(DETACHMENT_ID, 'idof-1', {}, form({ post_type: 'temporary', end_date: '2026-10-15' }))
     const p = updatePayload(writes)
     expect(p.end_date).toBe('2026-10-15')
     expect(p.synthetic_end_date).toBe(false)
@@ -361,6 +364,28 @@ describe('updateIdof — imported rows with a synthesized end date', () => {
     const p = updatePayload(writes)
     expect(p.end_date).toBeNull()
     expect('synthetic_end_date' in p).toBe(false)
+  })
+})
+
+describe('updateIdof — a line changed since the form was opened', () => {
+  const STALE = 'This line was changed by someone else while you were editing. Reload the page and try again.'
+  // Opened open-ended at 12 h; "Hours changed on a date" has since ended it.
+  const now = { augmentation_report_id: null, hours_per_day: 12, start_date: '2026-01-01', end_date: '2026-02-28' }
+
+  it.each([
+    ['the row was shortened since', now, '12|2026-01-01|'],
+    ['the form sends no loaded_line', now, null],
+    ['the row cannot be read', null, '||'],
+  ])('%s -> the stale sentence, nothing written', async (_name, idofRow, loaded) => {
+    const { client, rpcCalls, writes } = makeSupabaseStub({ idofRow })
+    createClient.mockResolvedValue(client)
+    const fd = idofFormData()
+    if (loaded === null) fd.delete('loaded_line')
+    else fd.set('loaded_line', loaded)
+    expect(await updateIdof(DETACHMENT_ID, 'idof-1', {}, fd)).toEqual({ error: STALE })
+    expect(rpcCalls).toEqual([])
+    expect(writes).toEqual([])
+    expect(redirect).not.toHaveBeenCalled()
   })
 })
 
@@ -722,7 +747,7 @@ describe('changeIdofHoursFromDate — the row menu', () => {
   const input = { detachmentId: DETACHMENT_ID, line: LINE, fromDate: '2999-01-01', hoursBefore: 10, hoursAfter: 12, tellAccounting: true }
 
   it('sends both hours (a future date is allowed), stamps no drift reconciliation, and tells Accounting only when ticked', async () => {
-    const { rpc, writes } = hoursStub(CHANGED)
+    const { rpc, writes } = hoursStub({ ...CHANGED, lines: [{ ...CHANGED.lines[0], old_hours: 10 }, CHANGED.lines[1]] })
     await expect(changeIdofHoursFromDate(input)).resolves.toEqual({ ok: true })
     expect(rpc).toHaveBeenCalledWith('change_idof_hours_from', expect.objectContaining({ p_from: '2999-01-01', p_before: 10, p_after: 12 }))
     expect(writes).toEqual([])
@@ -734,6 +759,19 @@ describe('changeIdofHoursFromDate — the row menu', () => {
     await changeIdofHoursFromDate({ ...input, tellAccounting: false })
     await vi.waitFor(() => expect(logAuditEvent).toHaveBeenCalledTimes(1))
     expect(notifyAccountingAfterIdofWrite).not.toHaveBeenCalled()
+  })
+
+  it('tells Accounting about the part whose hours changed: the old line, the copy, or each of the two', async () => {
+    const told = async (hoursBefore: number, hoursAfter: number) => {
+      vi.clearAllMocks()
+      hoursStub(CHANGED) // the line had 8 h
+      await changeIdofHoursFromDate({ ...input, hoursBefore, hoursAfter })
+      await vi.waitFor(() => expect(notifyAccountingAfterIdofWrite).toHaveBeenCalled())
+      return notifyAccountingAfterIdofWrite.mock.calls.map(([, args]) => (args as { idofId: string }).idofId)
+    }
+    expect(await told(10, 8)).toEqual(['idof-1'])
+    expect(await told(8, 10)).toEqual(['idof-2'])
+    expect(await told(10, 12)).toEqual(['idof-1', 'idof-2'])
   })
 
   it('a refusal returns its sentence, with no audit entry and no notice', async () => {

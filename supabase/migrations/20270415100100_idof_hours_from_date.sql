@@ -5,17 +5,43 @@
 -- change_idof_hours_from(detachment, lines as shown, from, before, after, actor): all lines or none. p_before NULL = each line keeps its own
 --   hours before the date. Outcomes: changed (changed_at + one entry per line; changed = false: nothing to do, not written) | not_found |
 --   report_owned | stale | after_end | decrease_line | invalid_hours (nothing written).
--- undo_idof_hours_change(detachment, changed lines, changed_at): undone | stale | not_found (nothing written).
+-- undo_idof_hours_change(detachment, changed lines, changed_at): undone | stale | not_found | decrease_line (nothing written).
+-- idof_hours_hit_decrease(line, from, to): the one decrease-overlap check, used by both.
 --
 -- The copy is the same signed order continued: it keeps every column (created_at / created_by included), except id, start_date,
 -- hours_per_day, updated_at and the import row reference (unique per import source). The auto-close answer and the synthetic end-date mark
 -- belong to the line's END, so they move to the copy; the store's latest end date and open lines do not change.
+-- The copy also joins every import run that lists its line (created_entry_ids, enriched), so reverting the import takes both; undo takes
+-- it out again.
 --
 -- A decrease line cancels an increase only at the same hours, so changing one of such a pair would ADD hours: refused. Headcount reads the
 -- <day>_ds_count / <day>_ns_count columns only (never idof_entries.shift or the legacy <day>_count), and so does that check.
 --
--- LOCK ORDER as in save_idof_entry (20261122100000): the detachment row first (FOR NO KEY UPDATE), then the IDOF tuples in id order.
+-- LOCK ORDER as in save_idof_entry (20261122100000): the detachment row first (FOR NO KEY UPDATE), then the IDOF tuples in id order,
+-- then the import run rows that list a split line.
 -- ROLLBACK: revert the code that calls them; the functions may stay.
+
+-- Does a decrease line of the store share a weekday and shift with p_line on a date in p_lo..p_hi (p_hi NULL = open)?
+CREATE OR REPLACE FUNCTION public.idof_hours_hit_decrease(p_line public.idof_entries, p_lo date, p_hi date)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, pg_temp
+SET lock_timeout = '5s'
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.idof_entries d
+     CROSS JOIN LATERAL (SELECT greatest(p_lo, d.start_date) AS lo, least(p_hi, d.end_date) AS hi) o
+     CROSS JOIN generate_series(0, 6) g
+     CROSS JOIN (VALUES ('_ds_count'), ('_ns_count')) s (suffix)
+     WHERE d.detachment_id = (p_line).detachment_id AND d.request_type = 'decrease'
+       AND (o.hi IS NULL OR o.lo + g <= o.hi)
+       AND (to_jsonb(d) ->> (lower(to_char(o.lo + g, 'Dy')) || s.suffix))::int > 0
+       AND (to_jsonb(p_line) ->> (lower(to_char(o.lo + g, 'Dy')) || s.suffix))::int > 0
+  )
+$$;
+REVOKE ALL ON FUNCTION public.idof_hours_hit_decrease(public.idof_entries, date, date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.idof_hours_hit_decrease(public.idof_entries, date, date) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.change_idof_hours_from(
   p_detachment_id uuid, p_lines jsonb, p_from date, p_before numeric, p_after numeric, p_actor uuid)
@@ -81,19 +107,8 @@ BEGIN
     v_before := CASE WHEN p_from <= v_line.start_date THEN v_line.hours_per_day ELSE coalesce(p_before, v_line.hours_per_day) END;
 
     -- A decrease line sharing a weekday and shift with this line, on a date whose hours really change.
-    IF EXISTS (
-      SELECT 1
-        FROM (VALUES (v_before <> v_line.hours_per_day, v_line.start_date, p_from - 1),
-                     (p_after <> v_line.hours_per_day, greatest(p_from, v_line.start_date), v_line.end_date)) AS r (moves, lo, hi)
-        JOIN public.idof_entries d ON d.detachment_id = p_detachment_id AND d.request_type = 'decrease'
-       CROSS JOIN LATERAL (SELECT greatest(r.lo, d.start_date) AS lo, least(r.hi, d.end_date) AS hi) o
-       CROSS JOIN generate_series(0, 6) g
-       CROSS JOIN (VALUES ('_ds_count'), ('_ns_count')) s (suffix)
-       WHERE r.moves
-         AND (o.hi IS NULL OR o.lo + g <= o.hi)
-         AND (to_jsonb(d) ->> (lower(to_char(o.lo + g, 'Dy')) || s.suffix))::int > 0
-         AND (to_jsonb(v_line) ->> (lower(to_char(o.lo + g, 'Dy')) || s.suffix))::int > 0
-    ) THEN
+    IF (v_before <> v_line.hours_per_day AND public.idof_hours_hit_decrease(v_line, v_line.start_date, p_from - 1))
+       OR (p_after <> v_line.hours_per_day AND public.idof_hours_hit_decrease(v_line, greatest(p_from, v_line.start_date), v_line.end_date)) THEN
       RETURN jsonb_build_object('outcome', 'decrease_line', 'line_id', v_in.id);
     END IF;
 
@@ -118,6 +133,12 @@ BEGIN
       SELECT * FROM jsonb_populate_record(NULL::public.idof_entries, to_jsonb(v_line) || jsonb_build_object(
         'id', v_in.new_id, 'start_date', p_from, 'hours_per_day', p_after,
         'import_row_ref', NULL, 'import_run_id', NULL, 'updated_at', now()));
+      -- Found by what the run lists, not by import_run_id: a copy has none and can be split again.
+      UPDATE public.idof_import_runs r
+         SET created_entry_ids = CASE WHEN r.created_entry_ids @> ARRAY[v_in.id] THEN r.created_entry_ids || v_in.new_id ELSE r.created_entry_ids END,
+             enriched = CASE WHEN r.enriched ? v_in.id::text
+                             THEN r.enriched || jsonb_build_object(v_in.new_id::text, r.enriched -> v_in.id::text) ELSE r.enriched END
+       WHERE r.created_entry_ids @> ARRAY[v_in.id] OR r.enriched ? v_in.id::text;
       PERFORM set_config('eaglewatch.idof_actor', p_actor::text, true);
       UPDATE public.idof_entries
          SET end_date = p_from - 1, hours_per_day = coalesce(p_before, v_line.hours_per_day), synthetic_end_date = false,
@@ -172,15 +193,26 @@ BEGIN
     IF v_line.updated_at IS DISTINCT FROM p_changed_at OR v_in.old_hours IS NULL OR v_in.old_hours <= 0 OR v_in.old_hours > 24 THEN
       RETURN jsonb_build_object('outcome', 'stale', 'line_id', v_in.id);
     END IF;
+    -- The change never writes a report-owned or a decrease line, so an undo that names one is not an undo.
+    IF v_line.augmentation_report_id IS NOT NULL OR v_line.request_type = 'decrease' THEN
+      RETURN jsonb_build_object('outcome', 'stale', 'line_id', v_in.id);
+    END IF;
+    -- A decrease added since: the change's own check, on the dates whose hours this would move (the line's, then the copy's).
+    IF v_in.old_hours <> v_line.hours_per_day AND public.idof_hours_hit_decrease(v_line, v_line.start_date, v_line.end_date) THEN
+      RETURN jsonb_build_object('outcome', 'decrease_line', 'line_id', v_in.id);
+    END IF;
     CONTINUE WHEN v_in.new_id IS NULL;
     SELECT * INTO v_copy FROM public.idof_entries i WHERE i.id = v_in.new_id AND i.detachment_id = p_detachment_id;
     IF NOT FOUND THEN
       RETURN jsonb_build_object('outcome', 'not_found', 'line_id', v_in.id);
     END IF;
     IF v_copy.updated_at IS DISTINCT FROM p_changed_at OR v_copy.start_date IS DISTINCT FROM v_line.end_date + 1
-       OR v_line.augmentation_report_id IS NOT NULL OR v_copy.augmentation_report_id IS NOT NULL
+       OR v_copy.augmentation_report_id IS NOT NULL
        OR to_jsonb(v_copy) - v_split IS DISTINCT FROM to_jsonb(v_line) - v_split THEN
       RETURN jsonb_build_object('outcome', 'stale', 'line_id', v_in.id);
+    END IF;
+    IF v_in.old_hours <> v_copy.hours_per_day AND public.idof_hours_hit_decrease(v_copy, v_copy.start_date, v_copy.end_date) THEN
+      RETURN jsonb_build_object('outcome', 'decrease_line', 'line_id', v_in.id);
     END IF;
   END LOOP;
 
@@ -192,6 +224,9 @@ BEGIN
       UPDATE public.idof_entries SET hours_per_day = v_in.old_hours WHERE id = v_in.id;
     ELSE
       DELETE FROM public.idof_entries i WHERE i.id = v_in.new_id RETURNING * INTO v_copy;
+      UPDATE public.idof_import_runs
+         SET created_entry_ids = array_remove(created_entry_ids, v_in.new_id), enriched = enriched - v_in.new_id::text
+       WHERE created_entry_ids @> ARRAY[v_in.new_id] OR enriched ? v_in.new_id::text;
       UPDATE public.idof_entries
          SET end_date = v_copy.end_date, hours_per_day = v_in.old_hours, synthetic_end_date = v_copy.synthetic_end_date,
              auto_close_when_ended = v_copy.auto_close_when_ended, auto_close_answered_by = v_copy.auto_close_answered_by,
@@ -213,7 +248,8 @@ DECLARE
   p text;
 BEGIN
   FOREACH p IN ARRAY ARRAY['public.change_idof_hours_from(uuid,jsonb,date,numeric,numeric,uuid)',
-                           'public.undo_idof_hours_change(uuid,jsonb,timestamptz)'] LOOP
+                           'public.undo_idof_hours_change(uuid,jsonb,timestamptz)',
+                           'public.idof_hours_hit_decrease(public.idof_entries,date,date)'] LOOP
     v_fn := to_regprocedure(p);
     IF v_fn IS NULL THEN
       problems := problems || format('function %s is missing', p);

@@ -17,9 +17,9 @@ import { IDOF_INFORMED_BY_EMBED, informedByName } from '@/lib/idof/informed-by'
 import { ACK_BY_NAME_TOO_LONG, ackByNameTooLong, cleanAckByName } from '@/lib/idof/confirmed-by-name'
 import { notifyAccountingAfterIdofWrite, idofCountsChanged } from '@/lib/idof/accounting-notify'
 import type { IdofEntryLike } from '@/lib/idof/history-row'
-import { parseIdofForm, parseAutoCloseAnswer } from './parse-idof-form'
+import { parseIdofForm, parseAutoCloseAnswer, loadedLineKey } from './parse-idof-form'
 import { validateIdof, applySyntheticEndDate } from './validate-idof'
-import { saveIdofViaRpc, afterIdofWrite, type IdofSaveResult, type RpcSaved } from './save-idof'
+import { saveIdofViaRpc, afterIdofWrite, IDOF_STALE, type IdofSaveResult, type RpcSaved } from './save-idof'
 import { UUID_RE } from '@/lib/uuid'
 import { isRealDate } from '@/lib/detachments/termination'
 import { changeIdofHoursViaRpc, undoIdofHoursViaRpc, type IdofHoursLine, type IdofHoursUndo } from './idof-hours-change'
@@ -136,6 +136,8 @@ export async function updateIdof(
   if ((beforeRow as { augmentation_report_id?: string | null } | null)?.augmentation_report_id) {
     return { error: 'This entry is owned by an approved augmentation report. Edit it from the report queue instead.' }
   }
+  // Refused when the line changed since the form was opened (or cannot be read): loadedLineKey says what is compared.
+  if (!beforeRow || formData.get('loaded_line') !== loadedLineKey(beforeRow)) return { error: IDOF_STALE }
   // Validated after the report-owned guard so that denial keeps its own text; the
   // raw start_date again (blank falls back to today in the parser).
   const invalid = validateIdof(
@@ -463,9 +465,17 @@ export async function changeIdofHoursFromDate(input: {
         },
       })
       if (tellAccounting) {
-        await notifyAccountingAfterIdofWrite(supabase, {
-          idofId: l.new_id ?? l.id, detachmentId, detachmentName: detachmentName ?? 'this detachment', op: 'update',
-        })
+        // The part(s) whose hours changed: the old line when a copy was made, and the part from the date.
+        const parts = [
+          l.new_id && Number(hoursBefore) !== Number(l.old_hours) ? l.id : null,
+          Number(hoursAfter) !== Number(l.old_hours) ? l.new_id ?? l.id : null,
+        ]
+        for (const idofId of parts) {
+          if (!idofId) continue
+          await notifyAccountingAfterIdofWrite(supabase, {
+            idofId, detachmentId, detachmentName: detachmentName ?? 'this detachment', op: 'update',
+          })
+        }
       }
     }
   })

@@ -20,6 +20,7 @@ import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import type { IdofEntry } from '@/types/master-lists'
 import { updateIdof, deleteIdof, flagIdof, unflagIdof } from './actions'
 import IdofHoursFromDateDialog from './IdofHoursFromDateDialog'
+import { loadedLineKey } from './parse-idof-form'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
@@ -136,7 +137,8 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry, ca
   }
 
   return (
-    <div className="flex justify-end gap-1.5">
+    // The windows below are portals: without this their change events bubble on to the store form and mark it unsaved.
+    <div className="flex justify-end gap-1.5" onChange={(e) => e.stopPropagation()}>
       <Link
         href={`/dashboard/admin/clients/detachments/${detachmentId}/idofs/${entry.id}`}
         className={cn(TAP_MD, 'inline-flex items-center px-2 py-0.5 bg-blue-600 text-white rounded text-xs hover:bg-blue-700')}
@@ -253,6 +255,7 @@ function ViewEditDialog({
         </DialogHeader>
 
         <form action={formAction} className="space-y-3 text-sm">
+          <LoadedLine entry={entry} />
           <div className="grid grid-cols-3 gap-2">
             <Field label="Post Assignment *" className="col-span-3">
               <input
@@ -354,6 +357,12 @@ function ViewEditDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/** The line as it was when the window's inputs mounted: a refresh while it is open changes `entry`, not what was typed. */
+function LoadedLine({ entry }: { entry: IdofEntry }) {
+  const [loaded] = useState(() => loadedLineKey(entry))
+  return <input type="hidden" name="loaded_line" value={loaded} />
 }
 
 function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {

@@ -3,7 +3,7 @@
 -- fixed UUIDs, fixed dates in 2030: nothing here depends on today).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(44);
+select plan(50);
 
 insert into auth.users (id, email, aud, role) values
   ('d8d8d8d8-0000-4000-8000-0000000000a1', 'pgtap-ih-admin@pgtap.invalid', 'authenticated', 'authenticated'),
@@ -87,6 +87,10 @@ select ok(has_function_privilege('service_role', 'public.change_idof_hours_from(
   and not has_function_privilege('authenticated', 'public.undo_idof_hours_change(uuid,jsonb,timestamptz)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.change_idof_hours_from(uuid,jsonb,date,numeric,numeric,uuid)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.undo_idof_hours_change(uuid,jsonb,timestamptz)', 'EXECUTE'), 'EXECUTE: service_role yes, authenticated/anon no, on both');
+select ok(has_function_privilege('service_role', to_regprocedure('public.idof_hours_hit_decrease(public.idof_entries,date,date)'), 'EXECUTE')
+  and not has_function_privilege('authenticated', to_regprocedure('public.idof_hours_hit_decrease(public.idof_entries,date,date)'), 'EXECUTE')
+  and not has_function_privilege('anon', to_regprocedure('public.idof_hours_hit_decrease(public.idof_entries,date,date)'), 'EXECUTE'),
+  'EXECUTE on the shared decrease check: service_role yes, authenticated/anon no');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"d8d8d8d8-0000-4000-8000-0000000000a1","role":"authenticated"}', true);
 select throws_ok($$ select public.change_idof_hours_from(gen_random_uuid(), '[]'::jsonb, '2030-01-01', null, 10, gen_random_uuid()) $$, '42501', null, 'an ACTIVE ADMIN session cannot call change_idof_hours_from');
@@ -213,6 +217,67 @@ select is(public.change_idof_hours_from('d8d8d8d8-0000-4000-8000-000000000003', 
   'a decrease line itself -> decrease_line');
 select is(public.change_idof_hours_from('d8d8d8d8-0000-4000-8000-000000000003', pg_temp.shown(301), '2030-03-01', 12, 10, 'd8d8d8d8-0000-4000-8000-0000000000a1') ->> 'outcome', 'changed',
   'allowed: the decrease before the date (hours before stay as today) and the night-shift decrease do not block');
+reset role;
+
+-- ===== undo never rewrites a line the change itself refuses: hand-made whole-line undos of a report-owned and a decrease line =====
+create temp table ih_hand as select e.id, e.ctid::text as c, to_jsonb(e) as j from public.idof_entries e
+  where e.id in ('d8d8d8d8-0000-4000-8000-000000000203', 'd8d8d8d8-0000-4000-8000-000000000302');
+grant all on ih_hand to service_role;
+set local role service_role;
+select results_eq($$ select public.undo_idof_hours_change(e.detachment_id, jsonb_build_array(jsonb_build_object('id', e.id, 'new_id', null, 'old_hours', 9)), e.updated_at) ->> 'outcome'
+    from public.idof_entries e where e.id in (select id from ih_hand) $$,
+  $$ values ('stale'::text), ('stale') $$, 'a hand-made undo naming a report-owned or a decrease line -> stale');
+select results_eq($$ select id, ctid::text, to_jsonb(e) from public.idof_entries e where e.id in (select id from ih_hand) order by id $$,
+  $$ select id, c, j from ih_hand order by id $$, 'neither line was written');
+reset role;
+
+-- ===== a decrease added after the change: undo refuses (store 5 split, store 6 changed as a whole line) =====
+insert into public.detachments (id, name, area, city, client_id, start_date, status)
+  select ('d8d8d8d8-0000-4000-8000-00000000000' || n)::uuid, 'pgTAP IH ' || n, 'NCR', 'Pgtap City', 'd8d8d8d8-0000-4000-8000-0000000000c1', '2025-01-01', 'operational'
+    from generate_series(5, 7) n;
+insert into public.idof_entries (id, detachment_id, request_type, shift, post_type, start_date, hours_per_day,
+    mon_ds_count, tue_ds_count, wed_ds_count, thu_ds_count, fri_ds_count, sat_ds_count, sun_ds_count)
+  select ('d8d8d8d8-0000-4000-8000-000000000' || n || '01')::uuid, ('d8d8d8d8-0000-4000-8000-00000000000' || n)::uuid, 'increase', 'day', 'permanent', '2030-01-01', 12,
+         1, 1, 1, 1, 1, 1, 1
+    from generate_series(5, 7) n;
+set local role service_role;
+insert into ih_res select 'b3split', public.change_idof_hours_from('d8d8d8d8-0000-4000-8000-000000000005', pg_temp.shown(501), '2030-03-01', null, 10, 'd8d8d8d8-0000-4000-8000-0000000000a1');
+insert into ih_res select 'b3whole', public.change_idof_hours_from('d8d8d8d8-0000-4000-8000-000000000006', pg_temp.shown(601), '2030-01-01', null, 10, 'd8d8d8d8-0000-4000-8000-0000000000a1');
+reset role;
+insert into public.idof_entries (detachment_id, request_type, shift, post_type, start_date, hours_per_day,
+    mon_ds_count, tue_ds_count, wed_ds_count, thu_ds_count, fri_ds_count, sat_ds_count, sun_ds_count)
+  values ('d8d8d8d8-0000-4000-8000-000000000005', 'decrease', 'day', 'permanent', '2030-03-01', 10, 1, 1, 1, 1, 1, 1, 1),
+         ('d8d8d8d8-0000-4000-8000-000000000006', 'decrease', 'day', 'permanent', '2030-01-01', 10, 1, 1, 1, 1, 1, 1, 1);
+create temp table ih_b3 as select e.id, e.ctid::text as c, to_jsonb(e) as j from public.idof_entries e
+  where e.detachment_id in ('d8d8d8d8-0000-4000-8000-000000000005', 'd8d8d8d8-0000-4000-8000-000000000006');
+grant all on ih_b3 to service_role;
+set local role service_role;
+select results_eq($$ values (pg_temp.undo(5, 'b3split')), (pg_temp.undo(6, 'b3whole')) $$,
+  $$ values ('decrease_line'::text), ('decrease_line') $$, 'undo over a decrease added since -> decrease_line, for a split and a whole-line change');
+select results_eq($$ select id, ctid::text, to_jsonb(e) from public.idof_entries e
+    where e.detachment_id in ('d8d8d8d8-0000-4000-8000-000000000005', 'd8d8d8d8-0000-4000-8000-000000000006') order by id $$,
+  $$ select id, c, j from ih_b3 order by id $$, 'those undos wrote nothing');
+reset role;
+
+-- ===== the copy joins every import run that holds its line, so reverting the import removes both (store 7) =====
+update public.idof_import_runs set created_entry_ids = array['d8d8d8d8-0000-4000-8000-000000000701'::uuid],
+    enriched = '{"d8d8d8d8-0000-4000-8000-000000000701": ["remarks"]}'::jsonb
+  where id = 'd8d8d8d8-0000-4000-8000-0000000000e1';
+create temp table ih_b4 (k text, ids uuid[], enriched jsonb);
+grant all on ih_b4 to service_role;
+set local role service_role;
+insert into ih_res select 'b4', public.change_idof_hours_from('d8d8d8d8-0000-4000-8000-000000000007', pg_temp.shown(701), '2030-03-01', null, 10, 'd8d8d8d8-0000-4000-8000-0000000000a1');
+insert into ih_b4 select 'split', created_entry_ids, enriched from public.idof_import_runs where id = 'd8d8d8d8-0000-4000-8000-0000000000e1';
+do $$ begin perform pg_temp.undo(7, 'b4'); end $$;
+insert into ih_b4 select 'undo', created_entry_ids, enriched from public.idof_import_runs where id = 'd8d8d8d8-0000-4000-8000-0000000000e1';
+select results_eq($$ select k, ids, enriched from ih_b4 order by k $$,
+  $$ select v.k, v.ids, v.enriched from (select (j -> 'lines' -> 0 ->> 'new_id')::uuid as id from ih_res where k = 'b4') n,
+       lateral (values
+         ('split'::text, array['d8d8d8d8-0000-4000-8000-000000000701'::uuid, n.id],
+           jsonb_build_object('d8d8d8d8-0000-4000-8000-000000000701', '["remarks"]'::jsonb, n.id::text, '["remarks"]'::jsonb)),
+         ('undo', array['d8d8d8d8-0000-4000-8000-000000000701'::uuid], '{"d8d8d8d8-0000-4000-8000-000000000701": ["remarks"]}'::jsonb)) as v (k, ids, enriched)
+     order by v.k $$,
+  'after the split the copy is in the run beside its line; after undo only the line is');
 reset role;
 
 select * from finish();

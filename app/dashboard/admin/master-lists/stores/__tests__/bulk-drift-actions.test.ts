@@ -85,6 +85,22 @@ describe('bulkResolveDrift — the dated change and its undo data', () => {
   })
 })
 
+describe('bulkResolveDrift — one line, two different targets', () => {
+  it('fails both shifts before anything is sent, and still saves the other store', async () => {
+    const res = await bulkResolveDrift({
+      direction: 'idof', fromDate: '2026-09-01',
+      items: [
+        { detachmentId: 'd1', shift: 'ds', lines: [line('i1')], newHours: 8 },
+        { detachmentId: 'd2', shift: 'ds', lines: [line('i2')], newHours: 8 },
+        { detachmentId: 'd1', shift: 'ns', lines: [line('i1')], newHours: 14 },
+      ],
+    })
+    const error = 'Day and night share an IDOF line but need different hours. Nothing was changed. Correct the hours by hand on the line.'
+    expect(m.matchIdofHours.mock.calls.map(([a]) => a.detachmentId)).toEqual(['d2'])
+    expect(res).toMatchObject({ updated: 1, failed: [{ detachmentId: 'd1', shift: 'ds', error }, { detachmentId: 'd1', shift: 'ns', error }] })
+  })
+})
+
 describe('undoMatchIdofHours — per-item restores opt out of revalidation', () => {
   it('every restoreIdofHours call carries revalidate:false', async () => {
     const res = await undoMatchIdofHours({

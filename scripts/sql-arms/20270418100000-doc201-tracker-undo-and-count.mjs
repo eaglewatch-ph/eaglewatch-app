@@ -1,7 +1,7 @@
-// scripts/sql-arms/20270412120000-doc201-tracker-undo-and-count.mjs
+// scripts/sql-arms/20270418100000-doc201-tracker-undo-and-count.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// Migration 20270412120000_doc201_tracker_undo_and_count.sql: the count on the To check tab (#667), and an undone receipt that
+// Migration 20270418100000_doc201_tracker_undo_and_count.sql: the count on the To check tab (#667), and an undone receipt that
 // stays undone when the tracker sheet's date moves the paper to a new version (#749), through both functions that do that.
 //
 // THE REAL CODE: the payload is the whole migration; the fixture is the one of 20270411200000-doc201-sheet-date-apply.mjs
@@ -13,7 +13,7 @@
 import fs from 'node:fs'
 import dateApply from './20270411200000-doc201-sheet-date-apply.mjs'
 
-const MIG = 'supabase/migrations/20270412120000_doc201_tracker_undo_and_count.sql'
+const MIG = 'supabase/migrations/20270418100000_doc201_tracker_undo_and_count.sql'
 
 const E = (n) => `e7490000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const GEN = '97000000-0000-4000-8000-000000000001'

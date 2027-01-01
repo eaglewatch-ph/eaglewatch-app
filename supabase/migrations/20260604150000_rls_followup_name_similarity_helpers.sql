@@ -6,7 +6,7 @@ SET check_function_bodies = off;
 -- Used by link_profile_via_guard_code so the name-match check runs inside a
 -- SECURITY DEFINER RPC (the pending user no longer reads employees directly).
 -- MUST stay faithful to the TS so auto-link decisions are identical; bias
--- strict (a too-lenient port would re-introduce the Francis->Jimmy mis-link
+-- strict (a too-lenient port would re-introduce the wrong-person mis-link
 -- that lib/email-link-safety.ts exists to prevent).
 --
 -- Verified against the exact vitest fixtures in

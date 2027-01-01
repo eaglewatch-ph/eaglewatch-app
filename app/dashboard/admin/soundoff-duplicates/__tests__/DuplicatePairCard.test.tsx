@@ -6,7 +6,7 @@ import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/sa
 
 // A delete must remove only its own copy: the card used to collapse to
 // "Resolved" after the first delete, so a 7-copy group needed a page refresh
-// per copy (guard Capulong 2026-05-22).
+// per copy (seen 2026-05-22).
 
 const resolveDuplicate = vi.fn()
 const keepEarliestDeleteRest = vi.fn()

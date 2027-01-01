@@ -349,8 +349,8 @@ export async function loadClientExamSummary(
   const visitorIds = new Set(visitorRows.map((g) => g.id))
   // An assigned guard whose slot link points OUTSIDE the viewer's scope mans
   // another SA's store — the slot is the deployment truth, so they drop off
-  // this viewer's roster (live: [name removed]'s record said Store 146, but his
-  // slot is Quezon Ave Ligaya — not SA Claro's guard).
+  // this viewer's roster (live: a guard's record named one SA's store while the
+  // slot was at another SA's store).
   const inScopeHome = (g: typeof guardRows[number]) => {
     const home = slotHomeByGuard.get(g.id)
     return home === undefined || scopedIdSet.has(home)
@@ -358,9 +358,9 @@ export async function loadClientExamSummary(
   // ── who can actually be examined ────────────────────────────────────────
   // Being reachable through a store is not the same as belonging on the sheet.
   // Two kinds of name reached it and shouldn't have: guards who have moved to a
-  // different client (JO Marlon reported Delos Santos and Saludares as "wala sa
+  // different client (an SA reported two of them as "wala sa
   // akin"), and guards out on discipline/AWOL who never worked the quarter
-  // (Angeles has no duty record at all — his SA typed "resigned" into the
+  // (one had no duty record at all — the SA typed "resigned" into the
   // feedback box rather than a score). Both inflate every SA's encoded X/Y.
   const recencyByGuard = new Map(
     ((recencyRows?.data ?? []) as {

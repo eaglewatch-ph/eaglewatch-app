@@ -71,7 +71,7 @@ interface PhotoInputProps extends NativeInputProps {
    * (false). Lets the wrapping uploader/form treat "still optimizing" as a
    * pending state — otherwise the file hasn't reached the uploader yet, the
    * form sees no photo + no pending upload, and a submit mid-compress wrongly
-   * reports "a photo is required" (reported: SG Sagisi, 2026-07).
+   * reports "a photo is required" (reported by a guard, 2026-07).
    */
   onBusyChange?: (busy: boolean) => void
 }

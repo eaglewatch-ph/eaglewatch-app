@@ -82,7 +82,7 @@ export async function createEmployee(
   }
   await mergeLinkedProfileEmail(supabase, fields)
 
-  // Block duplicate-row bug we hit with Gemma + Natividad: a second roster
+  // Block duplicate-row bug we hit with two SAs: a second roster
   // import created an SA-typed row for the same person who already had a
   // guard-typed row, leading to dashboards showing "0 inspections" while
   // the data lived under the other row. Refuse the insert when an existing

@@ -155,8 +155,8 @@ export interface ExamHomeStoreInput {
  * save action (`exam-summary/actions.ts`) used to derive it independently, and
  * they disagreed: the grid ranks the Manpower slot link above the employee
  * record, the save gate only knew about the record and duty history. Live case
- * 2026-08-26 — Taslimin sat in JO Marlon's Caloocan-MCU slot with his record
- * still on Timog Tobias, so the grid rendered an editable row that the server
+ * 2026-08-26 — a guard sat in one SA's store slot with the employee record
+ * still on another SA's store, so the grid rendered an editable row that the server
  * then refused with "That store is outside your assigned stores." One rule,
  * one function, both callers.
  *
@@ -206,9 +206,9 @@ export function deriveGuardStatus(
  * part of the quarter before disappearing.
  *
  * That last clause is the difference from discipline below, and it is drawn
- * from a real row: Bautista (18641) worked six days of 2026-Q2 and vanished on
- * 14 May with six weeks of the quarter still to run. The old rule kept him
- * because "worked the quarter" was true; his SA was left with a permanently
+ * from a real case: a guard worked a few days of the quarter and stopped
+ * reporting with weeks of it still to run. The old rule kept the row
+ * because "worked the quarter" was true; the SA was left with a permanently
  * unfillable row and no way to tell why.
  */
 export const EXAM_AWOL_STATUSES = [
@@ -249,7 +249,7 @@ export interface RosterEligibilityInput {
   quarterEnd: string
   /**
    * True when at least one NUMERIC score is already encoded for this guard and
-   * quarter. A text-only cell does not count — JO Ruperto typed "resigned" into
+   * quarter. A text-only cell does not count — an SA typed "resigned" into
    * the RGM-feedback box for a guard who never worked a day, which is a note
    * about the roster being wrong, not exam data worth preserving.
    */

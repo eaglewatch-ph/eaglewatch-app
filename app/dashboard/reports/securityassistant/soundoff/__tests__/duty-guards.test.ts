@@ -1,4 +1,4 @@
-// The sound-off duty guards added after JO Ruperto's split duty (2026-10-07):
+// The sound-off duty guards added after an SA's split duty (2026-10-07):
 // a Start filed minutes after an End asks first, and an edit records what it
 // actually changed.
 import { describe, it, expect, vi, beforeEach } from 'vitest'

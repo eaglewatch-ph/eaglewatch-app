@@ -93,7 +93,7 @@ export default function HardCopies201Pdf({ data }: { data: HardCopies201PdfData 
 }
 
 export interface HardCopiesList201PdfData extends HardCopiesPack201PdfData {
-  /** The title line under the heading (e.g. "McDonalds · Marlon, Leonor"); null = the generic title only. */
+  /** The title line under the heading (e.g. "McDonalds · Ana, Ben"); null = the generic title only. */
   label: string | null
 }
 

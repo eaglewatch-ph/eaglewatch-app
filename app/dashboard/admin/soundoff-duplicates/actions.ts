@@ -158,8 +158,8 @@ export async function resolveDuplicate(input: {
   return { ok: true }
 }
 
-// "Keep earliest, delete the rest" for a group of 3+ copies (guard Capulong
-// 2026-05-22 had 7). soundoff_keep_earliest_delete_rest (migration
+// "Keep earliest, delete the rest" for a group of 3+ copies (one guard had
+// 7 on 2026-05-22). soundoff_keep_earliest_delete_rest (migration
 // 20260930150000) locks the whole group, refuses when `keepId` is no longer its
 // earliest active copy, never deletes the keeper, and skips admin-edited rows.
 // `deleteIds` is what the card showed, so a copy that arrived after the page

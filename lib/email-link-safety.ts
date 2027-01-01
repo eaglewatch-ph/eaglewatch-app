@@ -1,7 +1,7 @@
 // Defense for the email-based auto-link path. After a real production
-// incident on 2026-05-21 where Zufono Digu's Google account got
-// auto-linked to Gupuvo Lefoce's employee record (because Francis's
-// email had been mistakenly entered into Jimmy's `emails` array), we
+// incident on 2026-05-21 where one guard's Google account got
+// auto-linked to another guard's employee record (because the first guard's
+// email had been mistakenly entered into the second's `emails` array), we
 // require auto-link to also pass a name-similarity check before
 // claiming a profile for an employee.
 //

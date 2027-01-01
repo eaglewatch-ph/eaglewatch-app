@@ -27,9 +27,9 @@
 -- both sides. Without it this function returns A&F and the card goes blind.
 --
 -- `confirmed` vs suspected: one guard at a store can never distinguish the two
--- failures — Planet Sports Tagum City (pinned to Davao, guard really in Tagum)
--- and Accenture Cybergate One (a genuine misfile by Gonzales, who is really near
--- Pulilan) are indistinguishable from the data alone. Single-guard sites are
+-- failures — a store pinned to the wrong city and a genuine misfile by a guard
+-- who is really somewhere else are indistinguishable from the data alone.
+-- Single-guard sites are
 -- returned as `confirmed = false` and are deliberately NOT suppressed from the
 -- misfile card, so nothing is lost — they are surfaced as "needs a second guard
 -- to tell". Only `confirmed` rows suppress.

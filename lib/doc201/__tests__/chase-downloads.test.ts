@@ -70,7 +70,7 @@ describe('compiled list: ?layout=list (no ?label=)', () => {
     for (const raw of [null, undefined, '', 'pages', 'lists', 'table', "list'--"]) expect(parseLayoutParam(raw)).toBe('pages')
   })
   it('cleanPackLabel trims, collapses whitespace, drops control characters, caps by code point and returns null when empty', () => {
-    expect(cleanPackLabel('  McDonalds ·\t Marlon,\n Leonor ')).toBe('McDonalds · Marlon, Leonor')
+    expect(cleanPackLabel('  McDonalds ·\t Ana,\n Ben ')).toBe('McDonalds · Ana, Ben')
     expect(cleanPackLabel('a\u0000b\u0007c')).toBe('a b c')
     expect(cleanPackLabel('x'.repeat(200))).toHaveLength(MAX_PACK_LABEL_LENGTH)
     expect(Array.from(cleanPackLabel('😀'.repeat(200))!)).toHaveLength(MAX_PACK_LABEL_LENGTH)

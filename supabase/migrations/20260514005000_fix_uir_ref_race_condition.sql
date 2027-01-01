@@ -2,7 +2,7 @@
 --
 -- Two bugs:
 -- 1. Concurrent inserts both ran the EXISTS check before either committed,
---    so they both picked the same sequence number. SG Abu's submission hit
+--    so they both picked the same sequence number. A guard's submission hit
 --    "duplicate key value violates unique constraint guard_uirs_uir_ref_key".
 -- 2. COUNT(*) + 1 doesn't reflect the highest existing sequence — if any
 --    UIR was deleted, the next generator could collide with a still-present

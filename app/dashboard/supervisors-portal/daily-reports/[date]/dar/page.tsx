@@ -232,7 +232,7 @@ export default async function DcPortalDarPage(
   const access = await requireSupervisorOrAdminPage()
 
   // No det param: default to MULTI-detachment view. A supervisor handling
-  // multiple detachments (e.g. SO Antipolo covering Abiva + Hiyas) gets all
+  // multiple detachments (one supervisor covering two detachments) gets all
   // their DARs in one scroll. Single-detachment supervisors auto-redirect to
   // the single-det route for the deep-linkable URL. Excessive scope
   // (10+ detachments) falls back to the picker.

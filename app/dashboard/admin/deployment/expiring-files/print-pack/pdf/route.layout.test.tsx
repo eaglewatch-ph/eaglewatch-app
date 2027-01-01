@@ -36,7 +36,7 @@ const call = (qs = '') => GET(new Request(`http://x/pdf${qs}`))
 const el = () => h.rendered[0] as { type: unknown; props: { data: any } }
 const perDet = buildChaseListRows(chaseFixtureRows().rows).map((r) => r.guard.fullName)
 
-beforeEach(() => { h.rendered.length = 0; h.gate.mockReset().mockResolvedValue(undefined); h.title.mockReset().mockResolvedValue('McDonalds · Marlon, Leonor') })
+beforeEach(() => { h.rendered.length = 0; h.gate.mockReset().mockResolvedValue(undefined); h.title.mockReset().mockResolvedValue('McDonalds · Ana, Ben') })
 
 describe('print pack ?layout=list', () => {
   it('no layout = the page-run pack, filename unchanged', async () => {
@@ -66,7 +66,7 @@ describe('print pack ?layout=list', () => {
     await call(`?det=${A},${B}&layout=list&label=${encodeURIComponent('FORGED TITLE')}`)
     expect(h.title).toHaveBeenCalledTimes(1)
     expect(h.title.mock.calls[0][1]).toEqual([A, B])
-    expect(el().props.data.label).toBe('McDonalds · Marlon, Leonor')
+    expect(el().props.data.label).toBe('McDonalds · Ana, Ben')
     expect(JSON.stringify(el().props.data)).not.toContain('FORGED')
   })
 

@@ -156,8 +156,8 @@ export async function submitSASoundoff(
         },
       }
     }
-    // Quick-restart confirm: JO Ruperto (2026-10-07) filed End then Start 25 s
-    // apart trying to make the inspection form appear, which split his day.
+    // Quick-restart confirm: an SA (2026-10-07) filed End then Start 25 s
+    // apart trying to make the inspection form appear, which split the day.
     // One clock read for the gate and the reported minutes.
     const nowMs = Date.now()
     if (
@@ -594,7 +594,7 @@ function refusedMessage(out: Extract<CommitOutcome, { ok: false }>): string {
 }
 
 /**
- * Admin fix for a duty split in two (JO Ruperto, 2026-10-07: End then Start 25 s
+ * Admin fix for a duty split in two (seen 2026-10-07: End then Start 25 s
  * apart). Trashes the second Start — and the End between the two duties, if
  * any — so the earlier Start pairs with the later End. The plan is rebuilt from
  * the live timeline here; nothing the client sends but the Start's id is trusted.

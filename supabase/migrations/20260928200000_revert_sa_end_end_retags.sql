@@ -3,7 +3,7 @@
 -- Each tagged pair was two same-day SA *Ends*: the early-morning End closed
 -- the previous night's duty, the evening End closed that day's. The tag turned
 -- each morning End into a Start, leaving the overnight duty unclosed and (for
--- Aquino, 2026-05-16) a phantom Start 23 s before the real one. The affected
+-- one SA, 2026-05-16) a phantom Start 23 s before the real one. The affected
 -- SA payroll periods (0926, 1026, 1126) were all still DRAFT when this was
 -- written, so reverting before submission restores correct payroll.
 -- tagAsStartEnd now refuses anything but two Starts (actions.ts).

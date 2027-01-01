@@ -16,6 +16,7 @@ import type { CadenceClearImpact } from '@/lib/training/cadence-preview'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
 import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
 import { isUuid, logId } from '@/lib/uuid'
+import type { RetroLockChange } from '@/lib/training/retro-admin'
 
 // Caller-supplied ids reach failure logs only when they are real uuids; anything else could be a pasted email or note.
 
@@ -590,9 +591,9 @@ type LockWriteResult = { ok: true } | { ok: false; error: string; confirm?: Lock
 const SETTINGS_CHANGED = 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.'
 
 /** The switch to hard, written only through `training_switch_retro_hard`, which refuses when the saved mode or grace
- *  differs, or a curriculum was enforced or an exemption removed since they were read here. */
+ *  differs, or a curriculum was enforced, an exemption removed or a refresher interval changed since they were read here. */
 async function switchRetroToHard(admin: any, userId: string, confirmed: LockCounts | undefined): Promise<LockWriteResult> {
-  // Read before the count, so that anything enforced or removed from here on is refused by the write.
+  // Read once: the count is made on this reading and the write is compared with it, so a later change is refused.
   let basis
   try {
     const { getRetroSwitchBasis } = await import('@/lib/training/retro-admin')
@@ -602,12 +603,17 @@ async function switchRetroToHard(admin: any, userId: string, confirmed: LockCoun
     console.error('[training] retro switch basis did not load', { error: e })
     return { ok: false, error: 'The enforced curricula and exemptions could not be checked, so nothing was changed. Please try again.' }
   }
-  const check = await lockRefusal(admin, { switchToHard: true }, confirmed)
+  const check = await lockRefusal(admin, { switchToHard: basis }, confirmed)
   if (check.refused) return check.refused
   const limit = await gate('training_gate_settings', `user:${userId}`, { userId, resourceType: 'training_retro_mode' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
 
-  const { data: written, error } = await admin.rpc('training_switch_retro_hard', { ...check.expected, p_counted_curricula: basis.curriculumIds, p_counted_exemptions: basis.exemptionIds })
+  const { data: written, error } = await admin.rpc('training_switch_retro_hard', {
+    ...check.expected,
+    p_counted_curricula: basis.curriculumIds,
+    p_counted_exemptions: basis.exemptions.map((x) => x.id),
+    p_counted_modules: basis.modules.map((m) => ({ id: m.id, value: m.refresher_interval_value, unit: m.refresher_interval_unit })),
+  })
   if (error) {
     console.error('[training] save retro mode failed', { code: error.code })
     return { ok: false, error: userFacingDbError(error, 'Could not save the retroactive enforcement setting. Please try again.') }
@@ -624,7 +630,7 @@ async function switchRetroToHard(admin: any, userId: string, confirmed: LockCoun
  *  to hard, or a tightening while in hard, is written only when the confirmed counts are the counts true now. A read
  *  that does not load writes nothing. `confirmed` comes from the browser, so only those exact two numbers count. */
 async function lockRefusal(
-  admin: any, change: { enforceCurriculumId: string } | { graceDays: number } | { switchToHard: true }, confirmed: LockCounts | undefined,
+  admin: any, change: RetroLockChange, confirmed: LockCounts | undefined,
 ): Promise<{ refused: Extract<LockWriteResult, { ok: false }>; expected?: undefined }
   | { refused?: undefined; expected: { p_expected_mode: string; p_expected_grace: number } }> {
   const { getTrainingDashboardSettingsStrict } = await import('@/lib/training/settings')

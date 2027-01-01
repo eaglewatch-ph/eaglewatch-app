@@ -40,7 +40,11 @@ describe('admin training actions — single render per click', () => {
 const h = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   getRetroLockPreview: vi.fn(async () => ({ locked: 5, newlyLocked: 2 })),
-  getRetroSwitchBasis: vi.fn(async () => ({ curriculumIds: ['c-enforced'], exemptionIds: ['x-exempt'] })),
+  getRetroSwitchBasis: vi.fn(async () => ({
+    curriculumIds: ['c-enforced'],
+    exemptions: [{ id: 'x-exempt', curriculum_id: 'c-enforced', detachment_id: 'd-exempt' }],
+    modules: [{ id: 'm-1', curriculum_id: 'c-enforced', refresher_interval_value: 90, refresher_interval_unit: 'days' }],
+  })),
   savedSettings: vi.fn(async () => ({ retroEnforcementMode: 'soft', retroGraceDays: 14 })),
   rpc: vi.fn(async (_fn: string, _args: Record<string, unknown>) => ({ data: true as boolean | null, error: null })),
   upserts: [] as Record<string, unknown>[],
@@ -572,6 +576,7 @@ describe('switching re-certification to Hard', () => {
   const ASK = (counts = COUNTS) => ({ ok: false, error: expect.stringMatching(/nothing was changed/i), confirm: { ...counts, savedGrace: 14 } })
   const switchWrite = (mode: string, grace: number) => ['training_switch_retro_hard', {
     p_expected_mode: mode, p_expected_grace: grace, p_counted_curricula: ['c-enforced'], p_counted_exemptions: ['x-exempt'],
+    p_counted_modules: [{ id: 'm-1', value: 90, unit: 'days' }],
   }]
 
   beforeEach(() => {
@@ -590,7 +595,8 @@ describe('switching re-certification to Hard', () => {
     saved(from)
     h.getRetroLockPreview.mockResolvedValueOnce(counts)
     await expect(set('hard')).resolves.toEqual(ASK(counts))
-    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ switchToHard: true }, { retroEnforcementMode: from, retroGraceDays: 14 })
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith(
+      { switchToHard: await h.getRetroSwitchBasis.mock.results[0].value }, { retroEnforcementMode: from, retroGraceDays: 14 })
     expect(writes()).toEqual([])
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
@@ -612,10 +618,12 @@ describe('switching re-certification to Hard', () => {
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: 'training.retro_enforcement.change', metadata: { before: 'soft', after: 'hard' } }))
   })
 
-  // Read after the count, a curriculum enforced in between would be named as counted and the database would let it through.
-  it('reads what the switch is judged on before counting', async () => {
+  // A second read between the count and the write could name as counted something the count never saw.
+  it('reads what the switch is judged on once, and counts on that very reading', async () => {
     await set('hard', COUNTS)
-    expect(h.getRetroSwitchBasis.mock.invocationCallOrder[0]).toBeLessThan(h.getRetroLockPreview.mock.invocationCallOrder[0])
+    expect(h.getRetroSwitchBasis).toHaveBeenCalledTimes(1)
+    const basis = await h.getRetroSwitchBasis.mock.results[0].value
+    expect((h.getRetroLockPreview.mock.calls[0] as unknown[])[0]).toEqual({ switchToHard: basis })
   })
 
   // A question in front of a mode that is already saved is noise; a plain write there would skip the database check.

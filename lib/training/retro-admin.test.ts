@@ -8,11 +8,12 @@ import { countGatedIncomplete } from './gate-server'
 
 // What each table (or the counts RPC) answers. A read pages with range(), so the stub slices like PostgREST does.
 type Reply = { data: unknown; error: unknown; status: number }
-const db = vi.hoisted(() => ({ replies: {} as Record<string, unknown>, ors: [] as unknown[][] }))
+const db = vi.hoisted(() => ({ replies: {} as Record<string, unknown>, ors: [] as unknown[][], filters: [] as unknown[][], tables: [] as string[] }))
 
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: (table: string) => {
+      db.tables.push(table)
       const reply = () => (db.replies[table] ?? { data: [], error: null, status: 200 }) as Reply
       let window: [number, number] | null = null
       const query: Record<string, unknown> = {
@@ -23,8 +24,9 @@ vi.mock('@/lib/supabase/admin', () => ({
           return Promise.resolve({ ...r, data }).then(resolve)
         },
       }
-      for (const m of ['select', 'eq', 'in', 'is', 'not', 'order']) query[m] = () => query
+      for (const m of ['select', 'is', 'not', 'order']) query[m] = () => query
       // The stub does not filter: what a read asks for is recorded instead.
+      for (const m of ['eq', 'in']) query[m] = (...args: unknown[]) => { db.filters.push([table, m, ...args]); return query }
       query.or = (...args: unknown[]) => { db.ors.push([table, ...args]); return query }
       return query
     },
@@ -103,7 +105,7 @@ describe('a read that does not load', () => {
   })
 
   // Read as empty, the switch to hard would be judged on no curriculum and no exemption.
-  it.each(['training_curricula', 'training_retro_exemptions'])('the switch basis throws when %s is lost', async (table) => {
+  it.each(['training_curricula', 'training_retro_exemptions', 'training_modules'])('the switch basis throws when %s is lost', async (table) => {
     for (const [, reply] of LOST) {
       db.replies = { [table]: reply }
       await expect(getRetroSwitchBasis()).rejects.toThrow()
@@ -130,6 +132,7 @@ describe('getRetroEnforcementImpact named roster', () => {
 describe('getRetroLockPreview', () => {
   const NOW = new Date('2026-12-30T00:00:00Z')
   const SAVED = { retroEnforcementMode: 'hard', retroGraceDays: 14 } as const
+  const SAVED_SOFT = { retroEnforcementMode: 'soft', retroGraceDays: 14 } as const
   const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString()
   // One incomplete enrolment: who, on which curriculum, assigned how long ago, at which site.
   const row = (guard: string, curriculum: 'c1' | 'c2', days: number, over: { enforced?: boolean; site?: string } = {}) => ({
@@ -174,24 +177,66 @@ describe('getRetroLockPreview', () => {
   // Nobody is locked in Soft or Off, so the switch restricts every guard past grace: counted as locked already, the box says nobody.
   it.each([['soft', 2], ['off', 2], ['hard', 0]])('a switch to hard from %s: %i of the locked guards are newly locked', async (mode, newlyLocked) => {
     db.replies = { training_enrollments: ok([row('long', 'c1', 30), row('over', 'c1', 20), row('in-grace', 'c1', 3)]) }
-    await expect(getRetroLockPreview({ switchToHard: true }, { retroEnforcementMode: mode as 'off', retroGraceDays: 14 }, NOW))
+    await expect(getRetroLockPreview({ switchToHard: basisOf(['c1']) }, { retroEnforcementMode: mode as 'off', retroGraceDays: 14 }, NOW))
       .resolves.toEqual({ locked: 2, newlyLocked })
   })
 
   // A period changed and changed back between two reads: counted under one period, then compared with and saved under another.
   it('counts under the grace period it is given, not one read again', async () => {
     db.replies = { app_settings: HARD, training_enrollments: ok([row('g', 'c1', 10)]) } // the table says 14 days
-    await expect(getRetroLockPreview({ switchToHard: true }, { retroEnforcementMode: 'soft', retroGraceDays: 7 }, NOW))
+    await expect(getRetroLockPreview({ switchToHard: basisOf(['c1']) }, { retroEnforcementMode: 'soft', retroGraceDays: 7 }, NOW))
       .resolves.toEqual({ locked: 1, newlyLocked: 1 })
   })
 
   // A curriculum named as counted while not enforced would let a tick made after the count through the database check.
-  it('the switch basis names only the enforced curricula, and every exemption', async () => {
+  it('the switch basis names only the enforced curricula, every exemption, and the intervals the gate looks at', async () => {
+    const exemptions = [{ id: 'x1', curriculum_id: 'c1', detachment_id: 'd1' }, { id: 'x2', curriculum_id: 'c2', detachment_id: 'd2' }]
+    const modules = [{ id: 'm1', curriculum_id: 'c1', refresher_interval_value: 90, refresher_interval_unit: 'days' }]
     db.replies = {
       training_curricula: ok([{ id: 'c1', retro_enforced: true }, { id: 'c2', retro_enforced: false }]),
-      training_retro_exemptions: ok([{ id: 'x1' }, { id: 'x2' }]),
+      training_retro_exemptions: ok(exemptions),
+      training_modules: ok(modules),
     }
-    await expect(getRetroSwitchBasis()).resolves.toEqual({ curriculumIds: ['c1'], exemptionIds: ['x1', 'x2'] })
+    db.filters.length = 0
+    await expect(getRetroSwitchBasis()).resolves.toEqual({ curriculumIds: ['c1'], exemptions, modules })
+    // the database refuses on required, published modules: one left out of the basis would refuse every switch
+    expect(db.filters).toEqual(expect.arrayContaining([['training_modules', 'eq', 'is_required', true], ['training_modules', 'eq', 'status', 'published']]))
+  })
+
+  const basisOf = (curriculumIds: string[], over: { exemptions?: string[]; days?: number } = {}) => ({
+    curriculumIds,
+    exemptions: (over.exemptions ?? []).map((site, i) => ({ id: `x${i}`, curriculum_id: 'c1', detachment_id: site })),
+    modules: [{ id: 'm1', curriculum_id: 'c1', refresher_interval_value: over.days ?? 30, refresher_interval_unit: 'days' }],
+  })
+  // A finished enrolment whose module was completed 60 days ago; the row's own module flags say 365 days.
+  const finished = (guard: string, site: string) => ({
+    ...row(guard, 'c1', 100, { site, enforced: false }), status: 'complete',
+  })
+  const completion = (guard: string, module = 'm1') => ({
+    employee_id: guard, module_id: module, completed_at: daysAgo(60),
+    training_modules: { curriculum_id: 'c1', is_required: true, status: 'published', refresher_interval_value: 365, refresher_interval_unit: 'days' },
+  })
+
+  // Counted on what the tables said a moment later, then compared with what the basis said: a change made and undone in between got through.
+  it('a switch is counted on the basis: its curricula, exemptions and intervals, not the live ones', async () => {
+    db.replies = {
+      training_enrollments: ok([finished('over', 'd1'), finished('exempt-in-basis', 'd2'), finished('exempt-since', 'd3'), finished('new-module', 'd1')]),
+      training_retro_exemptions: ok([{ curriculum_id: 'c1', detachment_id: 'd3' }]),
+      training_module_completions: ok([completion('over'), completion('exempt-in-basis'), completion('exempt-since'), completion('new-module', 'm9')]),
+    }
+    db.filters.length = 0
+    await expect(getRetroLockPreview({ switchToHard: basisOf(['c1'], { exemptions: ['d2'] }) }, SAVED_SOFT, NOW))
+      .resolves.toEqual({ locked: 2, newlyLocked: 2 })
+    expect(db.filters).toContainEqual(['training_enrollments', 'in', 'curriculum_id', ['c1']])
+    expect(db.filters.filter(([, , column]) => /retro_enforced|\.active|is_required|\.status/.test(String(column)))).toEqual([])
+  })
+
+  // Read live instead, a curriculum enforced after the basis would be counted although the database is not told about it.
+  it('a switch with no enforced curriculum counts nobody and reads no enrolment', async () => {
+    db.replies = { training_enrollments: ok([row('g', 'c1', 60)]) }
+    db.tables.length = 0
+    await expect(getRetroLockPreview({ switchToHard: basisOf([]) }, SAVED_SOFT, NOW)).resolves.toEqual({ locked: 0, newlyLocked: 0 })
+    expect(db.tables).toEqual([])
   })
 
   // The box before shortening the grace period counted every locked guard as a new restriction.

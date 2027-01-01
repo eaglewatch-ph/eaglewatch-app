@@ -29,6 +29,7 @@ function CopyButton({ value, what }: { value: string; what: string }) {
             flashTimer.after(() => setState('idle'), 1500)
           } catch {
             // No clipboard (http, or permission refused): say so, or the last thing copied gets pasted instead.
+            flashTimer.cancel()
             setState('refused')
           }
         }}

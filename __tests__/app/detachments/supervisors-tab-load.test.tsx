@@ -25,19 +25,15 @@ vi.mock('@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/load-act
 
 // The three panels are exercised by their own surfaces; this test is about the
 // loader's fetch contract, so they are stubbed down to something identifiable.
-vi.mock('@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/SupervisorsTable', () => ({
-  default: ({ today }: { today: string }) => <div data-testid="assign-table">{today}</div>,
-}))
-vi.mock('@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceTable', () => ({
-  default: ({ rows }: { rows: { full_name: string }[] }) => (
-    <div data-testid="allowance-table">{rows.map((r) => r.full_name).join(',')}</div>
+vi.mock('@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/PeopleTable', () => ({
+  default: ({ data }: { data: { today: string; rows: { full_name: string }[] } }) => (
+    <><div data-testid="assign-table">{data.today}</div><div data-testid="allowance-table">{data.rows.map((r) => r.full_name).join(',')}</div></>
   ),
 }))
-vi.mock('@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceAuditPanel', () => ({
-  default: ({ entries }: { entries: unknown[] }) => (
-    <div data-testid="audit-panel">{entries.length}</div>
-  ),
+vi.mock('@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/ChangesList', () => ({
+  default: ({ audit }: { audit: unknown[] }) => <div data-testid="audit-panel">{audit.length}</div>,
 }))
+vi.mock('@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/DayOffCard', () => ({ default: () => null }))
 
 const payload = (name: string) => ({
   today: '2026-08-27',
@@ -52,7 +48,7 @@ const payload = (name: string) => ({
 function Panel({ active, renderKey }: { active: boolean; renderKey: string }) {
   return (
     <TabActive active={active}>
-      <SupervisorsTab detachmentId="det-1" renderKey={renderKey} />
+      <SupervisorsTab detachmentId="det-1" renderKey={renderKey} canEdit />
     </TabActive>
   )
 }

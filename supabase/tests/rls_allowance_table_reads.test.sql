@@ -7,7 +7,7 @@
 -- TWIN RULE: every DENY sits next to an ALLOW that differs in exactly one fact (link kind, owner of the row, role, status).
 -- Users: 1 supervisor A (user_id) · 2 supervisor B (ONLY linked_user_ids) · 3 INACTIVE supervisor C · 4 guard · 5 SA
 --        6 super_admin · 7 department_manager · 8 admin · 9 INACTIVE admin (6 and 7 also hold admin: profiles_elevated_implies_admin)
---        8 and 9 are in Materials, which has Clients view and edit: the history read and the allowance write ask for it (20270328110200).
+--        8 and 9 are in Materials, which has Clients view and edit: the history read and the allowance save ask for it.
 --        The admin who has neither section is in supervisor_position_history.test.sql.
 -- Detachments: 1 main, 2 its sub. Employees 1-3 = supervisors A, B, C.
 -- Rows: allowance A on main and sub, B on main, C on main · profiles A, B, C · one signatory · history A, B · training A, B.
@@ -60,6 +60,7 @@ insert into public.detachment_supervisor_allowance (detachment_id, employee_id, 
   (pg_temp.d(2), pg_temp.e(1), '200', '2026-01-01'),
   (pg_temp.d(1), pg_temp.e(2), '300', '2026-01-01'),
   (pg_temp.d(1), pg_temp.e(3), '400', '2026-01-01');
+insert into public.detachment_supervisors (detachment_id, employee_id, position) values (pg_temp.d(1), pg_temp.e(1), 'Supervisor');
 insert into public.supervisor_profiles (employee_id) values (pg_temp.e(1)), (pg_temp.e(2)), (pg_temp.e(3));
 insert into public.promotion_order_signatories (id, role_label, name, title) values (pg_temp.r(1), 'pgTAP', 'pgTAP Signatory', 'pgTAP');
 insert into public.employee_classification_changes (id, employee_id, from_type, to_type, direction) values
@@ -92,8 +93,9 @@ select pg_temp.act(5); select is(pg_temp.seen(), '0/0/0/0/0', 'SA reads no row o
 
 -- ===== the admin write path still works =====
 select pg_temp.act(8);
-select is(pg_temp.st(format($f$select public.apply_supervisor_allowance(%L, %L, '1234', null, null, null)$f$, pg_temp.d(1), pg_temp.e(1))),
-          'ok', 'admin saves an amount through apply_supervisor_allowance');
+select is(pg_temp.st(format($f$select public.save_supervisor_amounts(%L, %L)$f$, pg_temp.d(1), jsonb_build_array(jsonb_build_object('employee_id', pg_temp.e(1),
+            'client_subsidized', '1234', 'agency_subsidized', null, 'expected_client_subsidized', '100', 'expected_agency_subsidized', null)))),
+          'ok', 'admin saves an amount through save_supervisor_amounts');
 
 reset role;
 select set_config('request.jwt.claims', '', true);
@@ -102,7 +104,6 @@ select is((select string_agg(client_subsidized || case when effective_to is null
           '100 closed, 1234 open', '... the new amount is the open range and the earlier one is closed');
 
 -- ===== the read rules stand on their own: no FOR ALL write policy helping (rolled back with everything else) =====
-drop policy "dsa: admin write" on public.detachment_supervisor_allowance;
 drop policy "supervisor_profiles: admin write" on public.supervisor_profiles;
 drop policy "po_signatories: admin write" on public.promotion_order_signatories;
 drop policy "employee_training_entries: admin write" on public.employee_training_entries;

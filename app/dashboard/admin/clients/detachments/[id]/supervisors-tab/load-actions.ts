@@ -3,7 +3,11 @@
 import { requireAdmin } from '@/lib/auth'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
-import { loadSupervisorsTabData, loadNewDetachmentSupervisorOptions, type SupervisorsTabData, type NewDetachmentSupervisors } from './data'
+import {
+  loadSupervisorsTabData, loadNewDetachmentSupervisorOptions, loadSupervisorSinceOnFile, loadCopyAllowanceRows,
+  type SupervisorsTabData, type NewDetachmentSupervisors, type CopyAllowanceRow,
+} from './data'
+import { loadPersonHistory, type PersonHistory } from '@/lib/employees/position-history'
 
 /** The read gate both loads share. Not exported: an export of a 'use server' file is an endpoint. */
 async function gateSupervisorsRead(detachmentId?: string): Promise<void> {
@@ -43,4 +47,22 @@ export async function loadNewDetachmentSupervisors(): Promise<NewDetachmentSuper
 export async function loadSupervisorsTab(detachmentId: string): Promise<SupervisorsTabData> {
   await gateSupervisorsRead(detachmentId)
   return loadSupervisorsTabData(detachmentId)
+}
+
+/** The position history panel. */
+export async function loadPositionHistory(detachmentId: string, employeeId: string): Promise<PersonHistory> {
+  await gateSupervisorsRead(detachmentId)
+  return loadPersonHistory(employeeId)
+}
+
+/** Read when a person is picked to be added. */
+export async function readSupervisorSince(detachmentId: string, employeeId: string): Promise<string | null> {
+  await gateSupervisorsRead(detachmentId)
+  return loadSupervisorSinceOnFile(employeeId)
+}
+
+/** The preview of "Copy from another detachment". */
+export async function loadCopySource(targetId: string, sourceId: string): Promise<CopyAllowanceRow[]> {
+  await gateSupervisorsRead(targetId)
+  return loadCopyAllowanceRows(targetId, sourceId)
 }

@@ -604,7 +604,7 @@ export default async function EditDetachmentPage({
         userId={user!.id}
         detachmentScreening={detachmentScreening}
         clientScreening={clientScreening}
-        supervisorsTabSlot={<SupervisorsTab key="supervisors-tab" detachmentId={id} renderKey={renderKey} />}
+        supervisorsTabSlot={<SupervisorsTab key="supervisors-tab" detachmentId={id} renderKey={renderKey} canEdit={canEditSection(access, 'clients')} />}
         darChecklistSlot={
           <DarSetupChecklist
             key="dar-checklist"

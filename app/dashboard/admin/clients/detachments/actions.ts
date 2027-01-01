@@ -25,7 +25,7 @@ import { matchClientByName } from '@/lib/website-leads/client-match'
 import { markInquiryConverted, isInquiryConverted } from '@/lib/website-leads/conversion'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { isValidPhPhone, normalizePhPhone } from '@/lib/detachments/phone'
-import { shouldNudgeMissingRecipients, MISSING_RECIPIENTS_NUDGE, detachmentEmailCollidesWithClient, EMAIL_COLLISION_WARNING, DEPARTED_SUPERVISOR_WARNING_TAIL } from '@/lib/detachments/remediation'
+import { shouldNudgeMissingRecipients, MISSING_RECIPIENTS_NUDGE, detachmentEmailCollidesWithClient, EMAIL_COLLISION_WARNING } from '@/lib/detachments/remediation'
 import { diffFields } from '@/lib/detachments/diff-fields'
 import { shouldBlockDelete, withoutCascadeLedgers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
 import { duplicateBlockError, loadNameCandidates } from '@/lib/detachments/similar-names'
@@ -49,7 +49,7 @@ const UPDATE_TRACKED_KEYS = [
   'primary_contact', 'ojt_days', 'min_years_experience', 'final_interview_done', 'client_email_recipients',
   'remarks', 'timekeeping_mode', 'md_bdo_pattern', 'dar_submit_deadline_minutes',
   'dtr_filing_start_date', 'dtr_filing_start_source',
-  'supervisor_day_off', 'dmc_signatory_name', 'dmc_signatory_title',
+  'dmc_signatory_name', 'dmc_signatory_title',
   'dmc_signatory_email', 'dmc_signatory_phone', 'ddo_email_paused', 'ddo_auto_email_enabled', 'ddo_email_day',
   'parent_detachment_id', 'is_main_office',
 ] as const
@@ -317,60 +317,28 @@ async function syncSupervisors(
   return { ok: true }
 }
 
-// Start Date is a per-PERSON value on supervisor_profiles (NOT a
-// detachment_supervisors column), so it's written here separately from
-// syncSupervisors. Diff against the stored value and upsert only the rows that
-// actually changed — keeps the supervisor_profiles audit clean on the common
-// case where the detachment is saved without touching any start date. A partial
-// upsert (employee_id + start_date) preserves the profile's other columns.
+// "Supervisor since" (the form's Start Date) is one date per person, across every store, so it is written apart from the
+// roster. Each date goes with the one the form showed, so a date set elsewhere meanwhile is not overwritten; a blank date
+// is not sent and never clears one that is on file.
 async function syncSupervisorStartDates(
-  pairs: { employee_id: string; start_date: string | null }[],
+  roster: { employee_id: string; start_date: string | null; since_expected: string | null }[],
 ): Promise<boolean> {
-  const { createClient: cc } = await import('@/lib/supabase/server')
-  const supabase = await cc()
-
-  // Per-person value: dedupe to the last occurrence per employee.
-  const byEmp = new Map<string, string | null>()
-  for (const p of pairs) if (p.employee_id) byEmp.set(p.employee_id, p.start_date)
-  const empIds = Array.from(byEmp.keys())
-  if (empIds.length === 0) return true
-
+  const byEmp = new Map(roster
+    .filter((r) => r.start_date && r.start_date !== r.since_expected)
+    .map((r) => [r.employee_id, { employee_id: r.employee_id, expected: r.since_expected, date: r.start_date }]))
+  if (byEmp.size === 0) return true
+  const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: existing, error: readError } = await (supabase as any)
-    .from('supervisor_profiles')
-    .select('employee_id, start_date')
-    .in('employee_id', empIds)
-  // Without the stored dates a cleared one would look unchanged and be reported as saved.
-  if (readError) {
-    console.error('[detachments] supervisor start dates were not saved', { error: readError })
-    return false
-  }
-  const existingMap = new Map<string, string | null>(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ((existing ?? []) as any[]).map((r) => [r.employee_id as string, (r.start_date as string | null) ?? null]),
-  )
-
-  const changed = empIds.filter((id) => (existingMap.get(id) ?? null) !== (byEmp.get(id) ?? null))
-  if (changed.length === 0) return true
-
-  const { data: { user } } = await supabase.auth.getUser()
-  const payload = changed.map((id) => ({
-    employee_id: id,
-    start_date: byEmp.get(id) ?? null,
-    updated_at: new Date().toISOString(),
-    updated_by: user?.id ?? null,
-  }))
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { error } = await (supabase as any)
-    .from('supervisor_profiles')
-    .upsert(payload, { onConflict: 'employee_id' })
-  if (error) console.error('[detachments] supervisor start dates were not saved', { error })
-  return !error
+  const { data, error } = await (supabase as any).rpc('set_supervisor_since', { p_rows: [...byEmp.values()] })
+  const results = (Array.isArray(data) ? data : []) as { result?: string }[]
+  const saved = !error && results.length === byEmp.size && results.every((r) => r.result === 'saved')
+  if (!saved) console.error('[detachments] supervisor start dates were not saved', { error })
+  return saved
 }
 
 /** The Supervisors table's posted rows. */
 function rosterFromForm(fd: FormData) {
-  const [ids, positions, shifts, labels, startDates] = ['ids', 'positions', 'shifts', 'labels', 'start_dates']
+  const [ids, positions, shifts, labels, startDates, shownDates] = ['ids', 'positions', 'shifts', 'labels', 'start_dates', 'since_expected']
     .map((k) => fd.getAll(`supervisor_${k}`).map(String))
   return ids
     .map((employee_id, i) => ({
@@ -379,6 +347,7 @@ function rosterFromForm(fd: FormData) {
       shift: shifts[i] || null,
       promotion_order_label: labels[i]?.trim() || null,
       start_date: startDates[i]?.trim() || null,
+      since_expected: shownDates[i]?.trim() || null,
     }))
     .filter((r) => r.employee_id)
 }
@@ -407,7 +376,7 @@ async function checkNewRoster(
   if (departed.length > 0) {
     return `Supervisors tab: ${departed.join(', ')} ${departed.length === 1 ? 'is' : 'are'} marked permanently out. Remove them from the list and save again.`
   }
-  // The database allows one Security Assistant EMPLOYEE per detachment, whatever position they are given here.
+  // One Security Assistant per detachment: by employee type, whatever position they are given here, or by position.
   const types = new Map(people.map((p) => [p.id, p.employee_type]))
   return rosterProblem(roster.map((r) => ({ ...r, employee_type: types.get(r.employee_id) })), required)
 }
@@ -623,7 +592,6 @@ export async function createDetachment(
       console.error('[createDetachment] supervisors were not saved', { detachmentId, error: e })
     }
     // A Start Date is the person's own, across every store: written only for people who were assigned.
-    // Named even when every posted date is blank: a blank one is a cleared date.
     if (!assigned) {
       failed.push('supervisors', 'start_dates')
     } else {
@@ -661,6 +629,8 @@ export async function updateDetachment(
   // RBAC v2: classification gate for the clients section.
   const gate = await requireSectionEdit('clients')
   if (!gate.ok) return { error: gate.error }
+  // Supervisors are saved per person on their tab. A form that still posts a roster was opened before that: nothing of it is saved.
+  if (formData.get('supervisors_loaded') !== null) return { error: 'This page is out of date. Nothing was saved. Reload the page and try again.' }
   const supabase = await createClient()
 
   // EagerUploader pre-uploads on selection; the finished URL arrives via the
@@ -768,8 +738,6 @@ export async function updateDetachment(
   // every later step ran (they must not be skipped), appended to whatever else this save has to say.
   let storeTypeSaved: DetachmentFormState['storeType'] | null = null
   let storeTypeNote: string | null = null
-  // People this save refused to put back on the roster: told on every later exit, error or not.
-  let rosterNote: string | null = null
   const done = (r: DetachmentFormState): DetachmentFormState => {
     let out: DetachmentFormState = committed ? { ...r, lifecycle: committed } : r
     if (storeTypeSaved) out.storeType = storeTypeSaved
@@ -777,9 +745,7 @@ export async function updateDetachment(
       const { ok: _ok, warning: _w, ...rest } = out
       out = { ...rest, error: out.error ? `${out.error} ${storeTypeNote}` : storeTypeNote }
     }
-    if (!rosterNote) return out
-    if (out.error) return { ...out, error: `${out.error} ${rosterNote}` }
-    return { ...out, warning: out.warning ? `${rosterNote} ${out.warning}` : rosterNote }
+    return out
   }
   const reactivating = lcChanged && lc.initial.status === 'terminated' && !!lc.initial.endDate && lc.status !== 'terminated'
   // Every lifecycle check runs BEFORE anything is written, so a refused date leaves the link untouched too.
@@ -839,7 +805,8 @@ export async function updateDetachment(
   }
   // status / start_date / end_date were saved above (or are unchanged) — never write them here.
   // The link keys were saved by their own step above — never write them again here.
-  const { status: _s, start_date: _sd, end_date: _ed, parent_detachment_id: _pd, is_main_office: _mo, ...rest } = payload as Record<string, unknown>
+  // The supervisor day-off has its own action on the Supervisors tab; only Add Detachment writes it with the form.
+  const { status: _s, start_date: _sd, end_date: _ed, parent_detachment_id: _pd, is_main_office: _mo, supervisor_day_off: _off, ...rest } = payload as Record<string, unknown>
   // A batchless save (stored batch was null, see above) leaves the column out: writing null could erase a batch another admin assigned since the read.
   if (!payload.batch_id) delete rest.batch_id
   const { error } = await supabase.from('detachments').update(rest as never).eq('id', id)
@@ -888,90 +855,6 @@ export async function updateDetachment(
     console.error('[audit] updateDetachment field diff failed (non-fatal):', e)
   }
 
-  // #3487: the Supervisors tab loads lazily and only its table posts the roster inputs, so a save that never
-  // opened the tab (or whose load failed) carries no roster. The table also posts `supervisors_loaded` — even
-  // with zero rows, so removing everyone still saves. Without the marker the roster is left untouched:
-  // syncSupervisors is a wipe-and-replace and would delete every supervisor and SA of the post.
-  let startDatesSaved = true
-  if (formData.get('supervisors_loaded') === '1') {
-    const ids = formData.getAll('supervisor_ids').map(String)
-    const positions = formData.getAll('supervisor_positions').map(String)
-    const shifts = formData.getAll('supervisor_shifts').map(String)
-    const labels = formData.getAll('supervisor_labels').map(String)
-    const startDates = formData.getAll('supervisor_start_dates').map(String)
-    const assigned = ids
-      .map((employee_id, i) => ({
-        employee_id,
-        position: positions[i] || null,
-        shift: shifts[i] || null,
-        promotion_order_label: labels[i]?.trim() || null,
-      }))
-      .filter((a) => a.employee_id)
-
-    // Save-guard: the Supervisors tab hides permanent-out supervisors, so they are
-    // absent from the posted set. syncSupervisors does an atomic wipe-and-replace,
-    // which would delete their assignment (the "record" the Permanent-Out tab
-    // relies on). Re-inject any current permanent-out assignment not already in the
-    // posted set so the replace preserves it.
-    const postedIds = new Set(assigned.map((a) => a.employee_id))
-    const { data: currentSupRows, error: currentSupErr } = await (supabase as any)
-      .from('detachment_supervisors')
-      .select('employee_id, position, shift, promotion_order_label, employees!employee_id(status)')
-      .eq('detachment_id', id)
-    const rosterUnverified = 'Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.'
-    if (currentSupErr || !currentSupRows) {
-      // Fail CLOSED: without this read we can't preserve hidden permanent-out
-      // assignments, and syncSupervisors' wipe-and-replace would destroy them
-      // irreversibly. Aborting is cheap — the admin just retries. The
-      // detachment's own fields were already written above, so the message
-      // must not claim the whole save failed (matches the screening-criteria
-      // partial-save wording below).
-      console.error('[updateDetachment] save-guard: failed to read current supervisors for permanent-out preservation:', currentSupErr)
-      return done({ error: rosterUnverified })
-    }
-
-    // #452: someone marked permanently out while this form was open has lost their assignment (DB trigger), but the
-    // stale form still posts them. Only people this save would ADD are checked: current assignments stay as they are.
-    const currentIds = new Set((currentSupRows as any[]).map((r) => r.employee_id as string))
-    const addedIds = [...new Set(assigned.map((a) => a.employee_id).filter((e) => !currentIds.has(e)))]
-    const departed = new Map<string, string>()
-    try {
-      const addedRows = await selectInChunksStrict<any>(addedIds, (chunk) =>
-        (supabase as any).from('employees').select('id, full_name, status').in('id', chunk))
-      // Every id must come back: an error-less null or short reply would read as "nobody is out".
-      const found = new Set(addedRows.map((r) => r.id))
-      if (addedIds.some((e) => !found.has(e))) throw new Error('Employee rows missing from the reply')
-      for (const r of addedRows) {
-        if (isPermanentOutStatus(r.status)) departed.set(r.id, r.full_name || 'One person')
-      }
-    } catch (e) {
-      console.error('[updateDetachment] save-guard: failed to read the status of newly added supervisors:', e)
-      return done({ error: rosterUnverified })
-    }
-    if (departed.size > 0) {
-      rosterNote = `${[...departed.values()].join(', ')} ${departed.size === 1 ? 'is' : 'are'} ${DEPARTED_SUPERVISOR_WARNING_TAIL}`
-    }
-
-    for (const r of (currentSupRows as any[])) {
-      if (postedIds.has(r.employee_id)) continue
-      if (!isPermanentOutStatus(r.employees?.status)) continue
-      assigned.push({
-        employee_id: r.employee_id,
-        position: r.position ?? null,
-        shift: r.shift ?? null,
-        promotion_order_label: r.promotion_order_label ?? null,
-      })
-    }
-
-    const supSync = await syncSupervisors(id, assigned.filter((a) => !departed.has(a.employee_id)))
-    if ('error' in supSync) return done({ error: supSync.error })
-    // A stale form must not overwrite a departed person's profile start date either.
-    startDatesSaved = await syncSupervisorStartDates(
-      ids.map((employee_id, i) => ({ employee_id, start_date: startDates[i]?.trim() || null }))
-        .filter((p) => p.employee_id && !departed.has(p.employee_id)),
-    )
-  }
-
   try {
     await upsertScreeningCriteriaFromForm(formData, { detachmentId: id })
   } catch (e) {
@@ -986,8 +869,6 @@ export async function updateDetachment(
   // client form already reflects the user's edits, so staying put + the banner
   // is the desired "saved, stay on page" UX.
   revalidatePath(LIST_PATH)
-  // Told after the other steps have run. An error, not a warning: the form's warning banner points at the email fields.
-  if (!startDatesSaved) return done({ error: "Detachment saved, but the supervisors' Start Dates could not be saved. Please save again." })
   if (shouldNudgeMissingRecipients({ status: parsed.status, client_email_recipients: parsed.client_email_recipients }))
     return done({ ok: true, warning: MISSING_RECIPIENTS_NUDGE })
   if (detachmentEmailCollidesWithClient({ email: parsed.email, client_email_recipients: parsed.client_email_recipients }))

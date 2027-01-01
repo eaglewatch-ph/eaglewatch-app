@@ -1,7 +1,12 @@
 'use client'
 
 import { startTransition, useActionState, useState } from 'react'
+import { unstable_rethrow } from 'next/navigation'
 import { saveSignatories } from './actions'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { useSafeRefresh, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
@@ -38,7 +43,24 @@ export default function SignatoriesEditor({
       { role_label: 'Prepared By', name: '', title: '' },
     ]
   )
-  const [state, formAction, isPending] = useActionState(saveSignatories, {})
+  const safeRefresh = useSafeRefresh()
+  const [state, formAction, isPending] = useActionState(async (prev: Awaited<ReturnType<typeof saveSignatories>>, fd: FormData) => {
+    try {
+      return await saveSignatories(prev, fd)
+    } catch (e) {
+      unstable_rethrow(e)
+      addBreadcrumbLazy('action.rejected', 'settings:signatories:save')
+      if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+      return { error: actionFailureText(e, maybeDoneText('Save', 'saved')) }
+    }
+  }, {})
+  // The list as this editor was opened, or as it last saved it: a save over anything else is refused.
+  const [expected, setExpected] = useState(() => initial.map(({ role_label, name, title }) => ({ role_label, name, title })))
+  const [seenState, setSeenState] = useState(state)
+  if (state !== seenState) {
+    setSeenState(state)
+    if (state.saved) setExpected(state.saved)
+  }
 
   function update(i: number, patch: Partial<Signatory>) {
     setRows((prev) => prev.map((r, idx) => idx === i ? { ...r, ...patch } : r))
@@ -72,6 +94,7 @@ export default function SignatoriesEditor({
           Read-only — only the SuperAdmin can edit promotion order signatories.
         </div>
       )}
+      <input type="hidden" name="expected" value={JSON.stringify(expected)} />
       <fieldset disabled={!canEdit} className="contents">
       <datalist id="po-roles">
         {COMMON_ROLES.map((r) => <option key={r} value={r} />)}

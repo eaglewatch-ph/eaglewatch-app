@@ -15,14 +15,14 @@ vi.mock('@/lib/option-lists/actions', () => ({
 }))
 vi.mock('@/app/dashboard/admin/clients/companies/actions', () => ({ quickAddClient: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
-vi.mock('../actions', () => ({
-  upsertAllowance: vi.fn(), copyFromDetachment: vi.fn(), bulkPasteAllowance: vi.fn(), promoteGuard: vi.fn(),
-}))
 vi.mock('@/components/settings/DisplayPrefsProvider', () => ({ useDisplayPrefs: () => ({ tableDensity: 'comfortable' }) }))
 // The real combo reports a pick through onChange and writes hidden inputs programmatically — no bubbling change.
 vi.mock('@/app/dashboard/admin/clients/detachments/EmployeeCombo', () => ({
   EmployeeCombo: (p: { onChange: (id: string) => void }) => (
-    <button type="button" data-testid="pick-e2" onClick={() => p.onChange('e2')}>pick</button>
+    <>
+      <button type="button" data-testid="pick-e1" onClick={() => p.onChange('e1')}>pick</button>
+      <button type="button" data-testid="pick-e2" onClick={() => p.onChange('e2')}>pick</button>
+    </>
   ),
 }))
 
@@ -36,7 +36,7 @@ const OPTIONS = [
 ]
 
 // The table reaches the form only as a server-rendered slot, so the two are mounted together exactly like that.
-function renderBoth(over: { postedUnassigned?: typeof OPTIONS } = {}) {
+function renderBoth() {
   const action = vi.fn(async () => ({ ok: true as const }))
   const utils = render(
     <DetachmentForm action={action} clients={[{ id: 'globe', name: 'Globe Telecom' }]} batches={[]}
@@ -44,9 +44,7 @@ function renderBoth(over: { postedUnassigned?: typeof OPTIONS } = {}) {
       uniformTypeOptions={[]} uniformTypePerms={NO_PERMS} uniformTypeDegraded={false} userId="user-1"
       defaultValues={{ id: 'det-1', name: 'Site', client_id: 'globe' } as never}
       supervisorsTabSlot={
-        <SupervisorsTable detachmentId="det-1" options={OPTIONS}
-          defaultAssigned={[{ employee_id: 'e1', position: 'Supervisor', shift: 'DS', promotion_order_label: '', start_date: '2026-01-01' }] as never}
-          postedUnassigned={over.postedUnassigned ?? []} today="2026-10-14" />
+        <SupervisorsTable options={OPTIONS} today="2026-10-14" />
       } />,
   )
   fireEvent.click(screen.getByRole('tab', { name: /Supervisors/ }))
@@ -70,13 +68,6 @@ describe('SupervisorsTable — marks the detachment form unsaved', () => {
     expect(screen.queryByText(/Saved ✓/)).toBeNull()
   })
 
-  it('one-click Assign of a posted person after a save', async () => {
-    const { form } = renderBoth({ postedUnassigned: [OPTIONS[1]] })
-    await save(form)
-    fireEvent.click(screen.getByRole('button', { name: /Dan Nilda/ }))
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
-  })
-
   it('picking a person in a row after a save (hidden inputs written programmatically)', async () => {
     const { form } = renderBoth()
     await save(form)
@@ -93,37 +84,16 @@ describe('SupervisorsTable — marks the detachment form unsaved', () => {
 })
 
 describe('SupervisorsTable — Start Date of a replaced person', () => {
-  it("replacing a saved row's person does not hand their Start Date to the next one", () => {
-    // Failure caught: on the edit page too, the first person's date saved on the second person's profile.
-    const { form } = renderBoth()
+  it("replacing a row's person does not hand their Start Date to the next one", () => {
+    // Failure caught: the first person's date saved on the second person's profile.
+    const { container } = render(<form><SupervisorsTable options={OPTIONS} today="2026-10-14" /></form>)
+    const form = container.querySelector('form') as HTMLFormElement
+    fireEvent.click(screen.getByTestId('pick-e1'))
+    expect(new FormData(form).get('supervisor_start_dates')).toBe('2026-01-01')
+    expect(new FormData(form).get('supervisor_since_expected')).toBe('2026-01-01')
     fireEvent.click(screen.getByTestId('pick-e2'))
     expect(new FormData(form).get('supervisor_start_dates')).toBe('2026-10-14')
-  })
-
-  // The tab reloads its data after a save, so the table gets a new defaultAssigned without remounting.
-  function typeThenReloadThenReplace(savedDate: string) {
-    const table = (start_date: string) => (
-      <form>
-        <SupervisorsTable detachmentId="det-1" options={OPTIONS}
-          defaultAssigned={[{ employee_id: 'e1', position: 'Supervisor', shift: 'DS', promotion_order_label: '', start_date }] as never}
-          today="2026-10-14" />
-      </form>
-    )
-    const { container, rerender } = render(table('2026-01-01'))
-    fireEvent.change(container.querySelector('input[type="date"]')!, { target: { value: '2026-05-05' } })
-    rerender(table(savedDate))
-    fireEvent.click(screen.getByTestId('pick-e2'))
-    return new FormData(container.querySelector('form')!).get('supervisor_start_dates')
-  }
-
-  it('a typed date that was saved is that person\'s own: it does not follow to their replacement', () => {
-    // Failure caught: type, save, replace wrote the first person's new date on the second person's profile.
-    expect(typeThenReloadThenReplace('2026-05-05')).toBe('2026-10-14')
-  })
-
-  it('a typed date still unsaved when the data reloads stays typed', () => {
-    // Failure caught: a reload (allowance change, failed save) silently replacing what the user typed.
-    expect(typeThenReloadThenReplace('2026-01-01')).toBe('2026-05-05')
+    expect(new FormData(form).get('supervisor_since_expected')).toBe('')
   })
 })
 
@@ -135,17 +105,5 @@ describe('DetachmentForm — tells its slots a save succeeded', () => {
     await save(form)
     window.removeEventListener('detachment:form-saved', saved)
     expect(saved).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('SupervisorsTable — roster marker (#3487)', () => {
-  it('posts supervisors_loaded even with zero rows, so an emptied roster can be saved but an unopened tab cannot wipe it', () => {
-    const { container } = render(
-      <form>
-        <SupervisorsTable detachmentId="det-1" options={OPTIONS} defaultAssigned={[]} postedUnassigned={[]} today="2026-10-14" />
-      </form>,
-    )
-    expect(container.querySelector('input[name="supervisor_ids"]')).toBeNull()
-    expect(new FormData(container.querySelector('form')!).get('supervisors_loaded')).toBe('1')
   })
 })

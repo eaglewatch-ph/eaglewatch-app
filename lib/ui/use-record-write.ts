@@ -19,7 +19,8 @@ export function useRecordWrite() {
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
 
-  function write<T extends object>(call: () => Promise<T | WriteFailure>, onSaved: (result: T) => void) {
+  /** `unconfirmed` is shown when the call got no answer. */
+  function write<T extends object>(call: () => Promise<T | WriteFailure>, onSaved: (result: T) => void, unconfirmed = UNCONFIRMED_TEXT) {
     setError(null)
     startTransition(async () => {
       let result: T | WriteFailure
@@ -28,7 +29,7 @@ export function useRecordWrite() {
       } catch (e) {
         if ((e as { digest?: string } | null)?.digest?.startsWith('NEXT_REDIRECT')) throw e
         addBreadcrumbLazy('action.rejected', 'supervisor-records:write')
-        setError(actionFailureText(e, UNCONFIRMED_TEXT))
+        setError(actionFailureText(e, unconfirmed))
         if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
         return
       }

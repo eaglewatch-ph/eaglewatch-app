@@ -23,7 +23,7 @@ export async function loadTerritorySelection(
   const joined = joinStores(stores, rollup)
   const filters = parseListFilters(searchParams, client, {
     regions: regionOptions(joined, client.regionGroup),
-    groups: groupOptions(stores.map((c) => c.store)),
+    groups: groupOptions(joined),
     brands: listBrands(roll.perStore),
   })
   const saNames = new Map(sas.map((s) => [s.employeeId, s.name]))

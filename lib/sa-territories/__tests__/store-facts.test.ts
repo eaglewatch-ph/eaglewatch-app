@@ -21,18 +21,27 @@ const STORES = [cs('s1', { kind: 'sa', employeeId: 'me' }), cs('s2', { kind: 'sa
 
 type Call = { table: string; select: string; filters: unknown[][] }
 
-/** A session client that records each read and answers per table (rows for the asked ids, or an error). */
+/** A session client that records each read and answers per table: the rows its filters keep, or an error. */
 function session(tables: Record<string, { rows?: object[]; error?: object }>) {
   const calls: Call[] = []
   h.client = {
     from(table: string) {
       const call: Call = { table, select: '', filters: [] }
       calls.push(call)
+      // `in`, `is` and `type` are applied, so a read that drops one of them counts rows it should not.
+      const keeps = (row: Record<string, unknown>) =>
+        call.filters.every(([op, col, value]) => {
+          if (op === 'in') return (value as unknown[]).includes(row[col as string])
+          if (op === 'is') return (row[col as string] ?? null) === value
+          if (op === 'eq' && col === 'type') return row.type === value
+          return true
+        })
       const query: Record<string, unknown> = {
         select: (s: string) => ((call.select = s), query),
         range: async () => {
           const t = tables[table] ?? { rows: [] }
-          return t.error ? { data: null, error: t.error, status: 500 } : { data: t.rows ?? [], error: null, status: 200 }
+          if (t.error) return { data: null, error: t.error, status: 500 }
+          return { data: (t.rows ?? []).filter((r) => keeps(r as Record<string, unknown>)), error: null, status: 200 }
         },
       }
       for (const op of ['in', 'is', 'eq', 'gte', 'lte', 'order', 'limit']) {
@@ -58,14 +67,15 @@ describe('loadStoreFacts', () => {
   it('an SA asks only for their own stores, and the payload names no other store', async () => {
     const calls = session({
       detachments: { rows: [detRow('s1', '2027-01-01T01:00:00+00:00', null)] },
+      stores: { rows: [{ id: 'st1', detachment_id: 's1' }, { id: 'st2', detachment_id: 's2' }] },
       guard_soundoffs: { rows: [{ id: 'g1', detachment_id: 's1' }] },
     })
     const facts = await loadStoreFacts(TERRITORY_CLIENTS.mcdo, { isAdmin: false, ownEmployeeId: 'me' }, STORES, '2027-01-02')
-    expect(asked(calls)).toEqual([['s1'], ['s1']])
+    expect(asked(calls)).toEqual([['s1'], ['s1'], ['s1'], ['st1']])
     expect(facts).toEqual({
       scope: 'own',
       storeIds: ['s1'],
-      lastInspection: { ok: true, byStore: { s1: '2027-01-01T01:00:00+00:00' } },
+      lastInspection: { ok: true, storeIds: ['s1'], byStore: { s1: '2027-01-01T01:00:00+00:00' } },
       soundoffsToday: { ok: true, byStore: { s1: 1 } },
     })
     expect(JSON.stringify(facts)).not.toMatch(/s2|s3/)
@@ -80,9 +90,9 @@ describe('loadStoreFacts', () => {
       guard_soundoffs: { rows: [{ id: 'g1', detachment_id: 's2' }, { id: 'g2', detachment_id: 's2' }] },
     })
     const facts = await loadStoreFacts(TERRITORY_CLIENTS.planet_sports, admin, STORES, '2027-01-02')
-    expect(asked(calls)).toEqual([['s1', 's2', 's3'], ['s1', 's2', 's3']])
+    expect(asked(calls)).toEqual([['s1', 's2', 's3'], ['s1', 's2', 's3'], ['s1', 's2', 's3']])
     expect(facts.soundoffsToday).toEqual({ ok: true, byStore: { s2: 2 } })
-    expect(facts.lastInspection).toEqual({ ok: true, byStore: {} })
+    expect(facts.lastInspection).toEqual({ ok: true, storeIds: ['s1', 's2', 's3'], byStore: {} })
     const [inspections, soundoffs] = calls
     // The client's own two tables, through their foreign keys.
     expect(inspections.select).toContain('sp:sa_inspections_planet_sports_sp!sa_inspections_planet_sports_sp_store_id_fkey(')
@@ -113,10 +123,43 @@ describe('loadStoreFacts', () => {
     const facts = await loadStoreFacts(TERRITORY_CLIENTS.mcdo, admin, STORES, '2027-01-02')
     expect(facts.lastInspection).toEqual({
       ok: true,
+      // s3 was not in the answer: its inspection is unknown, not "never".
+      storeIds: ['s1', 's2'],
       byStore: { s1: '2027-01-01T02:00:00+00:00', s2: '2027-01-01T05:00:00+00:00' },
     })
-    // s3 was not in the answer: unknown, so it is not among the answered stores.
-    expect(facts.storeIds).toEqual(['s1', 's2'])
+    // The inspection gap must not hide s3's sound-off count.
+    expect(facts.storeIds).toEqual(['s1', 's2', 's3'])
+  })
+
+  // A Day-Off filed with no post carries only the guard's home store: counted by detachment alone, that store reads "None yet".
+  it("counts a no-post Day-Off under its home store's site, each filing once", async () => {
+    const rows = [
+      // Hosted at s1 by a guard whose home store is at s2: s1's only.
+      { id: 'g1', detachment_id: 's1', store_id: 'st2', type: 'sound_off' },
+      { id: 'g2', detachment_id: 's1', store_id: 'st1', type: 'day_off' },
+      { id: 'g3', detachment_id: null, store_id: 'st1', type: 'day_off' },
+      { id: 'g4', detachment_id: null, store_id: 'st1b', type: 'day_off' },
+      { id: 'g5', detachment_id: null, store_id: 'st2', type: 'day_off' },
+      { id: 'g6', detachment_id: null, store_id: 'st2', type: 'sound_off' },
+    ]
+    const stores = [{ id: 'st1', detachment_id: 's1' }, { id: 'st1b', detachment_id: 's1' }, { id: 'st2', detachment_id: 's2' }]
+    const calls = session({ stores: { rows: stores }, guard_soundoffs: { rows } })
+    const facts = await loadStoreFacts(TERRITORY_CLIENTS.mcdo, admin, STORES, '2027-01-02')
+    expect(facts.soundoffsToday).toEqual({ ok: true, byStore: { s1: 4, s2: 1 } })
+    const noPost = calls.find((c) => c.filters.some((f) => f[0] === 'in' && f[1] === 'store_id'))!
+    expect(noPost.filters).toEqual(
+      expect.arrayContaining([
+        ['is', 'detachment_id', null],
+        ['is', 'deleted_at', null],
+        ['gte', 'submitted_at', '2027-01-01T16:00:00.000Z'],
+        ['lte', 'submitted_at', '2027-01-02T15:59:59.999Z'],
+      ]),
+    )
+    expect(noPost.select).not.toContain('status')
+
+    // Half a count is not a count.
+    session({ stores: { error: { code: '42501', message: 'x' } }, guard_soundoffs: { rows } })
+    expect((await loadStoreFacts(TERRITORY_CLIENTS.mcdo, admin, STORES, '2027-01-02')).soundoffsToday).toEqual({ ok: false })
   })
 
   it('a failed inspection read is not "never", and leaves the sound-offs working', async () => {

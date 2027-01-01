@@ -51,20 +51,32 @@ async function readLastInspections(supabase: any, key: TerritoryClientKey, ids: 
   return { answered: new Set(rows.map((r) => r.id)), byStore }
 }
 
+/**
+ * Today's sound-offs per detachment: the ones filed at its post, and the Day-Offs filed with no post, which carry only the
+ * guard's home store (`stores.id`, not a detachment id: migration 20270112100400).
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as above
 async function readSoundoffsToday(supabase: any, ids: string[], today: string): Promise<Record<string, number>> {
   const { gteUtc, lteUtc } = phtDayBoundsUtc(today)
-  const rows = await selectAllInChunks<{ id: string; detachment_id: string }>(ids, (chunk) =>
-    supabase
-      .from('guard_soundoffs')
-      .select('id, detachment_id')
-      .in('detachment_id', chunk)
-      .is('deleted_at', null)
-      .gte('submitted_at', gteUtc)
-      .lte('submitted_at', lteUtc),
+  const todays = (columns: string) =>
+    supabase.from('guard_soundoffs').select(columns).is('deleted_at', null).gte('submitted_at', gteUtc).lte('submitted_at', lteUtc)
+  const [posted, homeStores] = await Promise.all([
+    selectAllInChunks<{ id: string; detachment_id: string }>(ids, (chunk) => todays('id, detachment_id').in('detachment_id', chunk)),
+    selectAllInChunks<{ id: string; detachment_id: string }>(ids, (chunk) =>
+      supabase.from('stores').select('id, detachment_id').in('detachment_id', chunk),
+    ),
+  ])
+  const siteOfStore = new Map(homeStores.map((s) => [s.id, s.detachment_id]))
+  const noPost = await selectAllInChunks<{ id: string; store_id: string }>([...siteOfStore.keys()], (chunk) =>
+    todays('id, store_id').eq('type', 'day_off').is('detachment_id', null).in('store_id', chunk),
   )
+  // Keyed by filing: one given a post between the two reads is still counted once.
+  const siteOfFiling = new Map([
+    ...noPost.map((r) => [r.id, siteOfStore.get(r.store_id)!] as const),
+    ...posted.map((r) => [r.id, r.detachment_id] as const),
+  ])
   const byStore: Record<string, number> = {}
-  for (const row of rows) byStore[row.detachment_id] = (byStore[row.detachment_id] ?? 0) + 1
+  for (const site of siteOfFiling.values()) byStore[site] = (byStore[site] ?? 0) + 1
   return byStore
 }
 
@@ -97,9 +109,11 @@ export async function loadStoreFacts(
   }
   return {
     scope,
-    // A store the read did not return is unknown, not "never inspected".
-    storeIds: inspections ? ids.filter((id) => inspections.answered.has(id)) : ids,
-    lastInspection: inspections ? { ok: true, byStore: inspections.byStore } : { ok: false },
+    storeIds: ids,
+    // A store the inspection read did not return is unknown, not "never inspected".
+    lastInspection: inspections
+      ? { ok: true, storeIds: ids.filter((id) => inspections.answered.has(id)), byStore: inspections.byStore }
+      : { ok: false },
     soundoffsToday: soundoffs ? { ok: true, byStore: soundoffs } : { ok: false },
   }
 }

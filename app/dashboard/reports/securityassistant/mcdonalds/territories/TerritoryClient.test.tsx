@@ -589,7 +589,7 @@ describe('last inspection and sound-offs', () => {
   const facts = (storeIds: string[], over: Partial<StoreFacts> = {}): StoreFacts => ({
     scope: 'all',
     storeIds,
-    lastInspection: { ok: true, byStore: Object.fromEntries(storeIds.map((id) => [id, '2027-01-01T01:00:00+00:00'])) },
+    lastInspection: { ok: true, storeIds, byStore: Object.fromEntries(storeIds.map((id) => [id, '2027-01-01T01:00:00+00:00'])) },
     soundoffsToday: { ok: true, byStore: {} },
     ...over,
   })
@@ -617,7 +617,7 @@ describe('last inspection and sound-offs', () => {
   // Another SA's store would read "never inspected" to someone who may not read those inspections.
   it("an SA sees their own store's rows and neither row on another SA's store", async () => {
     const d = asSa()
-    await show(d, facts(idsOf(d, 'a'), { scope: 'own', lastInspection: { ok: true, byStore: {} } }))
+    await show(d, facts(idsOf(d, 'a'), { scope: 'own', lastInspection: { ok: true, storeIds: idsOf(d, 'a'), byStore: {} } }))
     expect(openFirstStore('Ana').textContent).toContain('Your last inspectionYou have none on record')
     const other = openFirstStore('Ben')
     expect(other.textContent).not.toContain('inspection')
@@ -631,5 +631,38 @@ describe('last inspection and sound-offs', () => {
     const store = openFirstStore('Ana')
     expect(store.textContent).toContain('Last inspectionunavailable')
     expect(store.textContent).toContain('Sound-offs todayunavailable')
+  })
+
+  // The facts are read for the territories list only: on a store just the roll-up knows, "unavailable" reports a failed
+  // read that never happened.
+  it('an admin gets no fact rows on a store that is not in territories', async () => {
+    const d = data()
+    const ids = d.stores.map((c) => c.store.detachmentId)
+    const rolls = [...ids.map((id) => roll(id)), roll('outside')]
+    await act(async () => {
+      render(
+        <TerritoryClient today="2027-01-02" data={d} rollup={Promise.resolve(loaded(rolls))} storeFacts={Promise.resolve(facts(ids))} />,
+      )
+    })
+    const group = screen.getAllByTestId('group-row').find((r) => r.textContent?.includes('Not in territories'))!
+    fireEvent.click(group.querySelector('button[aria-expanded]')!)
+    const store = within(group).getByTestId('store-row')
+    fireEvent.click(within(store).getByRole('button'))
+    expect(store.textContent).toContain('Store group')
+    expect(store.textContent).not.toContain('inspection')
+    expect(store.textContent).not.toContain('Sound-offs today')
+  })
+
+  // The inspection read can answer fewer stores than were asked: that gap must not hide the sound-off count.
+  it('a store the inspection read skipped still shows its sound-offs', async () => {
+    const d = data()
+    const ids = d.stores.map((c) => c.store.detachmentId)
+    await show(d, facts(ids, {
+      lastInspection: { ok: true, storeIds: [], byStore: {} },
+      soundoffsToday: { ok: true, byStore: Object.fromEntries(ids.map((id) => [id, 2])) },
+    }))
+    const store = openFirstStore('Ana')
+    expect(store.textContent).toContain('Last inspectionunavailable')
+    expect(store.textContent).toContain('Sound-offs today2')
   })
 })

@@ -73,20 +73,22 @@ function SaNames({ store, ctx }: { store: TerritoryListStore; ctx: StoreListCtx 
 /**
  * Last inspection and today's sound-offs. An admin gets both for every store; a plain SA only for their own stores (the
  * database shows them only their own inspections, so another store would read as "never"). An unknown is "unavailable",
- * never "none" or 0.
+ * never "none" or 0. A store not in territories gets neither row: the facts are not read for it.
  */
 function FactRows({ store, ctx }: { store: TerritoryListStore; ctx: StoreListCtx }) {
   const { facts, viewer } = ctx
   const own = store.assignee.kind === 'sa' && store.assignee.employeeId === viewer.ownEmployeeId
   const answered = facts != null && facts !== FACTS_FAILED
   const covered = answered && facts.storeIds.includes(store.id)
+  if (store.assignee.kind === 'not_in_territories') return null
   if (facts === undefined || (!viewer.isAdmin && !(answered ? covered : own))) return null
   const unknown = facts === null ? LOADING_TEXT : 'unavailable'
-  const inspected = covered && facts.lastInspection.ok ? facts.lastInspection.byStore[store.id] : null
+  const inspection = covered && facts.lastInspection.ok && facts.lastInspection.storeIds.includes(store.id) ? facts.lastInspection : null
+  const inspected = inspection?.byStore[store.id]
   return (
     <>
       <Row label={viewer.isAdmin ? 'Last inspection' : 'Your last inspection'}>
-        {!covered || !facts.lastInspection.ok ? (
+        {!inspection ? (
           unknown
         ) : inspected ? (
           <PhtDate instant={inspected} />

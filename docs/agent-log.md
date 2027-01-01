@@ -484,3 +484,4 @@ full record.
 - 2027-01-01 · #856 · Dashboards become a summary: one By region table, store list only on Territories · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 955 runs (375 high)
 - 2027-01-01 · #869 · Day-Off return test: no longer fails on a slow machine (#836) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 955 runs (375 high)
 - 2027-01-01 · #865 · Staff can no longer add a second Start for a guard who already has one (#821) · risk medium · rounds 1 · arbiter 1 · merged · Codex 7d: 955 runs (375 high)
+- 2027-01-01 · #872 · Saved photo and video links: one stored form, converted in small batches (switched off) · risk high · rounds 2 · arbiter 2 · blocked · Codex 7d: 956 runs (375 high)

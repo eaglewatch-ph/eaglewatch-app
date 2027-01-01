@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import QueuePageShell from '@/components/admin/queue-page/QueuePageShell'
 import type { ColumnDef, QueuePageConfig, SectionPayload } from '@/components/admin/queue-page/types'
-import { orderName, OrderStateChip } from '@/components/promotion-order/OrderStatusChip'
+import { orderName, OrderStateChip, signedText } from '@/components/promotion-order/OrderStatusChip'
 import { Input } from '@/components/ui/input'
 import { promotionOrderPaths } from '@/lib/promotion-order/paths'
 import type { OrderState } from '@/lib/promotion-order/types'
@@ -27,14 +27,14 @@ const orderLink = (row: AllOrdersRow) => (
     {orderName(row)}
   </Link>
 )
-const signedText = (row: AllOrdersRow) => (row.signatures > 0 ? `${row.signed} of ${row.signatures} signed` : '—')
+const officersText = (row: AllOrdersRow) => (row.signatures > 0 ? signedText(row.signed, row.signatures, row.state) : '—')
 
 const columns: ColumnDef<AllOrdersRow>[] = [
   { id: 'order', label: 'Order', render: orderLink },
   { id: 'date', label: 'Order date', render: (r) => <PhtDate ymd={r.orderDate} /> },
   { id: 'sites', label: 'Detachments', render: (r) => r.sites.join(', '), className: 'break-words' },
   { id: 'status', label: 'Status', render: (r) => <OrderStateChip state={r.state} /> },
-  { id: 'signed', label: 'Officers', render: signedText },
+  { id: 'signed', label: 'Officers', render: officersText },
 ]
 
 export default function AllOrders({ sections, q, state, from, to }: {
@@ -71,7 +71,7 @@ export default function AllOrders({ sections, q, state, from, to }: {
     mobileFields: {
       primary: orderLink,
       secondary: (r) => <><PhtDate ymd={r.orderDate} /> · {r.sites.join(', ')}</>,
-      footer: (r) => <div className="flex flex-wrap items-center gap-2"><OrderStateChip state={r.state} /><span className="text-xs">{signedText(r)}</span></div>,
+      footer: (r) => <div className="flex flex-wrap items-center gap-2"><OrderStateChip state={r.state} /><span className="text-xs">{officersText(r)}</span></div>,
     },
     storageKey: 'promotion-orders-all',
     filterConfig: {

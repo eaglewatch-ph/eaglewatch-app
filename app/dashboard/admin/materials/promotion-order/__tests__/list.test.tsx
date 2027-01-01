@@ -87,4 +87,16 @@ describe('the strip on the Supervisors tab', () => {
     // without Materials view there is the PDF link and nothing that leads to a page under Materials
     expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual(['Print order'])
   })
+
+  it('says the signed copy is missing when every officer is ticked and the order still waits', async () => {
+    mocks.strip.mockResolvedValue({
+      status: status({
+        status: 'waiting', signedCount: 5, signatureCount: 5,
+        newest: { id: 'o2', number: 'PO-2026-0021', kind: 'app', orderDate: '2026-12-12', state: 'waiting' },
+      }),
+      printId: 'o2', canOpen: true, canEdit: true,
+    })
+    render(<OrderStatusStrip detachmentId="a" renderKey="1" />)
+    expect((await screen.findByText(/Newest:/)).textContent).toContain('5 of 5 signed, signed copy still to upload')
+  })
 })

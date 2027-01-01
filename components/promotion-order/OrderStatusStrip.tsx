@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { loadOrderStrip, type OrderStripData } from '@/app/dashboard/admin/materials/promotion-order/_list/load-strip'
 import { PhtDate } from '@/components/datetime/PhtDate'
-import { orderName, SiteStatusChip } from '@/components/promotion-order/OrderStatusChip'
+import { orderName, signedText, SiteStatusChip } from '@/components/promotion-order/OrderStatusChip'
 import { Button } from '@/components/ui/button'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { Panel } from '@/components/ui/panel'
@@ -58,7 +58,7 @@ function StripBody({ detachmentId, data }: { detachmentId: string; data: OrderSt
         {newest && newest.id !== countsToday?.id && (
           <p>
             Newest: {dated(newest)}
-            {newest.state === 'waiting' && status.signatureCount > 0 && ` · ${status.signedCount} of ${status.signatureCount} signed`}
+            {newest.state === 'waiting' && status.signatureCount > 0 && ` · ${signedText(status.signedCount, status.signatureCount, newest.state)}`}
           </p>
         )}
         <p>{countsToday ? <>Counts today: {dated(countsToday)}</> : 'No signed order yet.'}</p>

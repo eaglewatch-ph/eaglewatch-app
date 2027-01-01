@@ -27,5 +27,9 @@ export const OrderStateChip = ({ state }: { state: OrderState }) => <Chip {...OR
 /** "PO-2026-0014", or "Paper order" for one without a number. */
 export const orderName = (order: { number: string | null }) => order.number ?? 'Paper order'
 
+/** How many officers signed. An order also needs its signed copy, so a waiting one with every officer ticked still lacks that. */
+export const signedText = (signed: number, total: number, state: OrderState) =>
+  `${signed} of ${total} signed${state === 'waiting' && signed === total ? ', signed copy still to upload' : ''}`
+
 /** How long an order has waited for its signatures. */
 export const waitingText = (days: number) => (days <= 0 ? 'waiting since today' : `waiting ${days} day${days === 1 ? '' : 's'}`)

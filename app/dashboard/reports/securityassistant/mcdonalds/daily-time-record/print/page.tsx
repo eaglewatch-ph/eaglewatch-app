@@ -12,8 +12,9 @@ export const metadata = { title: "McDonald's DTR print" }
 
 function StoreTable({ store }: { store: ReportStore }) {
   return (
-    <section className="space-y-1">
-      <h3 className="break-words text-sm font-semibold">
+    // On paper a store stays on one page: a row that runs over to the next one would not say whose store it is.
+    <section className="break-inside-avoid space-y-1">
+      <h3 className="break-after-avoid break-words text-sm font-semibold">
         {store.name} <span className="font-normal text-muted-foreground">({store.status})</span>
       </h3>
       {store.lines.length ? (
@@ -77,7 +78,7 @@ export default async function DailyTimeRecordPrintPage({
       {!report.groups.length && <p className="text-sm">No store matches these filters.</p>}
       {report.groups.map((group) => (
         <div key={group.key} className="space-y-3">
-          <h2 className="break-words text-base font-semibold">{group.name}</h2>
+          <h2 className="break-after-avoid break-words text-base font-semibold">{group.name}</h2>
           {group.stores.map((store) => <StoreTable key={store.id} store={store} />)}
         </div>
       ))}

@@ -462,3 +462,4 @@ full record.
 - 2027-01-01 · #695 · Photos and videos: one stored form for their links · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 1) · awaiting-owner-merge · Codex 7d: 921 runs (366 high)
 - 2027-01-01 · #813 · First supervisor list and a role change no longer cancel each other · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 925 runs (367 high)
 - 2027-01-01 · #803 · Reword old code comments so they describe cases without details · risk high · rounds 2 · arbiter 1 · merged · Codex 7d: 925 runs (367 high)
+- 2027-01-01 · #831 · Saved SA End stays queued when a read fails; weekly IDOF reminders count a split line once and read every line (#816, #809, #822) · risk medium · rounds 2 · arbiter 2 (fix-verify 1) · merged · Codex 7d: 925 runs (367 high)

@@ -18,6 +18,7 @@ import {
 import { halfDates, halfLabel, nextHalf, prevHalf } from '@/lib/timesheet/half-month'
 import { TAP_ICON_MD, TAP_MD } from '@/lib/ui/tap-target'
 import CheckReadyStores from './CheckReadyStores'
+import ExportPrint from './ExportPrint'
 import MarksLegend from './MarksLegend'
 import OneDayView from './OneDayView'
 import SaGroup from './SaGroup'
@@ -150,6 +151,7 @@ export default function TimesheetPage({
             onShow={show}
             onGo={go}
           />
+          <ExportPrint query={filtersToParams(filters).toString()} />
           {/* The head SA and head office check one SA at a time. All of that SA's stores: no search or chip narrows them. */}
           {filters.view !== 'day' && (!seesAll || filters.sa) && (
             <CheckReadyStores

@@ -24,13 +24,16 @@ import { PressError, usePress, type Paint } from './press'
 
 const NOT_COPIED = 'Nothing was copied. Check your connection and try again.'
 const NOT_ALLOWED = 'Your browser did not allow the copy. Nothing was copied. Press the button again.'
+const NO_MORE = 'This store changed since you opened this box. Nothing more can be copied from it. Close it and look again.'
 
 /** The rate limiter's `error` is a code; its sentence is `message`. */
 const said = (answer: { error: string; message?: string }): string => answer.message ?? answer.error
 
-function Sheet({ view, box, onStore, onClose }: {
+function Sheet({ view, box, mayCopy, onStore, onClose }: {
   view: FullView
   box: CopyBoxData
+  /** No: the store turned while the box was open. Its message stays, its Copy buttons go. */
+  mayCopy: boolean
   onStore: Paint
   /** `stale`: something was turned down, so the store has to be read again. */
   onClose: (stale: boolean) => void
@@ -70,6 +73,7 @@ function Sheet({ view, box, onStore, onClose }: {
         setStale(true)
         setError(got.refusal)
       } else if (got.text) {
+        // signed-out-ok: the server had answered with the text, so this is the clipboard's own refusal
         setError(NOT_ALLOWED)
       } else {
         addBreadcrumbLazy('action.rejected', 'timesheet:take-copy')
@@ -104,9 +108,13 @@ function Sheet({ view, box, onStore, onClose }: {
           Paste only into empty lines of the sheet. Correct a line that is already typed by hand. Pasting clears UIR and Remarks on that line.
           The sheet still decides pay.
         </p>
-        <Button type="button" variant="outline" className={TAP_MD} disabled={working} onClick={() => void copy(null, box.print)}>
-          Copy the whole store
-        </Button>
+        {mayCopy ? (
+          <Button type="button" variant="outline" className={TAP_MD} disabled={working} onClick={() => void copy(null, box.print)}>
+            Copy the whole store
+          </Button>
+        ) : (
+          !error && !mark.error && <p role="alert" className="break-words">{NO_MORE}</p>
+        )}
         <ol className="divide-y">
           {box.lines.map((line, i) => {
             const name = line.name || 'Name not on file'
@@ -119,27 +127,29 @@ function Sheet({ view, box, onStore, onClose }: {
                     Copied
                   </span>
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className={TAP_MD}
-                  disabled={working}
-                  aria-label={`Copy the line of ${name}`}
-                  onClick={() => void copy(line.guardId, line.print)}
-                >
-                  Copy line
-                </Button>
+                {mayCopy && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className={TAP_MD}
+                    disabled={working}
+                    aria-label={`Copy the line of ${name}`}
+                    onClick={() => void copy(line.guardId, line.print)}
+                  >
+                    Copy line
+                  </Button>
+                )}
               </li>
             )
           })}
         </ol>
         <p role="status" className="text-muted-foreground">{copied.length} of {box.lines.length} lines copied</p>
-        {all && !whole && !marked && (
+        {mayCopy && all && !whole && !marked && (
           <Button type="button" variant="outline" className={TAP_MD} disabled={working} onClick={() => void markStore()}>
             Mark this store as copied
           </Button>
         )}
-        {whole && !marked && !mark.busy && (
+        {mayCopy && whole && !marked && !mark.busy && (
           <div className="flex flex-wrap items-center gap-2">
             <p>Copied, but not marked yet.</p>
             <Button type="button" variant="outline" className={TAP_MD} disabled={working} onClick={() => void markStore()}>
@@ -160,7 +170,7 @@ export default function CopyBox({ view, onStore }: { view: FullView; onStore: Pa
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mayCopy = view.canWrite && view.status === 'checked' && !view.compare
-  if (!mayCopy && !view.copied) return null
+  if (!mayCopy && !view.copied && !box) return null
 
   async function open() {
     setBusy(true)
@@ -193,10 +203,11 @@ export default function CopyBox({ view, onStore }: { view: FullView; onStore: Pa
         {view.copied?.changed && <StatusChip tone="warning" icon="attention">Changed since copied</StatusChip>}
       </div>
       <PressError error={error} />
-      {mayCopy && box && (
+      {box && (
         <Sheet
           view={view}
           box={box}
+          mayCopy={mayCopy}
           onStore={onStore}
           onClose={(stale) => {
             setBox(null)

@@ -18,6 +18,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import CheckStore from './CheckStore'
 import CompareSwitch from './CompareSwitch'
+import CopyBox from './CopyBox'
 import DayPanel from './DayPanel'
 import DmcDifferences from './DmcDifferences'
 import type { Paint } from './press'
@@ -128,6 +129,7 @@ function StoreDays({ id, half, name, ownLines, version }: { id: string; half: st
         <p className="text-xs text-muted-foreground">Checked <PhtDate instant={view.period.at} month="short" /></p>
       )}
       {view.level !== 'cover' && <CheckStore view={view} onStore={paint} />}
+      {view.level !== 'cover' && <CopyBox view={view} onStore={paint} />}
       {view.level !== 'cover' && <CompareSwitch view={view} onStore={paint} onCompare={(compare) => setView({ ...view, compare })} />}
       {noGuard}
       {phone ? <StorePhone view={view} onOpen={onOpen} /> : <StoreGrid view={view} storeName={name} onOpen={onOpen} />}

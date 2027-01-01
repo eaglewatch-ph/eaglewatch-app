@@ -347,16 +347,13 @@ const changed = (ctx, decl) =>
     return ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGNS.has(p.parent.operatorToken.kind)
   })
 
-/**
- * The object literal or array behind a constant name, if that is what it is. A name assigned again as a whole has no one
- * literal behind it; `asDeclared` still answers with the declared one (a query option that names the table judged).
- */
-function literalBehind(ctx, node, asDeclared = false) {
+/** The object literal or array behind a constant name, if that is what it is. A name assigned again has no one literal behind it. */
+function literalBehind(ctx, node) {
   let n = unwrap(node)
   if (ts.isIdentifier(n)) {
     const { decl } = lookup(ctx, n)
     if (!decl || !ts.isVariableDeclaration(decl) || !decl.initializer || changed(ctx, decl)) return null
-    if (!asDeclared && assigned(ctx, decl).length > 1) return null
+    if (assigned(ctx, decl).length > 1) return null
     n = unwrap(decl.initializer)
     if (ts.isCallExpression(n) && n.expression.getText() === 'Object.freeze') n = unwrap(n.arguments[0])
   }
@@ -453,8 +450,9 @@ function keyClient(ctx, node, depth = 0) {
     const usable = branches.map(unwrap).filter((e) => !isNothing(e) && !(ts.isStringLiteralLike(e) && !e.text))
     return combine(usable.map((e) => keyClient(ctx, e, depth + 1)))
   }
-  const text = n.getText()
-  return /ANON|PUBLISHABLE/.test(text) ? 'login' : /SERVICE_ROLE/.test(text) ? 'service' : 'unknown'
+  // Only `process.env.NAME` / `process.env['NAME']` says by itself which key it is; anything else takes the marker.
+  const env = /^process\.env(?:\.(\w+)|\[(['"])(\w+)\2\])$/.exec(n.getText())
+  return /ANON|PUBLISHABLE/.test(n.getText()) ? 'login' : /SERVICE_ROLE/.test(env?.[1] ?? env?.[3] ?? '') ? 'service' : 'unknown'
 }
 
 function factory(ctx, call) {
@@ -528,11 +526,23 @@ function client(ctx, node, prop = null, depth = 0) {
 // Builder chains
 // ---------------------------------------------------------------------------
 
-/** The `referencedTable` / `foreignTable` named in `.order()` / `.or()` options. */
-function referencedTable(ctx, options) {
-  const object = options && literalBehind(ctx, options, true)
-  const prop = object && ts.isObjectLiteralExpression(object) && object.properties.find((p) => /^(referencedTable|foreignTable)$/.test(p.name?.getText() ?? ''))
-  return prop && ts.isPropertyAssignment(prop) ? values(ctx, prop.initializer)[0] : null
+/**
+ * The tables `.order()` / `.or()` options can point at (`referencedTable` / `foreignTable`; null = the query's own table).
+ * Answers null when that is not written out in the call itself.
+ */
+function referencedTables(ctx, options, env) {
+  const object = options && unwrap(options)
+  if (!object || isNothing(object)) return [null]
+  if (!ts.isObjectLiteralExpression(object)) return null
+  const named = []
+  for (const p of object.properties) {
+    if (!p.name || ts.isComputedPropertyName(p.name)) return null
+    if (!/^(referencedTable|foreignTable)$/.test(ts.isStringLiteralLike(p.name) ? p.name.text : p.name.getText())) continue
+    const tables = ts.isPropertyAssignment(p) ? values(ctx, p.initializer, env) : [HOLE]
+    if (tables.some((t) => t.includes(HOLE))) return null
+    named.push(...tables)
+  }
+  return named.length ? named : [null]
 }
 
 /**
@@ -679,14 +689,21 @@ function judge(ctx, root, ops, env) {
     else name(table, column)
   }
 
+  const pointedAt = (method, options) => {
+    const tables = referencedTables(ctx, options, env)
+    if (!tables) unclear.add(`the options of an .${method}() are not written out in the call, so they can point it at another table`)
+    return tables ?? [null]
+  }
+
   for (const { method, args } of ops) {
     if (method === 'or' || method === 'and') {
-      const referenced = referencedTable(ctx, args[1])
-      for (const variant of args[0] ? values(ctx, args[0], env) : []) {
-        const { columns, hole } = logicColumns(variant)
-        for (const c of columns) filtered(c, referenced)
-        const table = referenced ? paths.get(referenced) ?? targetTable(referenced) : root
-        if (hole && table) unclear.add(`an .${method}() on ${table} builds its column list at runtime`)
+      for (const referenced of pointedAt(method, args[1])) {
+        for (const variant of args[0] ? values(ctx, args[0], env) : []) {
+          const { columns, hole } = logicColumns(variant)
+          for (const c of columns) filtered(c, referenced)
+          const table = referenced ? paths.get(referenced) ?? targetTable(referenced) : root
+          if (hole && table) unclear.add(`an .${method}() on ${table} builds its column list at runtime`)
+        }
       }
     } else if (method === 'match') {
       const object = args[0] && literalBehind(ctx, args[0])
@@ -698,9 +715,10 @@ function judge(ctx, root, ops, env) {
         }
       } else if (root) unclear.add(`a .match() on ${root} builds its columns at runtime`)
     } else if (COLUMN_FIRST.has(method) && args[0]) {
-      const referenced = method === 'order' ? referencedTable(ctx, args[1]) : null
-      for (const variant of values(ctx, args[0], env)) {
-        for (const c of method === 'order' ? splitTopLevel(variant) : [variant]) filtered(c, referenced)
+      for (const referenced of method === 'order' ? pointedAt(method, args[1]) : [null]) {
+        for (const variant of values(ctx, args[0], env)) {
+          for (const c of method === 'order' ? splitTopLevel(variant) : [variant]) filtered(c, referenced)
+        }
       }
     }
   }

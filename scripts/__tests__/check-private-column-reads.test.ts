@@ -53,6 +53,8 @@ const REFUSED: Array<[string, Sources, string[]]> = [
   ['a dotted filter on an aliased embed', body(`await sb.from('t').select('owner:profiles!inner(id)').eq('owner.email', x)`), P('email')],
   ['ordering by an embed, as embed(col)', body(`await sb.from('t').select('id, profiles(id)').order('profiles(email)')`), P('email')],
   ['referencedTable on order() and or()', body(`await sb.from('t').select('id, profiles(id)').order('created_at', { referencedTable: 'profiles' }).or('email.eq.a', { referencedTable: 'profiles' })`), P('created_at,email')],
+  ['filter options kept in a name that is given a new value', body(`let opts: { referencedTable?: string } = { referencedTable: 'other' }\n opts = {}\n await sb.from('profiles').select('id').or('email.eq.a', opts)`), P('email')],
+  ['a referencedTable picked at runtime', body(`await sb.from('profiles').select('id, t(id)').or('email.eq.a', { referencedTable: asc ? 't' : 'profiles' })`), P('email')],
   ['an ordering column chosen at runtime among closed ones', body(`await sb.from('profiles').select('id').order(asc ? 'full_name' : 'email')`), P('email')],
   // what cannot be resolved is refused, not skipped
   ['a select text only known at runtime', body(`await sb.from('profiles').select(x)`), P('')],
@@ -90,6 +92,7 @@ const REFUSED: Array<[string, Sources, string[]]> = [
     'app/a.ts': `import { gate } from '@/lib/gate'\nexport async function f() {\n const { supabase } = await gate()\n await supabase.from('profiles').select('email')\n}`,
   }, P('email')],
   ['a service-role key that falls back to the anon key', `import { createClient } from '@supabase/supabase-js'\nconst sb = createClient('u', process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)\nsb.from('profiles').select('email')`, P('email')],
+  ['a key looked up by a computed name', `import { createClient } from '@supabase/supabase-js'\nconst other = 'NEXT_PUBLIC_SUPABASE_ANON_KEY'\nconst sb = createClient('u', process.env[on ? 'SUPABASE_SERVICE_ROLE_KEY' : other]!)\nsb.from('profiles').select('email')`, ['no-marker profiles email']],
   ['the browser client', `import { createClient } from '@/lib/supabase/client'\nconst sb = createClient()\nsb.from('profiles').select('email')`, P('email')],
   ['a client passed in, with no marker', given(`await db.from('profiles').select('email')`), ['no-marker profiles email']],
   ['a service client built in another file, with no marker', {

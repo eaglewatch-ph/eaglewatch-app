@@ -22,18 +22,17 @@ const STORES = [cs('s1', { kind: 'sa', employeeId: 'me' }), cs('s2', { kind: 'sa
 type Call = { table: string; select: string; filters: unknown[][] }
 
 /** A session client that records each read and answers per table: the rows its filters keep, or an error. */
-function session(tables: Record<string, { rows?: object[]; error?: object }>) {
+function session(tables: Record<string, { rows?: object[]; error?: object; afterRead?: () => void }>) {
   const calls: Call[] = []
   h.client = {
     from(table: string) {
       const call: Call = { table, select: '', filters: [] }
       calls.push(call)
-      // `in`, `is` and `type` are applied, so a read that drops one of them counts rows it should not.
+      // `in` and `is` are applied, so a read that drops one of them answers rows it should not.
       const keeps = (row: Record<string, unknown>) =>
         call.filters.every(([op, col, value]) => {
           if (op === 'in') return (value as unknown[]).includes(row[col as string])
           if (op === 'is') return (row[col as string] ?? null) === value
-          if (op === 'eq' && col === 'type') return row.type === value
           return true
         })
       const query: Record<string, unknown> = {
@@ -41,7 +40,10 @@ function session(tables: Record<string, { rows?: object[]; error?: object }>) {
         range: async () => {
           const t = tables[table] ?? { rows: [] }
           if (t.error) return { data: null, error: t.error, status: 500 }
-          return { data: (t.rows ?? []).filter((r) => keeps(r as Record<string, unknown>)), error: null, status: 200 }
+          // Copies, so a change made after this read does not rewrite what it already answered.
+          const data = (t.rows ?? []).filter((r) => keeps(r as Record<string, unknown>)).map((r) => ({ ...r }))
+          t.afterRead?.()
+          return { data, error: null, status: 200 }
         },
       }
       for (const op of ['in', 'is', 'eq', 'gte', 'lte', 'order', 'limit']) {
@@ -52,7 +54,8 @@ function session(tables: Record<string, { rows?: object[]; error?: object }>) {
   }
   return calls
 }
-const asked = (calls: Call[]) => calls.map((c) => c.filters.find((f) => f[0] === 'in')![2])
+/** The ids of every read that names some. */
+const asked = (calls: Call[]) => calls.flatMap((c) => c.filters.filter((f) => f[0] === 'in').map((f) => f[2]))
 const detRow = (id: string, sp: string | null, det: string | null) => ({
   id, sp: sp ? [{ inspected_at: sp }] : [], det: det ? [{ inspected_at: det }] : [],
 })
@@ -68,10 +71,16 @@ describe('loadStoreFacts', () => {
     const calls = session({
       detachments: { rows: [detRow('s1', '2027-01-01T01:00:00+00:00', null)] },
       stores: { rows: [{ id: 'st1', detachment_id: 's1' }, { id: 'st2', detachment_id: 's2' }] },
-      guard_soundoffs: { rows: [{ id: 'g1', detachment_id: 's1' }] },
+      guard_soundoffs: {
+        rows: [
+          { id: 'g1', detachment_id: 's1' },
+          { id: 'g2', detachment_id: 's2' },
+          { id: 'g3', detachment_id: null, store_id: 'st2', type: 'day_off' },
+        ],
+      },
     })
     const facts = await loadStoreFacts(TERRITORY_CLIENTS.mcdo, { isAdmin: false, ownEmployeeId: 'me' }, STORES, '2027-01-02')
-    expect(asked(calls)).toEqual([['s1'], ['s1'], ['s1'], ['st1']])
+    expect(asked(calls)).toEqual([['s1'], ['s1']])
     expect(facts).toEqual({
       scope: 'own',
       storeIds: ['s1'],
@@ -90,7 +99,7 @@ describe('loadStoreFacts', () => {
       guard_soundoffs: { rows: [{ id: 'g1', detachment_id: 's2' }, { id: 'g2', detachment_id: 's2' }] },
     })
     const facts = await loadStoreFacts(TERRITORY_CLIENTS.planet_sports, admin, STORES, '2027-01-02')
-    expect(asked(calls)).toEqual([['s1', 's2', 's3'], ['s1', 's2', 's3'], ['s1', 's2', 's3']])
+    expect(asked(calls)).toEqual([['s1', 's2', 's3'], ['s1', 's2', 's3']])
     expect(facts.soundoffsToday).toEqual({ ok: true, byStore: { s2: 2 } })
     expect(facts.lastInspection).toEqual({ ok: true, storeIds: ['s1', 's2', 's3'], byStore: {} })
     const [inspections, soundoffs] = calls
@@ -146,20 +155,23 @@ describe('loadStoreFacts', () => {
     const calls = session({ stores: { rows: stores }, guard_soundoffs: { rows } })
     const facts = await loadStoreFacts(TERRITORY_CLIENTS.mcdo, admin, STORES, '2027-01-02')
     expect(facts.soundoffsToday).toEqual({ ok: true, byStore: { s1: 4, s2: 1 } })
-    const noPost = calls.find((c) => c.filters.some((f) => f[0] === 'in' && f[1] === 'store_id'))!
-    expect(noPost.filters).toEqual(
-      expect.arrayContaining([
-        ['is', 'detachment_id', null],
-        ['is', 'deleted_at', null],
-        ['gte', 'submitted_at', '2027-01-01T16:00:00.000Z'],
-        ['lte', 'submitted_at', '2027-01-02T15:59:59.999Z'],
-      ]),
-    )
-    expect(noPost.select).not.toContain('status')
+    // One read of today's filings: a second, filtered one could miss a filing edited between the two.
+    expect(calls.filter((c) => c.table === 'guard_soundoffs')).toHaveLength(1)
 
     // Half a count is not a count.
     session({ stores: { error: { code: '42501', message: 'x' } }, guard_soundoffs: { rows } })
     expect((await loadStoreFacts(TERRITORY_CLIENTS.mcdo, admin, STORES, '2027-01-02')).soundoffsToday).toEqual({ ok: false })
+  })
+
+  // Read as "at a post" and "with no post" in turn, a Day-Off given its post in between is in neither, and the store loses it.
+  it('counts a Day-Off that gains its post while the facts are being read', async () => {
+    const filing = { id: 'g1', detachment_id: null as string | null, store_id: 'st1', type: 'day_off' }
+    session({
+      stores: { rows: [{ id: 'st1', detachment_id: 's1' }] },
+      guard_soundoffs: { rows: [filing], afterRead: () => (filing.detachment_id = 's1') },
+    })
+    const facts = await loadStoreFacts(TERRITORY_CLIENTS.mcdo, admin, STORES, '2027-01-02')
+    expect(facts.soundoffsToday).toEqual({ ok: true, byStore: { s1: 1 } })
   })
 
   it('a failed inspection read is not "never", and leaves the sound-offs working', async () => {

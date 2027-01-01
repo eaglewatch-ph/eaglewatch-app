@@ -5,6 +5,7 @@
 // plain SA only their own. An SA therefore gets facts for their own stores only, and nothing is sent for other stores
 // (h23), or another SA's inspections would read as "never".
 import 'server-only'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
@@ -51,32 +52,37 @@ async function readLastInspections(supabase: any, key: TerritoryClientKey, ids: 
   return { answered: new Set(rows.map((r) => r.id)), byStore }
 }
 
+type Filing = { id: string; type: string; detachment_id: string | null; store_id: string | null }
+
 /**
- * Today's sound-offs per detachment: the ones filed at its post, and the Day-Offs filed with no post, which carry only the
- * guard's home store (`stores.id`, not a detachment id: migration 20270112100400).
+ * Today's sound-offs per asked detachment: the ones filed at its post, and the Day-Offs filed with no post, which carry only
+ * the guard's home store (`stores.id`, not a detachment id: migration 20270112100400). The filings are read with no post or
+ * store filter and placed here, so one given a post while the page loads is not lost between two filtered reads.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as above
 async function readSoundoffsToday(supabase: any, ids: string[], today: string): Promise<Record<string, number>> {
   const { gteUtc, lteUtc } = phtDayBoundsUtc(today)
-  const todays = (columns: string) =>
-    supabase.from('guard_soundoffs').select(columns).is('deleted_at', null).gte('submitted_at', gteUtc).lte('submitted_at', lteUtc)
-  const [posted, homeStores] = await Promise.all([
-    selectAllInChunks<{ id: string; detachment_id: string }>(ids, (chunk) => todays('id, detachment_id').in('detachment_id', chunk)),
+  const [filings, homeStores] = await Promise.all([
+    fetchAllRows<Filing>(() =>
+      supabase
+        .from('guard_soundoffs')
+        .select('id, type, detachment_id, store_id')
+        .is('deleted_at', null)
+        .gte('submitted_at', gteUtc)
+        .lte('submitted_at', lteUtc),
+    ),
     selectAllInChunks<{ id: string; detachment_id: string }>(ids, (chunk) =>
       supabase.from('stores').select('id, detachment_id').in('detachment_id', chunk),
     ),
   ])
   const siteOfStore = new Map(homeStores.map((s) => [s.id, s.detachment_id]))
-  const noPost = await selectAllInChunks<{ id: string; store_id: string }>([...siteOfStore.keys()], (chunk) =>
-    todays('id, store_id').eq('type', 'day_off').is('detachment_id', null).in('store_id', chunk),
-  )
-  // Keyed by filing: one given a post between the two reads is still counted once.
-  const siteOfFiling = new Map([
-    ...noPost.map((r) => [r.id, siteOfStore.get(r.store_id)!] as const),
-    ...posted.map((r) => [r.id, r.detachment_id] as const),
-  ])
+  const asked = new Set(ids)
   const byStore: Record<string, number> = {}
-  for (const site of siteOfFiling.values()) byStore[site] = (byStore[site] ?? 0) + 1
+  for (const f of filings) {
+    const site = f.detachment_id ?? (f.type === 'day_off' && f.store_id ? siteOfStore.get(f.store_id) : undefined)
+    // The read is not narrowed to the asked stores, so this is what keeps other stores out of an SA's payload.
+    if (site && asked.has(site)) byStore[site] = (byStore[site] ?? 0) + 1
+  }
   return byStore
 }
 

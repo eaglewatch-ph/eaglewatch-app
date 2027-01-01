@@ -6,6 +6,7 @@ import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
+import { redirect } from 'next/navigation'
 import { tokenizeDetachmentSearch } from '@/lib/detachment-search-tokens'
 import { readPinnedDetachmentIds } from '@/lib/dashboard/actions/my-sites'
 import { buildActiveFilters, parseDetachmentFilterFromParams, type DetachmentFilter } from '@/lib/detachments/filter'
@@ -129,14 +130,15 @@ function sortRowsBy(rows: RawRow[], sort: SortState): RawRow[] {
 }
 
 export default async function DetachmentsContent({ params }: { params: SearchParams }) {
-  // The RBAC snapshot costs a couple of hundred ms and NOTHING in the data load
-  // depends on it — every value it feeds is a render-time prop. So start it here
-  // and await it at the bottom, overlapping it with the queries instead of
-  // stalling them behind it. (requireAdmin() already gated the route above.)
+  // The RBAC snapshot costs a couple of hundred ms. So start it here and await it
+  // with the first reads (client list, groups, requirements), overlapping it with
+  // them instead of stalling them behind it. The Clients section check that follows
+  // those reads uses it. (requireAdmin() in page.tsx already gated the route.)
   const accessP = getAdminAccess()
   const supabase = await createClient()
   // Site and company contact details (the list columns, completeness and the contact presets) are read by the server:
-  // requireAdmin() in page.tsx, this component's only caller, gates the route.
+  // requireAdmin() in page.tsx (this component's only caller) gates the route, and the Clients section check below runs
+  // before the first of those reads.
   const contactsDb = createAdminClient()
 
   // Suggested main / sub groupings (the card above the table): started here so it overlaps the main query, and only for
@@ -181,7 +183,8 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
   // The later `await` still throws normally.
   facetsAndTotalP.catch(() => {})
   // Paged + error-checked (see list-loader.ts): a failed read propagates to the error boundary.
-  const [clientList, clientGroups, clientReqs] = await Promise.all([loadClientListForSearch(supabase), loadClientGroupsForFilter(supabase), loadClientRequirements(supabase)])
+  const [clientList, clientGroups, clientReqs, access] = await Promise.all([loadClientListForSearch(supabase), loadClientGroupsForFilter(supabase), loadClientRequirements(supabase), accessP])
+  if (!canViewSection(access, 'clients')) redirect('/dashboard')
   const clientNames: Record<string, string> = {}
   for (const c of clientList) clientNames[c.id] = c.name
   const groupNames: Record<string, string> = {}
@@ -355,7 +358,6 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
   }
 
   const grouping = await groupingP
-  const access = await accessP
   const canEdit = canEditSection(access, 'clients')
   // Roster Builder lives under the deployment section — gate the map's roster
   // affordances (per-pin "Staff this site" link + the critically-short worklist)

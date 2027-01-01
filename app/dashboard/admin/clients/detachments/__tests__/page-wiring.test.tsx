@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
     tableRows: {} as Record<string, unknown[]>,
     loadRows: vi.fn(), loadIdof: vi.fn(), loadFacets: vi.fn(),
     resolvePreset: vi.fn(),
-    loadGrouping: vi.fn(), canEditClients: true,
+    loadGrouping: vi.fn(), canEditClients: true, canViewClients: true,
   }
 })
 
@@ -28,7 +28,8 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => mocks.
 // A different object from the login's client: the list rows and the preset step are given this one.
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => mocks.serverDb) }))
 vi.mock('@/lib/admin-rbac/access', () => ({
-  getAdminAccess: vi.fn(async () => ({})), canEditSection: () => mocks.canEditClients, canViewSection: () => true,
+  getAdminAccess: vi.fn(async () => ({})), canEditSection: () => mocks.canEditClients,
+  canViewSection: (_access: unknown, section: string) => section !== 'clients' || mocks.canViewClients,
 }))
 vi.mock('@/lib/dashboard/actions/my-sites', () => ({ readPinnedDetachmentIds: vi.fn(async () => []) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-08' }))
@@ -64,6 +65,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.clientsError = null
   mocks.canEditClients = true
+  mocks.canViewClients = true
   mocks.loadGrouping.mockResolvedValue({ pairs: [], dismissed: [] })
   mocks.clientRanges = []
   mocks.tableRows = {}
@@ -241,6 +243,17 @@ describe('the clients list (search expansion, filter options)', () => {
     mocks.clientsError = { message: 'clients down' }
     await expect(DetachmentsContent({ params: { q: 'zeta' } })).rejects.toThrow(/Could not read the client list: clients down/)
     expect(mocks.loadRows).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Clients section view check', () => {
+  it('redirects an admin without the section and never asks the server client for a row', async () => {
+    mocks.canViewClients = false
+    mocks.canEditClients = false
+    await expect(DetachmentsContent({ params: { preset: 'understaffed' } }))
+      .rejects.toMatchObject({ digest: expect.stringContaining(';/dashboard;') })
+    expect(mocks.loadRows).not.toHaveBeenCalled()
+    expect(mocks.resolvePreset).not.toHaveBeenCalled()
   })
 })
 

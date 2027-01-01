@@ -3,6 +3,7 @@ import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin } from '@/lib/auth'
+import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { REMEDIATION_FIELDS, type RemediationFieldKey } from '@/lib/detachments/remediation'
 import { loadDetachmentRemediation } from '@/lib/detachments/remediation-loader'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
@@ -23,6 +24,7 @@ export default async function Page({
   searchParams: Promise<{ tab?: string; surface?: string }>
 }) {
   await requireAdmin()
+  await requireAdminSection('clients')
   const { tab, surface } = await searchParams
   const initialTab: RemediationFieldKey | undefined =
     tab && TAB_KEYS.includes(tab) ? (tab as RemediationFieldKey) : undefined

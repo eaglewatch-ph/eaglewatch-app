@@ -146,6 +146,27 @@ describe('the officer lines of one order', () => {
     await waitFor(() => expect(mocks.signatures).toHaveBeenLastCalledWith({ orderId: 'o1', version: 2, slots: [{ slotNo: 1, signedOn: null }] }))
   })
 
+  // The dropped date would be live again once the line is back where its edit began, and Save would send it too.
+  it('keeps an overtaken edit dropped when the line goes back to where the edit began', async () => {
+    mocks.signatures.mockResolvedValue({ ok: true, data: { state: 'waiting', version: 4 } })
+    const lines = (version: number, first: string | null) => (
+      <OfficerTicks orderId="o1" version={version} today="2026-12-30" canEdit
+        slots={[first, null].map((signedOn, i) => ({ slotNo: i + 1, roleLabel: `Officer ${i + 1}`, name: 'Sample', title: null, signedOn }))} />
+    )
+    const page = render(lines(1, null))
+    fireEvent.click(tick())
+    page.rerender(lines(2, '2026-12-21'))
+    expect(screen.getByRole('alert').textContent).toContain('Changed by someone else')
+    page.rerender(lines(3, null))
+
+    expect(tick().checked).toBe(false)
+    expect(screen.getByRole('alert').textContent).toContain('Changed by someone else')
+    fireEvent.click(screen.getByLabelText('Signed, Officer 2, Sample'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save signatures' }))
+    await waitFor(() => expect(mocks.signatures).toHaveBeenLastCalledWith({ orderId: 'o1', version: 3, slots: [{ slotNo: 2, signedOn: '2026-12-30' }] }))
+    await waitFor(() => expect(screen.queryByText(/Changed by someone else/)).toBeNull())
+  })
+
   // A date another administrator took off again would come back as a pending edit and be saved.
   it('does not bring back an edit the line already held', () => {
     const page = render(oneLine(1, null))

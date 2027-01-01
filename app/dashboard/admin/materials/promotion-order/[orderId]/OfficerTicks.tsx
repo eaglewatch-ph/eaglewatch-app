@@ -26,6 +26,8 @@ export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props)
   const { write, pending, error } = useRecordWrite()
   /** Only the lines touched since the last save; `base` is what the line held when its edit began. */
   const [edits, setEdits] = useState<Record<number, { ticked: boolean; date: string; base: string | null }>>({})
+  /** Lines saved as something else while being edited, by slot number. */
+  const [overtaken, setOvertaken] = useState<number[]>([])
   /** What the last save answered, shown until the page has it too. */
   const [saved, setSaved] = useState<{ version: number; dates: Record<number, string | null> } | null>(null)
   const answered = saved && saved.version > version ? saved : null
@@ -33,21 +35,24 @@ export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props)
   const rows = slots.map((slot) => {
     const kept = answered ? answered.dates[slot.slotNo] : slot.signedOn
     const edit = edits[slot.slotNo]
-    // The line was saved since the edit began: the edit does not count. Saved as the edit had it, the edit is done;
-    // saved as something else, the line says so.
+    // The line was saved since the edit began: the edit does not count.
     const moved = !!edit && kept !== edit.base
-    const done = moved && kept === (edit.ticked ? edit.date : null)
     const live = moved ? undefined : edit
     const { ticked, date } = live ?? { ticked: kept !== null, date: kept ?? '' }
     const value = ticked ? date : null
     return {
-      slot, kept, base: live ? live.base : kept, done, overtaken: moved && !done, ticked, date, value,
+      slot, kept, base: live ? live.base : kept, ticked, date, value, moved,
+      overtaken: moved && kept !== (edit.ticked ? edit.date : null),
       changed: value !== kept, bad: ticked && (!date || date > today),
     }
   })
-  // A done edit is dropped, so that a later change of the line cannot bring it back.
-  const done = rows.filter((r) => r.done).map((r) => String(r.slot.slotNo))
-  if (done.length > 0) setEdits((e) => Object.fromEntries(Object.entries(e).filter(([slotNo]) => !done.includes(slotNo))))
+  // Such an edit is dropped, so that a later change of the line cannot bring it back. Unless the line was saved as
+  // the edit had it, the line says so.
+  const dropped = rows.filter((r) => r.moved).map((r) => String(r.slot.slotNo))
+  if (dropped.length > 0) {
+    setEdits((e) => Object.fromEntries(Object.entries(e).filter(([slotNo]) => !dropped.includes(slotNo))))
+    setOvertaken((o) => [...o, ...rows.filter((r) => r.overtaken).map((r) => r.slot.slotNo)])
+  }
   const changed = rows.filter((r) => r.changed)
   const bad = changed.some((r) => r.bad)
 
@@ -59,6 +64,7 @@ export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props)
       (result) => {
         setSaved({ version: result.data.version, dates: Object.fromEntries(rows.map((r) => [r.slot.slotNo, r.value])) })
         setEdits({})
+        setOvertaken([])
       },
     )
   }
@@ -66,15 +72,18 @@ export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props)
   return (
     <div className="space-y-3">
       <ul className="space-y-2">
-        {rows.map(({ slot, kept, base, overtaken, ticked, date }) => {
+        {rows.map(({ slot, kept, base, ticked, date }) => {
           const who = slot.name.trim() || 'No name'
-          const set = (next: { ticked: boolean; date: string }) => setEdits((e) => ({ ...e, [slot.slotNo]: { ...next, base } }))
+          const set = (next: { ticked: boolean; date: string }) => {
+            setEdits((e) => ({ ...e, [slot.slotNo]: { ...next, base } }))
+            setOvertaken((o) => o.filter((slotNo) => slotNo !== slot.slotNo))
+          }
           return (
             <li key={slot.slotNo} className="flex flex-col gap-2 rounded-md border p-3 md:flex-row md:items-center md:justify-between">
               <div className="min-w-0 break-words text-sm">
                 <p className="font-semibold">{slot.roleLabel}</p>
                 <p className="text-muted-foreground">{slot.title ? `${who}, ${slot.title}` : who}</p>
-                {canEdit && overtaken && <p role="alert" className="text-warning-fg">Changed by someone else meanwhile. Check this line.</p>}
+                {canEdit && overtaken.includes(slot.slotNo) && <p role="alert" className="text-warning-fg">Changed by someone else meanwhile. Check this line.</p>}
               </div>
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-3">

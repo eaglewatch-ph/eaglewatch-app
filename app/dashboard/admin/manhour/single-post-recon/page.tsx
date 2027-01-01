@@ -1,4 +1,5 @@
 // app/dashboard/admin/manhour/single-post-recon/page.tsx
+import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { snapHalfMonthRange, addDays } from '@/lib/dmc-period'
 import { fetchSinglePostReconData } from '@/lib/manhour/single-post-recon-query'
@@ -18,6 +19,8 @@ export default async function SinglePostReconPage({
 }: {
   searchParams: Promise<{ d?: string }>
 }) {
+  // Before any read: this page reads with full rights, and the folder layout may not run again on a client navigation.
+  await requireAdminSection('manhour')
   const sp = await searchParams
   const todayIso = getRequestTodayPHT()
   const anchor = sp.d ?? todayIso

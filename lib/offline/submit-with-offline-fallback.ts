@@ -38,9 +38,10 @@ export interface SubmitWithOfflineFallbackOpts {
   online: () => Promise<void | { saved: true }>
   /** Builds the queue payload from the form's current state (text + doneUrls + pendingPhotos blobs). */
   buildQueueItem: () => BuiltItem
-  /** Writes a waiting autosave to the draft now. Called with `true` at Submit, before the drafts are copied (another tab's draft is
-   *  left in place), and plain just before and after the report is stored, so an edit typed meanwhile stays as the draft. A form that
-   *  locks its fields while saving flushes itself with `true`, before the lock. */
+  /** Writes a waiting autosave to the draft now. Always called with `true`, which leaves another tab's draft in place (see
+   *  writeDraft): at Submit, before the drafts are copied, and just before and after the report is stored, so an edit typed
+   *  meanwhile stays as the draft while the slot is still this page's. A form that locks its fields while saving flushes itself
+   *  with `true`, before the lock. */
   flushDraft?: (atSubmit?: boolean) => void
   /** EagerUploader still uploading — block submit while online. */
   hasPendingUpload: boolean
@@ -71,14 +72,14 @@ async function enqueueFrom(opts: SubmitWithOfflineFallbackOpts, atSubmit: Record
   const draftCopy = Object.fromEntries(
     Object.entries(atSubmit).filter(([key]) => exact.includes(key) || prefixes.some((p) => key.startsWith(p))),
   )
-  opts.flushDraft?.() // an edit made since Submit is not in this report: written to the draft, it differs from the copy
+  opts.flushDraft?.(true) // an edit made since Submit is not in this report: written to the draft, it differs from the copy
   await enqueue({
     ...built,
     draftCopy,
     id: crypto.randomUUID(),
     clientSubmissionId: opts.clientSubmissionId,
   })
-  opts.flushDraft?.() // typed while the row was being stored: the queued screen drops an autosave still waiting
+  opts.flushDraft?.(true) // typed while the row was being stored: the queued screen drops an autosave still waiting
   showQueuedToast()
 }
 

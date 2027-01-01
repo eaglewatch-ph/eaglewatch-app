@@ -193,6 +193,34 @@ describe('submitWithOfflineFallback', () => {
     expect(window.localStorage.getItem(main)).toContain('other tab')
   })
 
+  // #776: the fields stay editable after Submit, and another tab may save to the shared slot meanwhile. The flushes around
+  // storing the report keep this tab's edit only while the slot is still this page's.
+  it.each([
+    ['another tab saves while the report is being stored', false, true, 'other tab'],
+    ['another tab saves while the dropped send is pending', true, true, 'other tab'],
+    ['no other tab saves', false, false, 'typed since'],
+  ])('an edit waiting after Submit, %s', async (_label, onLine, otherTab, kept) => {
+    setOnLine(onLine)
+    const main = draftKey('guard-uir', 'u1')
+    let waiting: string | null = 'at submit'
+    const flushDraft = (atSubmit?: boolean) => {
+      if (waiting !== null) writeDraft(main, { who_text: waiting }, Date.now(), atSubmit)
+      waiting = null
+    }
+    const meanwhile = () => {
+      waiting = 'typed since'
+      if (otherTab) window.localStorage.setItem(main, JSON.stringify({ v: 1, savedAt: Date.now(), data: { who_text: 'other tab' } }))
+    }
+    const queued = submitWithOfflineFallback({
+      formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', buildQueueItem: buildItem, flushDraft,
+      online: async () => { meanwhile(); throw new TypeError('Failed to fetch') },
+      hasPendingUpload: false, hasUploadError: false,
+    })
+    if (!onLine) meanwhile()
+    expect(await queued).toEqual({ queued: true })
+    expect(window.localStorage.getItem(main)).toContain(kept)
+  })
+
   it('offline ignores hasUploadError (an offline photo "errors" — stash its blob anyway)', async () => {
     setOnLine(false)
     const online = vi.fn()

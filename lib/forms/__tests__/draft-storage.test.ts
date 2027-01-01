@@ -113,6 +113,16 @@ describe('storage failure safety', () => {
     expect(() => writeDraft('k', { a: 'b' }, Date.now())).not.toThrow()
   })
 
+  // #776: "could not read" is not "no draft". The slot may hold another tab's, so the write at Submit stays out.
+  it('writeDraft at Submit leaves the stored draft when the comparison read throws once', () => {
+    localStorage.setItem('k', JSON.stringify({ v: 1, savedAt: Date.now(), data: { a: 'other tab' } }))
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new Error('SecurityError')
+    })
+    expect(writeDraft('k', { a: 'this tab' }, Date.now(), true)).toBe(false)
+    expect(localStorage.getItem('k')).toContain('other tab')
+  })
+
   it('readDraft returns null when getItem throws', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError')

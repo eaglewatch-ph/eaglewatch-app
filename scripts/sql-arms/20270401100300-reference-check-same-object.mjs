@@ -177,8 +177,9 @@ const pairwise = mutate('m.link = ANY (v_olds)', '(SELECT bool_or(public.media_l
 // ---- speed, against the body it replaces ------------------------------------------------------------------------------------------
 // Both bodies run on the same server, in turns, and the fastest of four rounds counts: a slow machine slows both, a slower body only one.
 // (The earlier spec's fixed 2 ms per row measured the machine: 0.6 ms on one, 2.2 ms on another, for the same code.)
+// The too-slow control only has to cross the ratio, so it runs fewer rounds and updates fewer rows, to stay far under the session limit.
 const MAX_RATIO = 3
-const speed = `
+const speed = (rounds, rows) => `
 ${OLD_FN}
 CREATE TABLE public.zz_speed_old (id integer PRIMARY KEY, v text, vs text[]);
 CREATE TABLE public.zz_speed_new (id integer PRIMARY KEY, v text, vs text[]);
@@ -196,17 +197,17 @@ DECLARE
   ins_ratio numeric;
   upd_ratio numeric;
 BEGIN
-  FOR r IN 0..4 LOOP   -- round 0 warms both bodies up and is not counted
+  FOR r IN 0..${rounds} LOOP   -- round 0 warms both bodies up and is not counted
     FOREACH t IN ARRAY ARRAY['zz_speed_old', 'zz_speed_new'] LOOP
       t0 := clock_timestamp();
       EXECUTE format('INSERT INTO public.%I (id, v) SELECT g, $1 || g FROM generate_series(1, 2000) g', t) USING ${q(`${HOST}speed/`)} || r || '-';
       ms := extract(epoch FROM clock_timestamp() - t0) * 1000;
       IF r > 0 THEN ins := ins || jsonb_build_object(t, least(ms, (ins ->> t)::numeric)); END IF;
       EXECUTE format('ALTER TABLE public.%I DISABLE TRIGGER USER', t);
-      EXECUTE format('UPDATE public.%I SET vs = (SELECT array_agg($1 || id || ''-a'' || e) FROM generate_series(1, 10) e) WHERE id <= 500', t) USING ${q(`${HOST}speed/`)} || r || '-';
+      EXECUTE format('UPDATE public.%I SET vs = (SELECT array_agg($1 || id || ''-a'' || e) FROM generate_series(1, 10) e) WHERE id <= ${rows}', t) USING ${q(`${HOST}speed/`)} || r || '-';
       EXECUTE format('ALTER TABLE public.%I ENABLE TRIGGER USER', t);
       t0 := clock_timestamp();
-      EXECUTE format('UPDATE public.%I SET vs = (SELECT array_agg($1 || id || ''-b'' || e) FROM generate_series(1, 10) e) WHERE id <= 500', t) USING ${q(`${HOST}speed/`)} || r || '-';
+      EXECUTE format('UPDATE public.%I SET vs = (SELECT array_agg($1 || id || ''-b'' || e) FROM generate_series(1, 10) e) WHERE id <= ${rows}', t) USING ${q(`${HOST}speed/`)} || r || '-';
       ms := extract(epoch FROM clock_timestamp() - t0) * 1000;
       IF r > 0 THEN upd := upd || jsonb_build_object(t, least(ms, (upd ->> t)::numeric)); END IF;
       EXECUTE format('TRUNCATE public.%I', t);
@@ -214,7 +215,7 @@ BEGIN
   END LOOP;
   ins_ratio := round((ins ->> 'zz_speed_new')::numeric / (ins ->> 'zz_speed_old')::numeric, 2);
   upd_ratio := round((upd ->> 'zz_speed_new')::numeric / (upd ->> 'zz_speed_old')::numeric, 2);
-  RAISE NOTICE 'SPEED old and new body, ms: 2000 inserts %, 500 updates of a 10-link array %; ratios % and %', ins, upd, ins_ratio, upd_ratio;
+  RAISE NOTICE 'SPEED old and new body, ms: 2000 inserts %, ${rows} updates of a 10-link array %; ratios % and %', ins, upd, ins_ratio, upd_ratio;
   IF ins_ratio IS NULL OR upd_ratio IS NULL OR ins_ratio >= ${MAX_RATIO} OR upd_ratio >= ${MAX_RATIO} THEN
     RAISE EXCEPTION 'speed: the new body takes ${MAX_RATIO} times as long as the old one or more (insert %, array update %)', ins_ratio, upd_ratio;
   END IF;
@@ -238,8 +239,8 @@ export default {
     { name: 'same object: sound-off markers are untouched, and retention date and reason survive convert and restore', check: markerChecks, expect: 'pass' },
     { name: 'same object: a row of a refusing table with a ledger row converts and restores', check: documentChecks, expect: 'pass' },
     { name: 'differential: over the shared fixture the new body differs only for the same object or a retired alternate name', check: differential, expect: 'pass' },
-    { name: `speed: the new body takes less than ${MAX_RATIO} times as long as the old one, for an insert and for a 10-link array update`, setup: 'SET client_min_messages = warning;', check: speed, expect: 'pass' },
-    { name: 'CONTROL a body that reads every old link again, five times, for each new one is too slow', payload: pairwise, setup: 'SET client_min_messages = warning;', check: speed, expectError: 'speed: the new body takes' },
+    { name: `speed: the new body takes less than ${MAX_RATIO} times as long as the old one, for an insert and for a 10-link array update`, setup: 'SET client_min_messages = warning;', check: speed(4, 500), expect: 'pass' },
+    { name: 'CONTROL a body that reads every old link again, five times, for each new one is too slow', payload: pairwise, setup: 'SET client_min_messages = warning;', check: speed(2, 50), expectError: 'speed: the new body takes' },
     { name: 're-apply is a no-op: the guard accepts this file own body', payload: `${NEW}\n${MIG}`, check: upsertChecks, expect: 'pass' },
     { name: 'predecessor guard: a changed function makes the migration raise and change nothing', payload: `${PRED}\nCREATE OR REPLACE FUNCTION public.enforce_storage_ref_not_retired() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $f$ BEGIN RETURN NEW; END $f$;\n${MIG}`, check: '', expectError: 'guard_reference_same_object: enforce_storage_ref_not_retired is not the body' },
     { name: 'CONTROL without the same-object shortcut a restore stamps an intact row', payload: noShortcut, check: markerChecks, expectError: 'same object: ' },

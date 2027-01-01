@@ -40,6 +40,7 @@ import DetachmentForm, { FORM_ID } from '../DetachmentForm'
 import { changedRequirementUnits, type RequirementValues } from '@/lib/client-requirements/fields'
 import { readOpenedRequirements, readRequirementValues } from '@/lib/client-requirements/parse'
 import type { DetachmentFormState } from '@/lib/detachments/lifecycle-form'
+import { OPENED_VALUES_FIELD } from '@/lib/detachments/opened-values'
 
 const NO_PERMS = { canAdd: false, canManage: false }
 function renderForm(over: Partial<React.ComponentProps<typeof DetachmentForm>> = {}) {
@@ -289,6 +290,50 @@ const byClient: Record<string, RequirementValues> = {
 const answerByClient = () => loadDefaults.mockImplementation(async (id: string) => ({ ok: true, values: byClient[id] }))
 const group = (name: string) => screen.getByRole('group', { name: `${name} requirement` })
 const input = (container: HTMLElement, name: string) => container.querySelector(`input[name="${name}"]:not([type="hidden"])`) as HTMLInputElement
+
+// Kept above the client-requirements tests: one of them leaves an action unanswered, which holds back every later transition.
+describe('DetachmentForm — what the form opened with (#675)', () => {
+  const opened = (fd: FormData) => JSON.parse(String(fd.get(OPENED_VALUES_FIELD))) as Record<string, string>
+  const input = (c: HTMLElement, name: string) => c.querySelector(`[name="${name}"]`) as HTMLInputElement
+  const stored = { id: 'det-1', client_id: 'globe', name: 'Site A', remarks: 'first', address_2: null }
+  const clients = [{ id: 'globe', name: 'Globe Telecom' }, { id: 'acme', name: 'Acme Test Co' }]
+
+  // Failure caught: the opened-with value not moving after a save, so changing a field back reads as untouched and is lost.
+  it('after a save, a change back to the first value is still sent as a change; untouched fields stay unchanged', async () => {
+    const posted: FormData[] = []
+    const action = vi.fn(async (_: DetachmentFormState, fd: FormData): Promise<DetachmentFormState> => {
+      posted.push(fd)
+      return posted.length === 1 ? { ok: true, saved: ['remarks'] } : { error: 'nothing was saved' }
+    })
+    const { form, container } = renderForm({ action, clients, defaultValues: stored as never })
+    fireEvent.change(input(container, 'remarks'), { target: { value: 'second' } })
+    await act(async () => { fireEvent.submit(form) })
+    fireEvent.change(input(container, 'remarks'), { target: { value: 'first' } })
+    await act(async () => { fireEvent.submit(form) })
+    await act(async () => { fireEvent.submit(form) })
+    expect(opened(posted[0]).remarks).toBe('first')
+    expect([opened(posted[1]).remarks, posted[1].get('remarks')]).toEqual(['second', 'first'])
+    // A response that names nothing saved leaves the baseline where it was.
+    expect(opened(posted[2]).remarks).toBe('second')
+    expect([opened(posted[2]).name, posted[2].get('name')]).toEqual(['Site A', 'Site A'])
+  })
+
+  // Failure caught: the page re-rendering with someone else's newer row under the open form, and a control and its
+  // opened-with value parting ways (an untouched field then posts as a change).
+  it('when the page brings a newer row, every untouched field still matches what it is compared with', () => {
+    const props = { action: vi.fn(async () => ({})), clients, batches: [], cityOptions: [], cityPerms: NO_PERMS,
+      cityDegraded: false, uniformTypeOptions: [], uniformTypePerms: NO_PERMS, uniformTypeDegraded: false, userId: 'user-1' }
+    const newer = { ...stored, client_id: 'acme', address_2: 'Added by someone else', parent_detachment_id: 'main-1', contact_number: '09000000002' }
+    const { container, rerender } = render(<DetachmentForm {...props} defaultValues={stored as never} />)
+    rerender(<DetachmentForm {...props} defaultValues={newer as never} />)
+    const fd = new FormData(container.querySelector(`form#${FORM_ID}`) as HTMLFormElement)
+    for (const field of ['client_id', 'parent_detachment_id', 'address_2', 'contact_number', 'remarks']) {
+      expect([field, fd.get(field)]).toEqual([field, opened(fd)[field]])
+    }
+    // Company and "Part of" show the new row, so they are compared with it.
+    expect([fd.get('client_id'), fd.get('parent_detachment_id')]).toEqual(['acme', 'main-1'])
+  })
+})
 
 describe('DetachmentForm — client requirements tab', () => {
   // Failure caught: a follower saved with a copy of the client's value, so a later change of the client's default no longer reaches it.

@@ -29,6 +29,7 @@ import type { DetachmentFormState } from '@/lib/detachments/lifecycle-form'
 import { RadioRow, REOPEN_MISTAKE_LABEL, REOPEN_REOPENED_LABEL } from './reopen-radio'
 import ClientRequirementsFields, { useRequirementDefaults, useRequirementDraft } from './ClientRequirementsFields'
 import { OPENED_FIELD } from '@/lib/client-requirements/parse'
+import { OPENED_VALUES_FIELD, movedFormValues, openedFormValues, submittedFormValues, type FormValues } from '@/lib/detachments/opened-values'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { MCDO_CLIENT_ID } from '@/lib/mcdo-stores/constants'
 import { CLASSIFICATION_LABELS, type ReconClassification } from '@/app/dashboard/reports/securityassistant/mcdonalds/stores/reconcile/types'
@@ -307,6 +308,21 @@ export default function DetachmentForm({
   const isEditing = !!dv.id
   // A store created without a batch (the IDOF import stub) may stay batchless on edit; the server grandfathers it.
   const batchRequired = !isEditing || !!dv.batch_id
+  // What the controls mounted with. An edit form keeps showing it when the page re-renders with a newer row, so an untouched
+  // field posts what it opened with and stays unwritten. Company and "Part of" do follow the row, and what they are compared
+  // with follows them (their effects below).
+  const [mounted] = useState(() => ({ row: dv, screening: detachmentScreening ?? null }))
+  const shown = isEditing ? mounted.row : dv
+  // What the server compares this post with (hidden input): it moves per field, with each save that committed that field.
+  const [openedValues, setOpenedValues] = useState(
+    () => openedFormValues(dv as Record<string, unknown>, detachmentScreening ?? null),
+  )
+  const sentValues = useRef<FormValues>({})
+  // Declared before the Company and "Part of" effects: in one commit, the row's value wins over the sent one.
+  useEffect(() => {
+    const columns = state.saved
+    if (columns) setOpenedValues((o) => movedFormValues(o, sentValues.current, columns))
+  }, [state.saved])
   // What the database held when this form last heard from it (edit only): the page's values, then the committed
   // status/dates from every action response that carries them. Posted as hidden inputs so the server can tell a
   // stale tab from a real change. A later response WITHOUT `lifecycle` must not reset it — useActionState replaces
@@ -347,6 +363,7 @@ export default function DetachmentForm({
   useEffect(() => {
     const next = dv.client_id ?? ''
     setClientId(next)
+    setOpenedValues((o) => ({ ...o, client_id: next }))
     if (!isEditing && !statusTouched) {
       setStatus(dominantSet.has(next) ? 'single_post' : 'operational')
     }
@@ -381,8 +398,11 @@ export default function DetachmentForm({
   // LOCK the picker but keep submitting the STORED parent (clearing it would make an area-only edit of an existing sub silently
   // unlink it). The integrity trigger refuses an area change for a linked sub with its own copy.
   const areaChanged = isEditing && area !== (dv.area ?? 'NCR')
+  // The picker remounts on each of these and shows the row's parent again.
   useEffect(() => {
-    setParentId(dv.parent_detachment_id ?? '')
+    const next = dv.parent_detachment_id ?? ''
+    setParentId(next)
+    setOpenedValues((o) => ({ ...o, parent_detachment_id: next }))
   }, [companyChanged, areaChanged, dv.parent_detachment_id])
   const partOfOpts = useMemo(
     () => ({ clientId: clientId || undefined, area: area || undefined, excludeIds: dv.id ? [dv.id] : [], onlyTopLevel: true, notMainOffice: true, activeOnly: true }),
@@ -458,6 +478,7 @@ export default function DetachmentForm({
     const fd = new FormData(e.currentTarget)
     submittedRev.current = editRev.current
     requirements.markSent(fd)
+    sentValues.current = submittedFormValues(fd)
     startTransition(() => { formAction(fd) })
   }
 
@@ -471,6 +492,7 @@ export default function DetachmentForm({
             <input type="hidden" name="initial_start_date" value={base.startDate ?? ''} />
             <input type="hidden" name="initial_end_date" value={base.endDate ?? ''} />
             <input type="hidden" name={OPENED_FIELD} value={JSON.stringify(requirements.opened)} />
+            <input type="hidden" name={OPENED_VALUES_FIELD} value={JSON.stringify(openedValues)} />
           </>
         )}
         <TabNav activeTab={activeTab} onChange={selectTab} sticky
@@ -483,7 +505,7 @@ export default function DetachmentForm({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Detachment ID</label>
-                <input type="text" name="detachment_id" defaultValue={dv.detachment_id ?? ''}
+                <input type="text" name="detachment_id" defaultValue={shown.detachment_id ?? ''}
                   placeholder="e.g. 1, 2, 3"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500')} />
               </div>
@@ -567,7 +589,7 @@ export default function DetachmentForm({
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Name <span className="text-red-500">*</span>
                 </label>
-                <input type="text" name="name" required defaultValue={dv.name ?? ''}
+                <input type="text" name="name" required defaultValue={shown.name ?? ''}
                   onChange={(e) => setNameValue(e.target.value)}
                   aria-describedby={similar.length > 0 ? 'similar-detachments' : undefined}
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
@@ -621,7 +643,7 @@ export default function DetachmentForm({
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
-                <input type="date" name="start_date" defaultValue={dv.start_date ?? ''}
+                <input type="date" name="start_date" defaultValue={shown.start_date ?? ''}
                   onChange={(e) => setBasicStartDate(e.target.value)}
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
               </div>
@@ -653,13 +675,13 @@ export default function DetachmentForm({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Address 1</label>
-                <input type="text" name="address_1" defaultValue={dv.address_1 ?? ''}
+                <input type="text" name="address_1" defaultValue={shown.address_1 ?? ''}
                   placeholder="Street / Building / Unit"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Address 2</label>
-                <input type="text" name="address_2" defaultValue={dv.address_2 ?? ''}
+                <input type="text" name="address_2" defaultValue={shown.address_2 ?? ''}
                   placeholder="Barangay / Subdivision"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
               </div>
@@ -698,7 +720,7 @@ export default function DetachmentForm({
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Contact Number</label>
-                <input type="tel" name="contact_number" defaultValue={dv.contact_number ?? ''}
+                <input type="tel" name="contact_number" defaultValue={shown.contact_number ?? ''}
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                   onBlur={(e) => setContactErr(e.target.value && !isValidPhPhone(e.target.value)
                     ? 'Looks invalid — use 0917 123 4567 or a landline like (02) 8888-0000.' : null)} />
@@ -706,14 +728,14 @@ export default function DetachmentForm({
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Detachment Email</label>
-                <input type="email" name="email" defaultValue={dv.email ?? ''}
+                <input type="email" name="email" defaultValue={shown.email ?? ''}
                   placeholder="contact@example.com"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
                 <p className="text-xs text-gray-500 mt-1">This detachment&apos;s own email address — NOT where Critical Incident notices go. Those recipients live in the &quot;Client Email Recipients&quot; field.</p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Primary Contact</label>
-                <input type="text" name="primary_contact" defaultValue={dv.primary_contact ?? ''}
+                <input type="text" name="primary_contact" defaultValue={shown.primary_contact ?? ''}
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
               </div>
               <div className="sm:col-span-2">
@@ -722,7 +744,7 @@ export default function DetachmentForm({
                   <span className="text-gray-400 font-normal ml-1">(comma-separated)</span>
                 </label>
                 <input type="text" name="client_email_recipients"
-                  defaultValue={(dv.client_email_recipients ?? []).join(', ')}
+                  defaultValue={(shown.client_email_recipients ?? []).join(', ')}
                   placeholder="email1@example.com, email2@example.com"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                   onChange={(e) => setRecipientsFieldEmpty(e.target.value.trim() === '')} />
@@ -757,7 +779,7 @@ export default function DetachmentForm({
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Map Location (Embed URL)</label>
-              <input type="url" name="map_embed_url" defaultValue={dv.map_embed_url ?? ''}
+              <input type="url" name="map_embed_url" defaultValue={shown.map_embed_url ?? ''}
                 placeholder="https://www.google.com/maps/embed?pb=..."
                 className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
               <p className="text-xs text-gray-400 mt-1">
@@ -860,7 +882,7 @@ export default function DetachmentForm({
             <div className="max-w-xs">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Workrest Ratio</label>
-                <select name="reliever_ratio" defaultValue={dv.reliever_ratio ?? '5:1'}
+                <select name="reliever_ratio" defaultValue={shown.reliever_ratio ?? '5:1'}
                   className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}>
                   <option value="4:1">4:1</option>
                   <option value="5:1">5:1</option>
@@ -900,7 +922,7 @@ export default function DetachmentForm({
                         type="radio"
                         name="timekeeping_mode"
                         value={mode}
-                        defaultChecked={(dv.timekeeping_mode ?? 'phone_soundoff') === mode}
+                        defaultChecked={(shown.timekeeping_mode ?? 'phone_soundoff') === mode}
                         className="h-4 w-4 border-gray-300 text-blue-600"
                       />
                       {mode === 'phone_soundoff' ? 'Phone Sound-off' : 'Biometrics'}
@@ -917,7 +939,7 @@ export default function DetachmentForm({
                 <label className="block text-sm font-medium text-gray-700 mb-1">MD-BDO Pattern</label>
                 <select
                   name="md_bdo_pattern"
-                  defaultValue={dv.md_bdo_pattern ?? ''}
+                  defaultValue={shown.md_bdo_pattern ?? ''}
                   className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                 >
                   <option value="">— None —</option>
@@ -937,7 +959,7 @@ export default function DetachmentForm({
                   type="number"
                   name="dar_submit_deadline_minutes"
                   min="1"
-                  defaultValue={dv.dar_submit_deadline_minutes ?? 120}
+                  defaultValue={shown.dar_submit_deadline_minutes ?? 120}
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                 />
                 {/* This label was accurate as intent and wrong as description until
@@ -955,7 +977,7 @@ export default function DetachmentForm({
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Payroll Batch {batchRequired ? <span className="text-red-500">*</span> : null}
                 </label>
-                <select name="batch_id" required={batchRequired} defaultValue={dv.batch_id ?? ''}
+                <select name="batch_id" required={batchRequired} defaultValue={shown.batch_id ?? ''}
                   className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}>
                   <option value="">Choose a batch…</option>
                   {batches.map((b) => <option key={b.id} value={b.id}>{b.batch_number == null ? 'Current batch (details unavailable)' : `Batch ${b.batch_number}${b.active === false ? ' (inactive)' : ''}`}</option>)}
@@ -963,7 +985,7 @@ export default function DetachmentForm({
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Shift Cut-off Time</label>
-                <input type="time" name="shift_cutoff_time" defaultValue={dv.shift_cutoff_time ?? ''}
+                <input type="time" name="shift_cutoff_time" defaultValue={shown.shift_cutoff_time ?? ''}
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
               </div>
 
@@ -980,7 +1002,7 @@ export default function DetachmentForm({
                   <input
                     type="date"
                     name="dtr_filing_start_date"
-                    defaultValue={dv.dtr_filing_start_date ?? ''}
+                    defaultValue={shown.dtr_filing_start_date ?? ''}
                     className={cn(TAP_MD, 'border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                   />
                   <label className={cn(TAP_MD, 'inline-flex items-center gap-2 text-sm text-gray-700')}>
@@ -988,7 +1010,7 @@ export default function DetachmentForm({
                     <input
                       type="checkbox"
                       name="dtr_filing_start_confirmed"
-                      defaultChecked={dv.dtr_filing_start_source === 'confirmed'}
+                      defaultChecked={shown.dtr_filing_start_source === 'confirmed'}
                       className="rounded border-gray-300"
                     />
                     Confirmed correct
@@ -1072,7 +1094,7 @@ export default function DetachmentForm({
             onUniformBusyChange={setUniformTypeBusy}
             onDirty={markDirty}
           />
-          <ScreeningCriteriaFields scopeLabel="detachment" own={detachmentScreening ?? null} inherited={clientScreening ?? null} />
+          <ScreeningCriteriaFields scopeLabel="detachment" own={mounted.screening} inherited={clientScreening ?? null} />
           {trainingTracksSlot}
         </div>
 
@@ -1080,7 +1102,7 @@ export default function DetachmentForm({
         <div {...panelProps('deployment')} className={activeTab !== 'deployment' ? 'hidden' : 'space-y-4'}>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Remarks</label>
-            <textarea name="remarks" rows={3} defaultValue={dv.remarks ?? ''}
+            <textarea name="remarks" rows={3} defaultValue={shown.remarks ?? ''}
               className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
           </div>
           {/* Experience pair — churn (exit timing) beside stock (total
@@ -1112,7 +1134,7 @@ export default function DetachmentForm({
                 <label className="block text-sm font-medium text-gray-700 mb-1">DDO email pause</label>
                 <select
                   name="ddo_email_paused"
-                  defaultValue={dv.ddo_email_paused === true ? 'pause' : dv.ddo_email_paused === false ? 'send' : 'inherit'}
+                  defaultValue={shown.ddo_email_paused === true ? 'pause' : shown.ddo_email_paused === false ? 'send' : 'inherit'}
                   className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                 >
                   <option value="inherit">Inherit client</option>
@@ -1126,7 +1148,7 @@ export default function DetachmentForm({
                 <label className="block text-sm font-medium text-gray-700 mb-1">DDO auto-email</label>
                 <select
                   name="ddo_auto_email_enabled"
-                  defaultValue={dv.ddo_auto_email_enabled === true ? 'on' : dv.ddo_auto_email_enabled === false ? 'off' : 'inherit'}
+                  defaultValue={shown.ddo_auto_email_enabled === true ? 'on' : shown.ddo_auto_email_enabled === false ? 'off' : 'inherit'}
                   className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                 >
                   <option value="inherit">Inherit client</option>
@@ -1141,7 +1163,7 @@ export default function DetachmentForm({
                     min={1}
                     max={31}
                     step={1}
-                    defaultValue={dv.ddo_email_day != null ? String(dv.ddo_email_day) : ''}
+                    defaultValue={shown.ddo_email_day != null ? String(shown.ddo_email_day) : ''}
                     placeholder="Inherit"
                     className={cn(TAP_MD, 'w-24 border border-gray-300 rounded-lg px-2 py-1 text-base md:text-sm')}
                   />
@@ -1151,7 +1173,7 @@ export default function DetachmentForm({
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">DDO Shift Duration (hours)</label>
-                <input type="number" name="ddo_shift_hours" min="1" defaultValue={(dv as Record<string, unknown>).ddo_shift_hours as number ?? 12}
+                <input type="number" name="ddo_shift_hours" min="1" defaultValue={(shown as Record<string, unknown>).ddo_shift_hours as number ?? 12}
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
                 <p className="text-xs text-gray-500 mt-1">Shown as &quot;Time of Shift&quot; on this detachment&apos;s Duty Detail Orders. Usually 12; set 24 for 24-hour posts.</p>
               </div>
@@ -1169,7 +1191,7 @@ export default function DetachmentForm({
                 <input
                   type="text"
                   name="dmc_signatory_name"
-                  defaultValue={(dv as Record<string, unknown>).dmc_signatory_name as string ?? ''}
+                  defaultValue={(shown as Record<string, unknown>).dmc_signatory_name as string ?? ''}
                   placeholder="e.g. Juan dela Cruz"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                 />
@@ -1179,7 +1201,7 @@ export default function DetachmentForm({
                 <input
                   type="text"
                   name="dmc_signatory_title"
-                  defaultValue={(dv as Record<string, unknown>).dmc_signatory_title as string ?? ''}
+                  defaultValue={(shown as Record<string, unknown>).dmc_signatory_title as string ?? ''}
                   placeholder="e.g. Operations Manager"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                 />
@@ -1189,7 +1211,7 @@ export default function DetachmentForm({
                 <input
                   type="email"
                   name="dmc_signatory_email"
-                  defaultValue={(dv as Record<string, unknown>).dmc_signatory_email as string ?? ''}
+                  defaultValue={(shown as Record<string, unknown>).dmc_signatory_email as string ?? ''}
                   placeholder="signatory@client.com"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                 />
@@ -1199,7 +1221,7 @@ export default function DetachmentForm({
                 <input
                   type="tel"
                   name="dmc_signatory_phone"
-                  defaultValue={(dv as Record<string, unknown>).dmc_signatory_phone as string ?? ''}
+                  defaultValue={(shown as Record<string, unknown>).dmc_signatory_phone as string ?? ''}
                   placeholder="+63 917 000 0000"
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                 />

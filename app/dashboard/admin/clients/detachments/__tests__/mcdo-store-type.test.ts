@@ -89,6 +89,7 @@ import { createDetachment, updateDetachment } from '../actions'
 import { resolveLocation } from '@/lib/detachments/resolve-location'
 import { logAuditEvent } from '@/lib/audit-log'
 import { readRequirementValues } from '@/lib/client-requirements/parse'
+import { openedFormValues } from '@/lib/detachments/opened-values'
 
 // A first manhours line and one supervisor, which createDetachment requires for an active store.
 const SETUP: Record<string, string> = {
@@ -102,6 +103,8 @@ function form(over: Record<string, string | null> = {}) {
     name: 'Synthetic Post', city: 'Quezon City', area: 'NCR', status: 'single_post', reliever_ratio: '5:1', client_email_recipients: 'ops@example.com',
     client_id: MCDO, batch_id: '00000000-0000-4000-8000-0000000000b1', mcdo_store_type: 'franchise', mcdo_store_type_expected: '',
     requirements_opened: JSON.stringify(readRequirementValues(() => null)),
+    // The edit form opened on the stored row.
+    detachment_opened: JSON.stringify(openedFormValues((m.results['detachments.select'] as { data: Record<string, unknown> }).data, null)),
   }
   for (const [k, v] of Object.entries({ ...base, ...over })) if (v !== null) fd.set(k, v)
   return fd
@@ -120,7 +123,7 @@ beforeEach(() => {
   m.screening.mockResolvedValue(undefined)
   m.adminRpc.mockResolvedValue({ data: [{ outcome: 'saved', id: 'idof-1', store_status: 'single_post', store_end_date: null }], error: null })
   m.results = {
-    'detachments.select': { data: { name: 'Synthetic Post', client_id: 'other-client', status: 'single_post', start_date: null, end_date: null }, error: null },
+    'detachments.select': { data: { name: 'Synthetic Post', area: 'NCR', client_id: 'other-client', status: 'single_post', start_date: null, end_date: null }, error: null },
     'detachments.update': { data: null, error: null },
     'detachments.insert': { data: { id: POST }, error: null },
     'detachment_supervisors.select': { data: [], error: null },
@@ -385,7 +388,7 @@ describe('updateDetachment — a form that posts a roster is refused', () => {
 describe('updateDetachment — supervisor day-off', () => {
   it.each<[string, string | null]>([['not posted', null], ['posted by an old form', 'friday']])('is never written or logged (%s)', async (_case, posted) => {
     m.results['detachments.select'] = {
-      data: { name: 'Synthetic Post', client_id: MCDO, status: 'single_post', start_date: null, end_date: null, supervisor_day_off: ['monday'] },
+      data: { name: 'Synthetic Post', area: 'NCR', client_id: MCDO, status: 'single_post', start_date: null, end_date: null, supervisor_day_off: ['monday'] },
       error: null,
     }
     expect(await updateDetachment(POST, {}, form({ supervisor_day_off: posted }))).toMatchObject({ ok: true })

@@ -34,7 +34,7 @@ function makeClient() {
   q.update = (...a: unknown[]) => { mocks.update(...a); return q }
   // The stored row's lifecycle triple equals what fields() posts (operational, start 2026-01-05, no end date), so an edit that
   // changes only the city leaves the lifecycle untouched and never calls the lifecycle RPC.
-  q.single = async () => ({ data: { id: 'new-id', status: 'operational', start_date: '2026-01-05', end_date: null, ...mocks.stored }, error: null })
+  q.single = async () => ({ data: { id: 'new-id', area: 'NCR', status: 'operational', start_date: '2026-01-05', end_date: null, ...mocks.stored }, error: null })
   q.maybeSingle = async () => ({ data: null, error: null })
   q.then = (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null })
   return {
@@ -54,6 +54,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 
 import { createDetachment, updateDetachment } from '@/app/dashboard/admin/clients/detachments/actions'
 import { readRequirementValues } from '@/lib/client-requirements/parse'
+import { openedFormValues } from '@/lib/detachments/opened-values'
 
 // A COMPLETE, valid submission: every field DetachmentForm posts (names as in the form), with
 // realistic values. Only `city` varies per test, so a refusal can only be about the city and
@@ -106,6 +107,7 @@ const SETUP: Record<string, string> = {
 function form(city: string | null): FormData {
   const fd = new FormData()
   for (const [k, v] of Object.entries({ ...fields(), ...SETUP })) fd.set(k, v)
+  fd.set('detachment_opened', JSON.stringify(openedFormValues(mocks.stored, null))) // the edit form opened on the stored row
   if (city !== null) fd.set('city', city)
   return fd
 }

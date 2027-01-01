@@ -1,12 +1,15 @@
 // @vitest-environment node
-// Who gets a saved order's PDF, a pack or a signed copy. The view rule itself runs; only the session and the reads are mocked.
+// Who gets a saved order's PDF, a pack or a signed copy, and what its page says counts today. The view rule itself runs; only
+// the session and the reads are mocked.
+import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AdminAccess } from '@/lib/admin-rbac/access'
 import { GET as batchPdf } from '../../batch/[batchId]/pdf/route'
 import { GET as file } from '../files/[fileId]/route'
+import OrderPage from '../page'
 import { GET as orderPdf } from '../pdf/route'
 
-const m = vi.hoisted(() => ({ access: vi.fn(), loadOrder: vi.fn(), loadBatch: vi.fn(), sign: vi.fn() }))
+const m = vi.hoisted(() => ({ access: vi.fn(), loadOrder: vi.fn(), loadBatch: vi.fn(), siteOrders: vi.fn(), sign: vi.fn() }))
 
 const ORDER = '11111111-1111-4111-8111-111111111111'
 const OTHER_ORDER = '22222222-2222-4222-8222-222222222222'
@@ -26,12 +29,18 @@ function links() {
 }
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/', useRouter: () => ({}), useSearchParams: () => new URLSearchParams(),
   redirect: (to: string) => { throw Object.assign(new Error('redirect'), { digest: `NEXT_REDIRECT;replace;${to};307;` }) },
 }))
 vi.mock('@/lib/admin-rbac/access', async (original) => ({ ...(await original<object>()), getAdminAccess: m.access }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: links }) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ storage: { from: () => ({ createSignedUrl: m.sign }) } }) }))
-vi.mock('@/lib/promotion-order/records', () => ({ loadOrder: m.loadOrder, loadBatch: m.loadBatch }))
+vi.mock('@/lib/promotion-order/records', async (original) => ({
+  ...(await original<object>()),
+  loadOrder: m.loadOrder, loadBatch: m.loadBatch, loadSiteOrders: m.siteOrders, loadOrderFiles: async () => [],
+}))
+vi.mock('../SignedCopies', () => ({ SignedCopies: () => null }))
+vi.mock('../CancelOrder', () => ({ CancelOrder: () => null }))
 vi.mock('@react-pdf/renderer', () => ({ renderToBuffer: async () => Buffer.from('%PDF') }))
 vi.mock('@/lib/promotion-order/pdf/PromotionOrderPack', () => ({ default: () => null }))
 vi.mock('@/lib/promotion-order/pdf/CoverSheet', () => ({ coverData: () => ({}) }))
@@ -79,4 +88,21 @@ it('is 404 for a file that is not on the order in the address', async () => {
   const answer = await file(request, { params: Promise.resolve({ orderId: OTHER_ORDER, fileId: FILE }) })
   expect(answer.status).toBe(404)
   expect(m.sign).not.toHaveBeenCalled()
+})
+
+// catches: the page of a joint order saying what counts today for its first detachment only
+it('shows the order in force of every detachment the order covers', async () => {
+  m.access.mockResolvedValue(admin())
+  const saved = (id: string, number: string, orderDate: string, state: string, ...sites: string[]) => ({
+    id, number, kind: 'app', orderDate, state, createdAt: orderDate, madeOn: orderDate, peopleListed: true, header: null,
+    requestKey: KEY, version: 1, signatures: [], sites: sites.map((s) => ({ detachmentId: s, name: `Site ${s}`, location: null, lines: [] })),
+  })
+  const joint = saved(ORDER, 'PO-2026-0003', '2026-12-01', 'waiting', 'a', 'b')
+  m.loadOrder.mockResolvedValue(joint)
+  m.siteOrders.mockResolvedValue({
+    orders: [joint, saved(OTHER_ORDER, 'PO-2026-0001', '2026-01-05', 'signed', 'a'), saved(FILE, 'PO-2026-0002', '2026-02-05', 'signed', 'b')],
+    waivers: [],
+  })
+  const html = renderToStaticMarkup(await OrderPage({ params: Promise.resolve({ orderId: ORDER }) }))
+  for (const text of ['Counts today: PO-2026-0001', 'For Site a.', 'Counts today: PO-2026-0002', 'For Site b.']) expect(html).toContain(text)
 })

@@ -16,10 +16,11 @@ import { diffDaysPHT } from '@/lib/datetime/pht'
 import { requirePromotionOrderView } from '@/lib/promotion-order/access'
 import { amountText } from '@/lib/promotion-order/amount'
 import { printedLinesOf } from '@/lib/promotion-order/lines'
-import { loadSiteStatus } from '@/lib/promotion-order/list'
+import { ordersNaming } from '@/lib/promotion-order/list-build'
 import { promotionOrderPaths } from '@/lib/promotion-order/paths'
-import { loadBatch, loadOrder, loadOrderFiles } from '@/lib/promotion-order/records'
-import type { SavedOrder } from '@/lib/promotion-order/types'
+import { loadBatch, loadOrder, loadOrderFiles, loadSiteOrders, statusOrderOf } from '@/lib/promotion-order/records'
+import { siteOrderStatus } from '@/lib/promotion-order/status'
+import type { OrderRef, SavedOrder } from '@/lib/promotion-order/types'
 import { createClient } from '@/lib/supabase/server'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -41,6 +42,21 @@ async function attempt<T>(action: string, id: string, load: () => Promise<T>): P
   }
 }
 
+/** The other orders in force on the detachments of this one, each with the detachments it counts for. */
+function othersInForce(order: SavedOrder, orders: readonly SavedOrder[], today: string): { inForce: OrderRef; sites: string[] }[] {
+  const names = new Map(order.sites.flatMap((s) => (s.detachmentId ? [[s.detachmentId, s.name] as const] : [])))
+  const others = new Map<string, { inForce: OrderRef; sites: string[] }>()
+  for (const [id, name] of names) {
+    const own = ordersNaming(orders, id).map(statusOrderOf)
+    const inForce = siteOrderStatus({ today, orders: own, difference: null, waivers: [] }).countsToday
+    if (!inForce || inForce.id === order.id) continue
+    const found = others.get(inForce.id)
+    if (found) found.sites.push(name)
+    else others.set(inForce.id, { inForce, sites: [name] })
+  }
+  return [...others.values()]
+}
+
 const sitesOf = (o: SavedOrder) => (o.header?.siteNames ?? o.sites.map((s) => s.name)).join(', ')
 const choiceOf = (o: SavedOrder): OrderChoice => ({ id: o.id, number: o.number, sites: sitesOf(o) })
 
@@ -58,14 +74,14 @@ export default async function PromotionOrderPage({ params }: { params: Promise<{
   const cancelled = order.state === 'cancelled'
   const canEdit = canEditSection(access, 'materials') && !cancelled
   const today = getRequestTodayPHT()
-  const siteId = order.sites.find((s) => s.detachmentId)?.detachmentId
-  const [files, batch, status] = await Promise.all([
+  const siteIds = [...new Set(order.sites.flatMap((s) => (s.detachmentId ? [s.detachmentId] : [])))]
+  const [files, batch, siteOrders] = await Promise.all([
     attempt('files', orderId, () => loadOrderFiles(supabase, orderId)),
     canEdit ? attempt('batch', orderId, () => loadBatch(supabase, order.requestKey)) : { data: [] },
-    siteId ? attempt('in-force', orderId, () => loadSiteStatus(supabase, siteId, today)) : { data: null },
+    attempt('in-force', orderId, () => loadSiteOrders(supabase, siteIds)),
   ])
 
-  const inForce = status?.data?.countsToday
+  const others = siteOrders ? othersInForce(order, siteOrders.data.orders, today) : []
   const people = new Set(order.sites.flatMap((s) => s.lines.map((l) => l.employeeId ?? l.name))).size
   const signed = order.signatures.filter((s) => s.signedOn).length
 
@@ -100,9 +116,10 @@ export default async function PromotionOrderPage({ params }: { params: Promise<{
         </Panel>
       )}
 
-      {status === null && <LoadFailedAlert what="the order in force" />}
-      {inForce && inForce.id !== order.id && (
-        <Panel title={`Counts today: ${orderName(inForce)}`}>
+      {siteOrders === null && <LoadFailedAlert what="the order in force" />}
+      {others.map(({ inForce, sites }) => (
+        <Panel key={inForce.id} title={`Counts today: ${orderName(inForce)}`}>
+          {siteIds.length > 1 && <p className="break-words text-sm">{`For ${sites.join(', ')}.`}</p>}
           <p className="text-sm">
             {ORDER_STATE[inForce.state].text}, <PhtDate ymd={inForce.orderDate} />.
             {order.state === 'waiting' && ' It stays in force until the new order is signed.'}
@@ -111,7 +128,7 @@ export default async function PromotionOrderPage({ params }: { params: Promise<{
             Open that order
           </Link>
         </Panel>
-      )}
+      ))}
 
       {order.signatures.length > 0 && (
         <Panel title="Signatures">

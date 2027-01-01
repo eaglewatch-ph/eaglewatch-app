@@ -19,6 +19,7 @@ const BARS = [
     Bar: McDonaldsTabBar,
     navLabel: "McDonald's sections",
     inspectionHref: INSPECTION_LIST_PATH.mcdo,
+    dutyTab: 9,
     cases: [
       { path: `${SA}/mcdonalds/manpower`, label: 'Manpower' },
       { path: `${SA}/mcdonalds/dashboard`, label: 'Dashboard' },
@@ -28,6 +29,7 @@ const BARS = [
       { path: `${SA}/mcdonalds/stores/import`, label: 'ROG Chart' },
       { path: `${SA}/mcdonalds/stores/reconcile`, label: 'ROG Chart' },
       { path: `${SA}/mcdonalds/dtr/dmc`, label: 'DMC' },
+      { path: `${SA}/mcdonalds/daily-time-record`, label: 'DTR' },
     ],
     // Inspection detail/new pages belong to Sound-off & Inspection now (#1292).
     noTab: [`${SA}/mcdonalds/inspection/new`, `${SA}/mcdonalds/inspection/abc`],
@@ -37,6 +39,7 @@ const BARS = [
     Bar: PlanetSportsTabBar,
     navLabel: 'Planet Sports sections',
     inspectionHref: INSPECTION_LIST_PATH.planet_sports,
+    dutyTab: 8,
     cases: [
       { path: `${SA}/planet-sports/manpower`, label: 'Manpower' },
       { path: `${SA}/planet-sports/dashboard`, label: 'Dashboard' },
@@ -131,11 +134,11 @@ describe("McDonald's Territories tab", () => {
 // On a phone the strip scrolls sideways and a far tab (7th-Day Duty) was off screen on arrival. jsdom lays nothing out, so each link is given a
 // place: tab n starts at n * 100 px and is 100 px wide in a 360 px strip, with 200 px of room past the last tab. Like a browser, the strip cannot be
 // scrolled past its end.
-describe.each(BARS)('$name tab bar on a narrow screen', ({ Bar, cases }) => {
+describe.each(BARS)('$name tab bar on a narrow screen', ({ Bar, cases, dutyTab }) => {
   let widened = 0
   let width = 360
   let resized: () => void = () => {}
-  const DUTY = 8
+  const DUTY = dutyTab
 
   beforeEach(() => {
     widened = 0

@@ -170,10 +170,15 @@ function SupervisorProfileTabForm({
   // The last result was a read-only refresh (the licence moved elsewhere) and a different typed date was kept: the
   // original stayed frozen, so the notice must not claim the field shows the on-file value.
   const [typedKept, setTypedKept] = useState(false)
+  // The two dates as this form was opened, or as it last saved them: only a change from these is written.
+  const [sinceOriginal, setSinceOriginal] = useState(() => p?.start_date ?? '')
+  const [orderDateOriginal, setOrderDateOriginal] = useState(() => p?.promotion_order_date ?? '')
   const [seenState, setSeenState] = useState(state)
   if (state !== seenState) {
     setSeenState(state)
     setTypedKept(false)
+    if (state?.sinceBaseline !== undefined) setSinceOriginal(state.sinceBaseline ?? '')
+    if (state?.orderDateBaseline !== undefined) setOrderDateOriginal(state.orderDateBaseline ?? '')
     if (state?.licenseBaseline !== undefined) {
       const adopted = licenseOriginalAfterResult(
         { touched: licenseTouched, value: licenseValue }, licenseOriginal, state.licenseBaseline, state.licenseChangedElsewhere,
@@ -361,7 +366,8 @@ function SupervisorProfileTabForm({
                 className={TEXT_INPUT} />
             </div>
             <div>
-              <label className={LABEL}>Start Date</label>
+              <label className={LABEL}>Supervisor since</label>
+              <input type="hidden" name="start_date_original" value={sinceOriginal} />
               <input type="date" name="start_date"
                 defaultValue={p?.start_date ?? ''}
                 className={TEXT_INPUT} />
@@ -373,6 +379,7 @@ function SupervisorProfileTabForm({
             <div>
               <label className={LABEL}>Promotion Order Creation Date</label>
               <div className="flex gap-2">
+                <input type="hidden" name="promotion_order_date_original" value={orderDateOriginal} />
                 <input type="date" name="promotion_order_date"
                   defaultValue={p?.promotion_order_date ?? ''}
                   className={TEXT_INPUT} />

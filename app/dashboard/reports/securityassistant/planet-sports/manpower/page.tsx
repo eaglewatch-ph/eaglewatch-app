@@ -221,7 +221,7 @@ export default async function PlanetSportsManpowerPage() {
   const saList = groupForManpower(branches, groupSnapshot, saNameById, 'No SA Assigned')
 
   // Numbers only for guards of the clients this caller may edit (#2448); the admin tier gets all.
-  const { options: guardOptions, pickerPhonesFailed } = await loadGuardOptions(supabase)
+  const { options: guardOptions, pickerPhonesFailed, rosterFailed } = await loadGuardOptions(supabase)
 
 
   const totalBranches = branches.length
@@ -285,10 +285,10 @@ export default async function PlanetSportsManpowerPage() {
           <div className="flex flex-wrap items-center justify-end gap-2">
             {/* Group change history (admins with master-lists view only; a Sheet, so the read-only fieldset never reaches it). */}
             {access.isAdmin && clientId && canViewSection(adminAccess, 'master-lists') ? <GroupHistoryButton clientId={clientId} /> : null}
-            {/* Same gate as Master Lists > Stores: a view-only admin would land on
-                a form with every field disabled. */}
-            {canEditMasterLists && (
-              <Link href="/dashboard/admin/master-lists/stores/new"
+            {/* A branch is a detachment, so this opens Add Detachment with the client preselected. That page is guarded by
+                the CLIENTS section; adminAccess is null for an SA, who cannot open it. */}
+            {canEditSection(adminAccess, 'clients') && clientId && (
+              <Link href={`/dashboard/admin/clients/detachments/new?client_id=${clientId}`}
                 className={`inline-flex items-center bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors ${TAP_ALWAYS}`}>
                 + Add Branch
               </Link>
@@ -299,6 +299,11 @@ export default async function PlanetSportsManpowerPage() {
         <UnlinkedSlotsBanner count={unlinkedInScope} />
 
         {loadedSnapshot === null && <GroupsUnavailableNotice />}
+        {rosterFailed && (
+          <p role="status" className="rounded-xl border border-warning-border bg-warning-surface px-4 py-3 text-sm font-semibold text-warning-fg-strong">
+            Some data could not be loaded right now and is shown empty or incomplete: guard list (the guard search may miss people). Reload the page to retry.
+          </p>
+        )}
         {pickerPhonesFailed && (
           <p role="status" className="rounded-xl border border-warning-border bg-warning-surface px-4 py-3 text-sm font-semibold text-warning-fg-strong">
             Phone matching is unavailable right now: pick guards by name. Reload the page to retry.
@@ -332,17 +337,15 @@ export default async function PlanetSportsManpowerPage() {
               <p className="text-center text-gray-400 py-10">No Planet Sports branches yet.</p>
             )}
 
-            {/* MoveToGroupButton, DutyDsCell and TempOutSection are all native
-                input/button controls with no createPortal on this page, so a disabled
-                fieldset reaches every one of them. GuardSlotCell's editor IS a portal,
-                which escapes the fieldset — it is gated by its canEdit prop. `contents`
-                keeps the layout untouched. The SA lists take it through CollapsibleSA's
-                `readOnly`, which wraps only the SA's body: a fieldset around the
-                lists would disable the SA headers too, leaving "Expand all" as the
-                only way to open an SA. DutyHoursDisplay/DutyHoursBadge's
-                ResolveDriftPopover uses createPortal(document.body) and escapes the
-                fieldset — it is gated separately via the explicit canEditMasterLists
-                prop. */}
+            {/* A disabled fieldset reaches the controls in place, never a portalled pop-up:
+                for the GuardSlotCell and DutyDsCell/DutyNsCell editors it reaches the
+                trigger only, and an open editor is gated by its canEdit prop.
+                MoveToGroupButton is portalled too and is rendered only with canEditGroups.
+                `contents` keeps the layout untouched. The SA lists take the gate through
+                CollapsibleSA's `readOnly`, which wraps only the SA's body: a fieldset
+                around the lists would disable the SA headers too, leaving "Expand all" as
+                the only way to open an SA. DutyHoursDisplay/DutyHoursBadge's
+                ResolveDriftPopover is gated by the explicit canEditMasterLists prop. */}
 
             {/* ── MOBILE CARD VIEW ── */}
             <div className="md:hidden space-y-4">
@@ -627,7 +630,7 @@ export default async function PlanetSportsManpowerPage() {
                                       </td>
                                       {dsHasPost ? (
                                         <>
-                                          <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={win.ds.rangeLabel} />
+                                          <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={win.ds.rangeLabel} canEdit={canEditMasterLists} />
                                           <DutyHoursDisplay hours={win.ds.hours} idofRates={win.ds.idofRates} source={win.ds.source}
                                             canMatchIdof={canMatchIdof} canEditWindow={canEditWin} canEditMasterLists={canEditMasterLists}
                                             resolve={{ detachmentId: b.id, detachmentName: b.name, shift: 'ds', windowStart: b.duty_ds_start, windowHours: win.ds.hours, idofHours: win.ds.idofHours ?? 0, idofRates: win.ds.idofRates, idofRows: dsRows }} />

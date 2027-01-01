@@ -14,7 +14,7 @@ import { activeRoles, getMyProfileRead, requireSupervisorOrAdmin } from '@/lib/a
 import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { PROFILE_READ_RETRY, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
-import { throwSignedOut, isSignedOutRejection } from '@/lib/auth/signed-out'
+import { throwSignedOut, isSignedOut } from '@/lib/auth/signed-out'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { createClient } from '@/lib/supabase/server'
 import { isAdminRole } from '@/lib/roles'
@@ -125,7 +125,7 @@ async function sectionGate(): Promise<Beyond12ActionState | null> {
     const section = await requireSectionEdit(SECTION)
     return section.ok ? null : { error: section.error, retryAfter: section.retryAfter }
   } catch (error) {
-    if (isSignedOutRejection(error)) throw error
+    if (isSignedOut(error)) throw error
     console.error('[beyond12] section gate read failed', { error })
     return { ...PROFILE_READ_RETRY }
   }
@@ -229,7 +229,7 @@ export async function fileBeyond12(_prev: Beyond12ActionState, fd: FormData): Pr
   try {
     outcome = await doFile(userId, fd)
   } catch (error) {
-    if (isSignedOutRejection(error)) throw error
+    if (isSignedOut(error)) throw error
     console.error('[beyond12] file crashed', { error })
     return { error: WORDS.retry }
   }
@@ -323,7 +323,7 @@ export async function updateBeyond12(_prev: Beyond12ActionState, fd: FormData): 
   try {
     outcome = await doUpdate(userId, fd)
   } catch (error) {
-    if (isSignedOutRejection(error)) throw error
+    if (isSignedOut(error)) throw error
     console.error('[beyond12] update crashed', { error })
     return { error: WORDS.retry }
   }
@@ -382,7 +382,7 @@ export async function acknowledgeBeyond12(
     if (res.status === 'locked') return { error: WORDS.legacy }
     return { error: WORDS.retry }
   } catch (error) {
-    if (isSignedOutRejection(error)) throw error
+    if (isSignedOut(error)) throw error
     console.error('[beyond12] acknowledge crashed', { reportId: id, error })
     return { error: WORDS.retry }
   }
@@ -437,7 +437,7 @@ export async function reopenBeyond12(id: string, reason: string): Promise<{ ok: 
     if (res.status === 'locked') return { error: WORDS.legacy }
     return { error: WORDS.retry }
   } catch (error) {
-    if (isSignedOutRejection(error)) throw error
+    if (isSignedOut(error)) throw error
     console.error('[beyond12] reopen crashed', { reportId: id, error })
     return { error: WORDS.retry }
   }

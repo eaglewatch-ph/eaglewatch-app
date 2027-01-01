@@ -43,7 +43,7 @@ export default function PromotionsFilterBar() {
           type="text"
           value={search.draft}
           onChange={(e) => search.setDraft(e.target.value)}
-          placeholder="person, guard code, or detachment"
+          placeholder="name, code or detachment"
           className={cn(TAP_MD, 'w-full text-base md:w-64 md:text-sm')}
         />
       </div>

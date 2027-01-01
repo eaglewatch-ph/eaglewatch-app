@@ -11,7 +11,8 @@ import { validateModuleForPublish } from '@/lib/training/module-validation'
 import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { resolveAuditContext } from '@/lib/audit-log'
-import { buildCadenceRowPayload, type CadenceRow } from '@/lib/training/cadence-write'
+import { buildCadenceRowPayload, type CadenceExpected, type CadenceRow } from '@/lib/training/cadence-write'
+import type { CadenceClearImpact } from '@/lib/training/cadence-preview'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
 import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
 import { isUuid, logId } from '@/lib/uuid'
@@ -580,24 +581,73 @@ export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard'): Pr
   return { ok: true }
 }
 
+type LockCounts = { locked: number; newlyLocked: number }
+/** A write that can lock guards out. `confirm` on a refusal: nothing was written, and sending these two counts back goes ahead. */
+type LockWriteResult = { ok: true } | { ok: false; error: string; confirm?: LockCounts & { savedGrace: number } }
+
+const SETTINGS_CHANGED = 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.'
+
+/** Why `change` must not be written yet (`refused`), or the saved values it may be written against (`expected`), which
+ *  `training_write_retro_lock` checks again under a row lock. The SAVED mode and grace decide, never the card's copy:
+ *  in hard mode a tightening is written only when the confirmed counts are the counts true now. A read that does not
+ *  load writes nothing. `confirmed` comes from the browser, so only those exact two numbers count. */
+async function lockRefusal(
+  admin: any, change: { enforceCurriculumId: string } | { graceDays: number }, confirmed: LockCounts | undefined,
+): Promise<{ refused: Extract<LockWriteResult, { ok: false }>; expected?: undefined }
+  | { refused?: undefined; expected: { p_expected_mode: string; p_expected_grace: number } }> {
+  const { getTrainingDashboardSettingsStrict } = await import('@/lib/training/settings')
+  let saved
+  try {
+    saved = await getTrainingDashboardSettingsStrict(admin)
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] saved retro settings did not load', { error: e })
+    return { refused: { ok: false, error: 'The saved settings could not be checked, so nothing was changed. Please try again.' } }
+  }
+  const expected = { p_expected_mode: saved.retroEnforcementMode, p_expected_grace: saved.retroGraceDays }
+  const tightens = 'enforceCurriculumId' in change || change.graceDays < saved.retroGraceDays
+  if (saved.retroEnforcementMode !== 'hard' || !tightens) return { expected }
+
+  const { getRetroLockPreview } = await import('@/lib/training/retro-admin')
+  let fresh: LockCounts
+  try {
+    fresh = await getRetroLockPreview(change)
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] retro lock preview did not load', { error: e })
+    return { refused: { ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' } }
+  }
+  if (confirmed?.locked === fresh.locked && confirmed.newlyLocked === fresh.newlyLocked) return { expected }
+  return { refused: { ok: false, error: 'Confirm this change first. Nothing was changed.', confirm: { ...fresh, savedGrace: saved.retroGraceDays } } }
+}
+
 /** Mark a curriculum enforced / not enforced. */
-export async function setCurriculumRetroEnforced(curriculumId: string, enabled: boolean): Promise<Result> {
+export async function setCurriculumRetroEnforced(curriculumId: string, enabled: boolean, confirmed?: LockCounts): Promise<LockWriteResult> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
-  if (!curriculumId) return { ok: false, error: 'Missing curriculum.' }
+  // The id goes into the preview's filter string, so only a real uuid is taken.
+  if (!isUuid(curriculumId)) return { ok: false, error: 'Missing curriculum.' }
+  // The write below chooses its path on this value: the string "false" would enforce.
+  if (typeof enabled !== 'boolean') return { ok: false, error: 'Invalid value.' }
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: 'Not authenticated.' }
+  const admin: any = createAdminClient()
+  const check = enabled ? await lockRefusal(admin, { enforceCurriculumId: curriculumId }, confirmed) : null
+  if (check?.refused) return check.refused
+  // After the check: an ask writes nothing, so it spends none of the write limit.
   const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_enforced' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
 
-  const admin: any = createAdminClient()
-  const { error } = await admin.from('training_curricula').update({ retro_enforced: enabled }).eq('id', curriculumId)
+  const { data: written, error } = check
+    ? await admin.rpc('training_write_retro_lock', { ...check.expected, p_grace: null, p_curriculum_id: curriculumId })
+    : await admin.from('training_curricula').update({ retro_enforced: false }).eq('id', curriculumId)
   if (error) {
     console.error('[training] save curriculum retro flag failed', { curriculumId: logId(curriculumId), code: error.code })
     return { ok: false, error: userFacingDbError(error, 'Could not save the retroactive enforcement setting for this curriculum. Please try again.') }
   }
+  if (check && written !== true) return { ok: false, error: SETTINGS_CHANGED }
 
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({ action: 'training.curriculum_retro_enforced.change', resourceType: 'training_curricula', resourceId: curriculumId, metadata: { enabled } })
@@ -605,7 +655,7 @@ export async function setCurriculumRetroEnforced(curriculumId: string, enabled: 
 }
 
 /** Grace days before a hard retro lock engages (0–365). */
-export async function setRetroGraceDays(days: number): Promise<Result> {
+export async function setRetroGraceDays(days: number, confirmed?: LockCounts): Promise<LockWriteResult> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
   if (!Number.isInteger(days) || days < 0 || days > 365) return { ok: false, error: 'Grace must be a whole number of days (0–365).' }
@@ -613,20 +663,21 @@ export async function setRetroGraceDays(days: number): Promise<Result> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: 'Not authenticated.' }
+  const admin: any = createAdminClient()
+  const check = await lockRefusal(admin, { graceDays: days }, confirmed)
+  if (check.refused) return check.refused
   const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_grace' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
 
-  const admin: any = createAdminClient()
-  const { data: prev } = await admin.from('app_settings').select('value').eq('key', 'training.retro_grace_days').maybeSingle()
-  const { error } = await admin.from('app_settings').upsert(
-    { key: 'training.retro_grace_days', value: String(days), updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  const { data: written, error } = await admin.rpc('training_write_retro_lock', { ...check.expected, p_grace: days, p_curriculum_id: null })
   if (error) {
     console.error('[training] save retro grace days failed', { code: error.code })
     return { ok: false, error: userFacingDbError(error, 'Could not save the grace period. Please try again.') }
   }
+  if (written !== true) return { ok: false, error: SETTINGS_CHANGED }
 
   const { logAuditEvent } = await import('@/lib/audit-log')
-  await logAuditEvent({ action: 'training.retro_grace_days.change', resourceType: 'app_settings', resourceId: 'training.retro_grace_days', metadata: { before: prev?.value ?? '14', after: String(days) } })
+  await logAuditEvent({ action: 'training.retro_grace_days.change', resourceType: 'app_settings', resourceId: 'training.retro_grace_days', metadata: { before: String(check.expected.p_expected_grace), after: String(days) } })
   return { ok: true }
 }
 
@@ -732,20 +783,87 @@ async function writeCadenceRow(admin: any, row: CadenceRow): Promise<{ ok: true 
   return { ok: true }
 }
 
+/** What clearing one target's override (track-level when moduleId is null) would change right now, with the row it
+ *  would remove, and the rules and due-soon window that was computed from (server only: never returned to the browser).
+ *  null: that row is gone. THROWS when a read does not load. */
+async function readCadenceClear(
+  admin: any,
+  key: { curriculumId: string; moduleId: string | null; detachmentId: string | null; clientId: string | null },
+): Promise<{ expected: CadenceExpected; rules: unknown } | null> {
+  const { loadCadenceClearCohort } = await import('@/lib/training/recert-admin')
+  const { summarizeCadenceClear } = await import('@/lib/training/cadence-preview')
+  const { buildCadenceContext } = await import('@/lib/training/cadence-context')
+  const { readRefresherDueSoonValueStrict, parseDueSoonDays } = await import('@/lib/training/settings')
+  const { curriculumId, moduleId, detachmentId, clientId } = key
+  const [cohort, dueSoonValue] = await Promise.all([
+    loadCadenceClearCohort(admin, { curriculumId, detachmentId, clientId }),
+    readRefresherDueSoonValueStrict(admin),
+  ])
+  const row = cohort.overrides.find((o) => o.module_id === moduleId
+    && (detachmentId ? o.detachment_id === detachmentId : o.client_id === clientId))
+  if (!row) return null
+  const impact = summarizeCadenceClear({
+    ...cohort, curriculumId, moduleId, detachmentId, buildContext: buildCadenceContext, now: Date.now(), dueSoonDays: parseDueSoonDays(dueSoonValue),
+  })
+  return {
+    expected: { id: row.id, mode: row.mode, value: row.refresher_interval_value, unit: row.refresher_interval_unit, impact },
+    // The shape clear_training_cadence_override compares with the live rows.
+    rules: {
+      client_id: cohort.clientId,
+      due_soon_value: dueSoonValue,
+      modules: cohort.modules,
+      overrides: cohort.overrides.map((o) => ({ id: o.id, module_id: o.module_id, detachment_id: o.detachment_id, client_id: o.client_id,
+        mode: o.mode, value: o.refresher_interval_value, unit: o.refresher_interval_unit })),
+    },
+  }
+}
+
+/** Do two boxes say the same thing? The order of the resumed rules does not matter. */
+function sameClearImpact(a: CadenceClearImpact, b: CadenceClearImpact): boolean {
+  const said = (i: CadenceClearImpact) => [i.affectedGuards, i.dueNow, i.overdueNow,
+    ...i.resumes.map((r) => `${r.value}:${r.unit}:${r.source}:${r.modules}`).sort()].join('|')
+  return said(a) === said(b)
+}
+
 async function deleteCadenceRow(
   admin: any,
   key: { curriculumId: string; moduleId: string | null; detachmentId?: string | null; clientId?: string | null },
+  expected: CadenceExpected,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // Guard against a silent no-op: a `.eq('client_id', null)` becomes `client_id = NULL` (never true).
   if (!key.detachmentId && !key.clientId) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
-  let q = admin.from('training_cadence_overrides').delete().eq('curriculum_id', key.curriculumId)
-  q = key.moduleId ? q.eq('module_id', key.moduleId) : q.is('module_id', null)
-  q = key.detachmentId
-    ? q.eq('detachment_id', key.detachmentId).is('client_id', null)
-    : q.eq('client_id', key.clientId).is('detachment_id', null)
-  const { error } = await q
-  if (error) {
-    console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error.code })
+  if (!(expected?.mode === 'interval' || expected?.mode === 'never')
+    || !(expected.value === null || Number.isInteger(expected.value))
+    || !(expected.unit === null || expected.unit === 'months' || expected.unit === 'days')
+    || !(typeof expected.id === 'string' && expected.id)
+    || ![expected.impact?.affectedGuards, expected.impact?.dueNow, expected.impact?.overdueNow].every(Number.isInteger)
+    || !(Array.isArray(expected.impact.resumes) && expected.impact.resumes.every((r) => Number.isInteger(r?.modules)))) {
+    return { ok: false, error: 'The setting to clear was not sent. Reload the page and try again.' }
+  }
+  const changed = { ok: false as const, error: 'This refresher setting, or what clearing it would do, changed after you opened the box. Nothing was cleared. Check it and try again.' }
+  // The fallback rules live in other rows. They are re-read here to judge the box again; the database function then
+  // compares them once more under locks and deletes in the same step.
+  let rules: unknown
+  try {
+    const now = await readCadenceClear(admin, {
+      curriculumId: key.curriculumId, moduleId: key.moduleId, detachmentId: key.detachmentId ?? null, clientId: key.clientId ?? null,
+    })
+    if (!now || now.expected.id !== expected.id || now.expected.mode !== expected.mode || now.expected.value !== expected.value
+      || now.expected.unit !== expected.unit || !sameClearImpact(now.expected.impact, expected.impact)) return changed
+    rules = now.rules
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] clear cadence re-read failed', { curriculumId: logId(key.curriculumId) }, e)
+    return { ok: false, error: 'The setting could not be checked again. Nothing was cleared. Try again.' }
+  }
+  // The locks cover the refresher rules and the due-soon window: a guard finishing a module or changing site at that moment can still shift a count.
+  const { data, error } = await admin.rpc('clear_training_cadence_override', {
+    p_override_id: expected.id, p_curriculum_id: key.curriculumId, p_rules: rules,
+  })
+  if (!error && data === 'changed') return changed
+  // Any other reply without an error is a lost one: it cannot say whether the row went.
+  if (error || data !== 'cleared') {
+    console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error?.code })
     return { ok: false, error: userFacingDbError(error, 'Could not clear the cadence override. Please try again.') }
   }
   return { ok: true }
@@ -791,11 +909,12 @@ export async function clearAssignmentCadence(input: {
   curriculumId: string
   detachmentId?: string | null
   clientId?: string | null
+  expected: CadenceExpected
 }): Promise<Result> {
   const g = await guardCadenceWrite(); if (!g.ok) return g
   const hasDet = !!input.detachmentId, hasClient = !!input.clientId
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
-  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: null, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null })
+  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: null, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null }, input.expected)
   if (!d.ok) return d
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({
@@ -836,12 +955,13 @@ export async function clearModuleCadence(input: {
   moduleId: string
   detachmentId?: string | null
   clientId?: string | null
+  expected: CadenceExpected
 }): Promise<Result> {
   const g = await guardCadenceWrite(); if (!g.ok) return g
   if (!input.moduleId) return { ok: false, error: 'Pick a module.' }
   const hasDet = !!input.detachmentId, hasClient = !!input.clientId
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
-  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: input.moduleId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null })
+  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: input.moduleId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null }, input.expected)
   if (!d.ok) return d
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({
@@ -889,6 +1009,34 @@ export async function previewCadenceImpact(input: {
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] cadence preview read failed', { curriculumId: logId(input.curriculumId) }, e)
+    return { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' }
+  }
+}
+
+/** Dry-run: what removing one cadence override (track-level when moduleId is null) would change for its target.
+ *  No writes. Backs the confirm box before a clear; `expected` is the row it judged, for the clear to match. */
+export async function previewCadenceClear(input: {
+  curriculumId: string
+  moduleId?: string | null
+  detachmentId?: string | null
+  clientId?: string | null
+}): Promise<Result<CadenceClearImpact & { expected: CadenceExpected }>> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  const hasDet = !!input.detachmentId, hasClient = !!input.clientId
+  if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
+
+  try {
+    const now = await readCadenceClear(g.admin, {
+      curriculumId: input.curriculumId, moduleId: input.moduleId ?? null,
+      detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
+    })
+    if (!now) {
+      return { ok: false, error: 'That refresher setting was already removed. Nothing was changed. Reload the page to see the current settings.' }
+    }
+    return { ok: true, data: { ...now.expected.impact, expected: now.expected } }
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] cadence clear preview read failed', { curriculumId: logId(input.curriculumId) }, e)
     return { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' }
   }
 }

@@ -423,6 +423,9 @@ export const AUDIT_ACTIONS = {
   },
   employee: {
     reclassify: 'employee.reclassify',
+    // HR > Supervisors: a reason added to an old promotion or role change; typed "Supervisor since" / position dates (ids only).
+    promotion_reason_add: 'employee.promotion_reason.add',
+    supervisor_dates_save: 'employee.supervisor_dates.save',
     // Supervisor profile Date of Expiry written through doc201_manual_license_write (ids only, no dates).
     license_expiry_update: 'employee.license_expiry.update',
     archive_guard_code: 'employee.archive_guard_code',
@@ -603,6 +606,17 @@ export const AUDIT_ACTIONS = {
     merge:  'store_type.merge',
     delete: 'store_type.delete',
     undo:   'store_type.undo',
+  },
+  // HR's applicants line. Metadata: ids and fixed words only, never a name, cell number, room code or screen key.
+  applicant: {
+    add:       'applicant.add',
+    call:      'applicant.call',
+    line_move: 'applicant.line_move',
+    stage:     'applicant.stage',
+    interview: 'applicant.interview_save',
+    details:   'applicant.details_update',
+    settings:  'applicant.line_settings_save',
+    opened:    'applicant.opened',
   },
 } as const
 

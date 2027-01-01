@@ -167,7 +167,11 @@ export async function updateStore(
       console.error('[stores] could not update the store', { storeId: logId(id), code: error.code })
       return notSaved(error)
     }
-    if (updated?.length) redirect(LIST_PATH)
+    if (updated?.length) {
+      // Without this, the browser's Back shows the pre-save form and the next save posts old values.
+      revalidatePath(`${LIST_PATH}/${id}`)
+      redirect(LIST_PATH)
+    }
     read = await readRow()
     // The same row as before: it was not another save that made the update miss.
     if (read.row && read.row.updated_at === seenAt) return notFound()

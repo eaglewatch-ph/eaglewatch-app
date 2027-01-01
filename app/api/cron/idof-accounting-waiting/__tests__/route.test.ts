@@ -47,9 +47,24 @@ describe('idof-accounting-waiting route', () => {
     expect(await run()).toEqual({ skipped: true, reason: 'disabled' })
     expect(h.notifyAdmins).not.toHaveBeenCalled()
   })
-  it('email channel off ⇒ skipped', async () => {
+  // Catches (#733): the Email toggle alone skipping the run, so the inbox reminder (still switched on) never arrives.
+  it('email off, inbox on ⇒ the inbox reminder still goes out, with no email', async () => {
     h.reg = { data: { enabled: true, channels: ['in_app'] }, error: null }
-    expect(await run()).toEqual({ skipped: true, reason: 'email_channel_off' })
+    expect(await run()).toEqual({ fired: true, count: 1 })
+    expect(h.notifyAdmins).toHaveBeenCalledTimes(1)
+    // the legacy all-admin audience ignores the registry channels, so the restriction is what keeps email out
+    expect(h.notifyAdmins.mock.calls[0][0].restrictChannels).toEqual(['in_app'])
+  })
+  // Catches: a notifier still working from an older registry copy sends nothing, and the run reports the reminder as fired.
+  it('email off and the notifier has no inbox channel ⇒ skipped, not fired', async () => {
+    h.reg = { data: { enabled: true, channels: ['in_app'] }, error: null }
+    h.notifyAdmins.mockResolvedValue({ inAppExpected: false, inAppRowId: null, emailSent: false })
+    expect(await run()).toEqual({ skipped: true, reason: 'no_channel' })
+  })
+  it('no channel at all ⇒ skipped no_channel', async () => {
+    h.reg = { data: { enabled: true, channels: [] }, error: null }
+    expect(await run()).toEqual({ skipped: true, reason: 'no_channel' })
+    expect(h.notifyAdmins).not.toHaveBeenCalled()
   })
   it('registry read ERROR throws (a lost read is a failed run, not a "disabled" skip)', async () => {
     h.reg = { data: null, error: { message: 'connection reset', code: '08006' } }

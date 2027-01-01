@@ -16,6 +16,7 @@ import {
   GM_ACTION_TARGET, GM_CHUNK,
   type GmBulkAction, type GmBulkRowResult,
 } from '@/lib/movements/bulk-eligibility'
+import { accountGateText, type AccountGateBody } from '@/lib/auth/account-gate'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import type { GmResolveResult } from '@/lib/movements/resolve-selection'
 import type { MovementStatus } from '@/lib/movements/transitions-data'
@@ -35,8 +36,9 @@ type OkResult = Extract<BulkResult, { ok: true }>
  *  unknown, lost response). `rejected` is true when a chunk call REJECTED (the server may be unreachable): the
  *  caller must then refresh through useSafeRefresh, never a bare router.refresh(). `signedOut` is true when a chunk was rejected
  *  as signed out (the action ran no write): the caller must NOT re-read the page (it would redirect to /login) and shows the
- *  signed-out note instead. The shared BulkResult carries none of these. */
-export type GmBulkResult = (OkResult & { touched: boolean; rejected?: true; signedOut?: true }) | Extract<BulkResult, { ok: false }>
+ *  signed-out note instead. `gated` is the same case for an account-gate answer (#724): no re-read, and that sentence is
+ *  shown instead. The shared BulkResult carries none of these. */
+export type GmBulkResult = (OkResult & { touched: boolean; rejected?: true; signedOut?: true; gated?: AccountGateBody }) | Extract<BulkResult, { ok: false }>
 
 // Fixed copy (global constraints). OUTCOME_UNKNOWN_MESSAGE is the same string
 // status-transitions.ts returns for a lost database reply; a test pins the two together
@@ -102,6 +104,7 @@ export async function runGmBulk(opts: {
   let applied = 0
   let rejected = false
   let signedOut = false
+  let gated: AccountGateBody | null = null
 
   const eligibleIds = r.eligible.map((e) => e.id)
   const originalStatus = new Map(r.eligible.map((e) => [e.id, e.review_status as string]))
@@ -130,9 +133,11 @@ export async function runGmBulk(opts: {
       res = await transition({ ids, toStatus, reason })
     } catch (err) {
       if (isSignedOutRejection(err)) {
-        // Signed out: the action rejected before it wrote anything (the middleware 401 / throwSignedOut), so this chunk is KNOWN not
-        // changed. No reconcile read: signed out it would only be redirected to /login, and the caller must not re-read the page either.
-        signedOut = true
+        // Turned away (signed out, or an account gate): the action rejected before it wrote anything (the middleware 401/403 /
+        // throwSignedOut), so this chunk is KNOWN not changed. No reconcile read: it would be turned away too, and the caller must not
+        // re-read the page either.
+        gated = accountGateText(err)
+        if (!gated) signedOut = true
         for (const later of chunks.slice(c)) {
           for (const id of later) skipped.push(item(id, GM_NOT_STARTED, false))
         }
@@ -176,9 +181,10 @@ export async function runGmBulk(opts: {
     progress?.(done, total)
   }
 
-  const out: OkResult & { touched: boolean; rejected?: true; signedOut?: true } = { ok: true, applied, touched: applied > 0 || warnings.length > 0 }
+  const out: OkResult & { touched: boolean; rejected?: true; signedOut?: true; gated?: AccountGateBody } = { ok: true, applied, touched: applied > 0 || warnings.length > 0 }
   if (rejected) out.rejected = true
   if (signedOut) out.signedOut = true
+  if (gated) out.gated = gated
   if (skipped.length > 0) out.skipped = skipped
   if (warnings.length > 0) {
     out.warnings = warnings

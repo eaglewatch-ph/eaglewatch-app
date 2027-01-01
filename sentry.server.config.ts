@@ -2,6 +2,7 @@
 // handlers). Initialized via instrumentation.ts -> register().
 import * as Sentry from '@sentry/nextjs'
 import { SERVER_IGNORE_ERRORS } from '@/lib/monitoring/ignore-errors'
+import { scrubApplicantRequest } from '@/lib/monitoring/scrub-applicant-request'
 import { scrubLog } from '@/lib/monitoring/scrub-log'
 
 Sentry.init({
@@ -17,6 +18,10 @@ Sentry.init({
   // The app intentionally throws redirects in server actions; they're not bugs.
   // Also the signed-out Error throwSignedOut() throws (expected, repeats per backoff retry): see SERVER_IGNORE_ERRORS.
   ignoreErrors: SERVER_IGNORE_ERRORS,
+  // sendDefaultPii sends bodies, cookies and query strings: this strips them on the applicant pages, and the
+  // two applicant cookies everywhere (the phone cookie travels with every request).
+  beforeSend: scrubApplicantRequest,
+  beforeSendTransaction: scrubApplicantRequest,
   // Server code reports handled failures with tagged console.error calls
   // ('[ci-status] …', '[share-token] …'). Without this, Sentry never saw
   // them — only thrown errors became events. Send console.error lines to

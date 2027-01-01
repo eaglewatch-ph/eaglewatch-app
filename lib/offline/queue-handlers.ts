@@ -64,7 +64,7 @@ export function _clearHandlersForTests(): void {
 
 /**
  * A thrown NEXT_REDIRECT. It usually means the action succeeded and called redirect() to the list page, BUT a redirect
- * to /login (a legacy no-user answer, #2034) saved nothing: check isSignedOutRejection (lib/auth/signed-out) first, and
+ * to /login (a legacy no-user answer, #2034) saved nothing: check isSignedOut (lib/auth/signed-out) first, and
  * treat only the rest as a save.
  */
 export function isNextRedirect(e: unknown): boolean {

@@ -3,9 +3,9 @@
  */
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { enqueue, type QueueItem } from '@/lib/offline/queue'
-import { idbClear, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/idb'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { enqueue, STALE_MS, type QueueItem } from '@/lib/offline/queue'
+import { idbClear, idbGet, idbPut, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/idb'
 import { setRowFailed } from '@/lib/offline/__tests__/helpers/queue-rows'
 import { mockLocalUser } from '@/lib/offline/__tests__/helpers/local-user'
 import QueueFailedList from '../QueueFailedList'
@@ -53,6 +53,41 @@ describe('QueueFailedList — retired forms', () => {
     render(<QueueFailedList />)
     expect(await screen.findByText('Sound-off — Start')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument()
+  })
+})
+
+// #759: the server dates a sound-off or day-off when it arrives, so one over 14 days old must never be sent late: no
+// Retry, and the guard is told what to do instead of a button that does nothing.
+describe('QueueFailedList — sound-offs past 14 days', () => {
+  const tooOld = /can no longer be sent. Tell the office about it, then tap Discard/
+
+  it('a Retry that aged out while the list was open writes nothing and the button goes', async () => {
+    await enqueue(item('o', 'guard-soundoff', 'Sound-off — Start'))
+    await setRowFailed('o', 'boom')
+    render(<QueueFailedList />)
+    const button = await screen.findByRole('button', { name: 'Retry' })
+    const stored = await idbGet<QueueItem>('queue', 'o')
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + STALE_MS + 60_000 })
+    try {
+      fireEvent.click(button)
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull())
+      expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument()
+      expect(screen.getByText('boom')).toBeInTheDocument()
+      expect(screen.getByText(tooOld)).toBeInTheDocument()
+      expect(await idbGet<QueueItem>('queue', 'o')).toEqual(stored)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('one the 14-day rule failed says so once, with Discard only', async () => {
+    await idbPut('queue', { ...item('p', 'sa-soundoff', 'SA Sound-off'), v: 1, status: 'pending', attempts: 1, lastError: 'Network — will retry.', savedAt: Date.now() - STALE_MS - 60_000 })
+    render(<QueueFailedList />)
+    expect(await screen.findByText(tooOld)).toBeInTheDocument()
+    expect(screen.getAllByText(tooOld)).toHaveLength(1)
+    expect(screen.queryByText('Network — will retry.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument()
   })
 })

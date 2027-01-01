@@ -65,7 +65,7 @@ export default function Toolbar({
   }, [])
 
   return (
-    <div className="flex flex-wrap items-center gap-2 shrink-0">
+    <div className="flex flex-wrap items-center gap-2">
       {canFileMovements && (
         <button
           type="button"

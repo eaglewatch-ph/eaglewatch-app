@@ -102,6 +102,8 @@ interface World {
   /** Rows of doc201_tracker_dates, or the error reading them. */
   tracker?: unknown[]
   trackerError?: unknown
+  /** An error reading doc201_renewal_submissions. */
+  renewalError?: unknown
   /** An error for doc201_mark_tracker_dates. */
   markError?: unknown
   /** document_types.id per record key (default: TYPE_IDS). */
@@ -176,6 +178,7 @@ function world(w: World) {
 
   const handler: Handler = (table, calls) => {
     if (table === 'doc201_tracker_dates') return w.trackerError ? { error: w.trackerError } : { data: w.tracker ?? [] }
+    if (table === 'doc201_renewal_submissions' && w.renewalError) return { error: w.renewalError }
     if (isBatchTable(table)) {
       if (hasCall(calls, 'gt')) return w.committedError ? { error: w.committedError } : { data: w.committed ?? [] }
       if (isClaim(table, calls)) {
@@ -336,6 +339,15 @@ describe('commit claim (lease)', () => {
     world({ batch: stuckBatch(null) })
     mocks.block.mockResolvedValueOnce('Could not check for an unfinished import. Nothing has been saved — please try again.')
     expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: 'Could not check for an unfinished import. Nothing has been saved — please try again.' })
+  })
+
+  // Failure caught: the renewal read fails, no approval is known, and Confirm writes older file dates over approved ones.
+  it('a failed renewal read on the first attempt stages nothing, writes nothing and releases the claim', async () => {
+    const { chains, rpcCalls } = world({ batch: stuckBatch(null), renewalError: { message: 'down' } })
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: expect.stringContaining('Nothing has been saved') })
+    expect(chains.some((c) => isStage(c.table, c.calls))).toBe(false)
+    expect(rpcCalls).toEqual([])
+    expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
   })
 
   it('releases the claim when the commit throws', async () => {

@@ -9,7 +9,7 @@ const row = (over: Partial<ShiftChangeRow> = {}): ShiftChangeRow => ({
     { field: 'duty_ds_start', label: 'Day shift start', from: '06:00', to: '07:00' },
     { field: 'duty_ds_end', label: 'Day shift end', from: '18:00', to: '19:00' },
   ],
-  reviewable: true, review: null, ...over,
+  reviewable: true, review: null, newTimes: {}, ...over,
 })
 
 describe('buildShiftChangesCsv', () => {

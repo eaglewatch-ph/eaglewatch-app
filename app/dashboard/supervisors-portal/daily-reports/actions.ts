@@ -11,7 +11,7 @@ import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { activeRoles, getMyProfileRead, requireSupervisorOrAdmin, assertDetachmentAccess } from '@/lib/auth'
 import { isAdminRole } from '@/lib/roles'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
-import { throwSignedOut, isSignedOutRejection } from '@/lib/auth/signed-out'
+import { throwSignedOut, isSignedOut } from '@/lib/auth/signed-out'
 import { validateTenantName, validateJrfSignedOn } from '@/lib/augmentation/tenant-jrf'
 import { PORTAL_BASE, portalScopeHref, readPortalScope } from '@/components/nav/portal-nav-config'
 import { ROLE_CHECK_RETRY } from '@/lib/soundoff/soundoff-inspection-routes'
@@ -105,7 +105,7 @@ export async function submitAugmentationReport(formData: FormData) {
   try {
     rbacGate = await requireSectionEdit('reports-supervisor')
   } catch (error) {
-    if (isSignedOutRejection(error)) throw error
+    if (isSignedOut(error)) throw error
     console.error('[augmentation] section gate read failed', { error })
     return { ok: false, ...ROLE_CHECK_RETRY }
   }

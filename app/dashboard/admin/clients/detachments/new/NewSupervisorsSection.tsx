@@ -1,6 +1,6 @@
 'use client'
 
-// The Supervisors tab on "Add Detachment": the saved tab's table over a light picker list, plus the "at least one person"
+// The Supervisors tab on "Add Detachment": a draft table over a light picker list, plus the "at least one person"
 // rule as native validity on a proxy input, which is mounted whether or not the list has loaded.
 import { useEffect, useRef, useState } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -50,7 +50,7 @@ export default function NewSupervisorsSection({ required }: {
       </p>
       {refused && problem && <p className="text-sm text-danger-fg">{problem}</p>}
       {data ? (
-        <SupervisorsTable options={data.supervisors} defaultAssigned={[]} today={data.today}
+        <SupervisorsTable options={data.supervisors} today={data.today}
           requirePosition={required} onRowsChange={setRows} />
       ) : error ? (
         <div role="alert" className="rounded-xl border bg-danger-bg p-4 text-sm text-danger-fg">

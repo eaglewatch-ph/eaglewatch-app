@@ -30,8 +30,9 @@ const KIND = 'master_lists.slot_link_rematch_digest'
 const FP_KEY = 'master_lists.slot_link_rematch.last_fingerprint'
 
 export const GET = withCronHealth(slotLinkRematchDigest, async (sb) => {
-  // Owner kill-switch + registry Email channel toggle — skip without computing
-  // or advancing the cursor. A skip is a successful run (heartbeat + ok).
+  // Owner kill-switch, or no channel left at all: skip without computing or
+  // advancing the cursor. A skip is a successful run (heartbeat + ok). The
+  // Email toggle alone never skips: the in-app notice still goes out.
   const { data: reg } = await sb
     .from('notification_registry')
     .select('enabled, channels')
@@ -39,9 +40,9 @@ export const GET = withCronHealth(slotLinkRematchDigest, async (sb) => {
     .eq('key', KIND)
     .maybeSingle()
   if (!reg || reg.enabled !== true) return { skipped: true, reason: 'disabled' }
-  if (!(Array.isArray(reg.channels) && reg.channels.includes('email'))) {
-    return { skipped: true, reason: 'email_channel_off' }
-  }
+  const channels: unknown[] = Array.isArray(reg.channels) ? reg.channels : []
+  const emailOn = channels.includes('email')
+  if (!emailOn && !channels.includes('in_app')) return { skipped: true, reason: 'no_channel' }
 
   const rows = await loadUnlinkedWorklist(sb as SupabaseClient)
   const strong: StrongRowLite[] = rows
@@ -72,13 +73,16 @@ export const GET = withCronHealth(slotLinkRematchDigest, async (sb) => {
         added: decision.addedRowIds.length,
         fingerprint: decision.fingerprint,
       },
-      restrictChannels: occ.restrictChannels,
+      // Email channel off: inbox only. The restriction matters: the legacy all-admin path ignores registry channels.
+      restrictChannels: occ.restrictChannels ?? (emailOn ? undefined : ['in_app']),
       // Stable per PHT day (#1995): a same-day retry reuses each recipient's provider key.
       idempotencyBase: `${KIND}:${todayPHT()}`,
     })
     await occ.record(res)
     // notifyAdmins swallows a failed admin_notifications insert; don't advance the cursor when the digest was never delivered (#2208).
     assertAdminNoticeDelivered(res, 'slot_link_rematch_digest')
+    // Email off and no inbox channel in the notifier's copy of the registry: nothing was delivered, so leave the cursor.
+    if (!emailOn && !res.inAppExpected) return { skipped: true, reason: 'no_channel' }
   }
   // Advance the cursor on every successful run (fired or not) so steady-state
   // stays silent and any later newly-strong row re-fires.

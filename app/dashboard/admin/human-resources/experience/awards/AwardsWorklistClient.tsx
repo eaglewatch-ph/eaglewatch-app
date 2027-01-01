@@ -29,7 +29,7 @@ import { MILESTONE_TIERS, tierAllowsCertificate } from '../tiers'
 import { AwardStamp } from '@/components/experience/AwardStamp'
 import { TAP_MD, TAP_ICON_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { actionFailureText } from '@/lib/ui/failure-text'
-import { SIGNED_OUT_NOTE, isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
 const PER_PAGE = 25
 const MAX_NOTE_LEN = 500
@@ -47,11 +47,11 @@ function rowKey(r: { id: string; milestoneYears: number; anniversaryDate: string
 /** A `run` call rejected (network drop / deploy) partway through runBatched. Carries
  *  the progress so far so the rejected-call message can still say how many rows
  *  are done; the raw exception is deliberately NOT kept (never shown to users).
- *  `signedOut` marks a signed-out rejection that came after earlier chunks had committed;
- *  `done` is the targets of those committed chunks. */
+ *  `turnedAway` is the fixed sentence of a signed-out or account-gate rejection that came after earlier chunks had
+ *  committed; `done` is the targets of those committed chunks. */
 class BatchRejected extends Error {
   constructor(
-    readonly completed: number, readonly requested: number, readonly signedOut = false,
+    readonly completed: number, readonly requested: number, readonly turnedAway?: string,
     readonly done: MilestoneAwardRow[] = [],
   ) {
     super('batch run rejected')
@@ -64,7 +64,7 @@ class BatchRejected extends Error {
  *  losing that progress behind a single aggregate error — a select-all on a
  *  first-adoption backlog can exceed the per-call cap the server actions
  *  enforce (MAX_BATCH there = AWARDS_MAX_BATCH here). A REJECTED chunk is rethrown
- *  as BatchRejected so the completed count survives it too (a signed-out one with nothing completed is rethrown as is). */
+ *  as BatchRejected so the completed count survives it too (a turned-away one with nothing completed is rethrown as is). */
 async function runBatched<T extends MilestoneAwardRow>(
   targets: T[],
   run: (chunk: T[]) => Promise<{ ok: true; count: number } | { ok: false; error: string }>,
@@ -76,11 +76,11 @@ async function runBatched<T extends MilestoneAwardRow>(
     try {
       res = await run(slice)
     } catch (e) {
-      // A signed-out rejection with nothing completed passes through unchanged; after completed chunks it keeps the count and carries the
-      // signed-out flag, so runAndRepaint shows the signed-out note plus the count and skips the re-read.
-      const signedOut = isSignedOutRejection(e)
-      if (signedOut && total === 0) throw e
-      throw new BatchRejected(total, targets.length, signedOut, targets.slice(0, i))
+      // A turned-away call (signed out or account gate) with nothing completed passes through unchanged; after completed chunks it keeps
+      // the count and carries its sentence, so runAndRepaint shows that sentence plus the count and skips the re-read.
+      const turnedAway = isSignedOutRejection(e) ? actionFailureText(e, '') : undefined
+      if (turnedAway && total === 0) throw e
+      throw new BatchRejected(total, targets.length, turnedAway, targets.slice(0, i))
     }
     if (!res.ok) {
       return total > 0
@@ -355,7 +355,7 @@ export function AwardsWorklistClient({
     onSuccess?: () => void,
   ) {
     startTransition(async () => {
-      let signedOut = false
+      let turnedAway = false
       try {
         const res = await work()
         // The server answered (ok or a returned error): drop a stale connection-lost toast. The repaint in finally covers any refresh it owed.
@@ -363,14 +363,15 @@ export function AwardsWorklistClient({
         if (!res.ok) setActionError(res.error)
         else onSuccess?.()
       } catch (e) {
-        signedOut = isSignedOutRejection(e) || (e instanceof BatchRejected && e.signedOut)
+        const earlier = e instanceof BatchRejected ? e.turnedAway : undefined
+        turnedAway = isSignedOutRejection(e) || !!earlier
         // PR B convention: no raw exception text; a static breadcrumb label.
         addBreadcrumbLazy('action.rejected', `awards:${label}`)
         const progress = e instanceof BatchRejected && e.completed > 0
           ? ` (${e.completed} of ${e.requested} already completed)`
           : ''
-        setActionError(`${signedOut ? SIGNED_OUT_NOTE : actionFailureText(e, `${verb} failed — check your connection and try again. ${partial}`)}${progress}`)
-        // Chunks that committed before ANY rejection (signed out, or a dropped connection whose recovery probe re-reads nothing) must not be sent
+        setActionError(`${earlier ?? actionFailureText(e, `${verb} failed — check your connection and try again. ${partial}`)}${progress}`)
+        // Chunks that committed before ANY rejection (turned away, or a dropped connection whose recovery probe re-reads nothing) must not be sent
         // again: drop the selection and lock those rows. The lock clears when fresh rows arrive (see the effect on `rows`).
         if (progress && e instanceof BatchRejected) {
           setSelected(new Set())
@@ -379,7 +380,7 @@ export function AwardsWorklistClient({
       } finally {
         // Every repaint probes first so a dropped connection cannot hard-reload the page; awaited inside the transition, so the controls stay locked
         // until the refreshed rows land.
-        if (signedOut) { /* signed out: a re-read would redirect to /login; rows that did commit are locked in doneKeys instead (as they are after any rejection) */ } else await safeRefresh({ startTransition })
+        if (turnedAway) { /* signed out or gated: a re-read would leave the page; rows that did commit are locked in doneKeys instead (as they are after any rejection) */ } else await safeRefresh({ startTransition })
       }
     })
   }

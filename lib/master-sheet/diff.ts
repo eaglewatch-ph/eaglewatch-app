@@ -1,3 +1,4 @@
+import type { RequirementValues } from '@/lib/client-requirements/fields'
 import type { IdofEntry } from '@/types/master-lists'
 import { COMPARE_ONLY_FIELDS } from './fields'
 import { isLiveDetachment } from '@/lib/detachments/pools'
@@ -47,6 +48,8 @@ export type DiffInput = {
   /** One PHT date for the whole check: the 7 days compared start here. */
   todayPht: string
   uniformCanon?: (v: string) => string
+  /** Each client's requirements: a site with a blank column follows them. */
+  clientReqs: Map<string, { values: RequirementValues; version: number }>
 }
 
 export { STAND_IN_LABEL }
@@ -68,8 +71,9 @@ export function computeDifferences(input: DiffInput): Difference[] {
   const comparedDets = new Set([...trusted].filter((r) => r.isLive).flatMap((r) => sitesByRow.get(r.rowId) ?? []))
 
   // ---- spec: exactly what an import would change (same mapping, same equality), plus the compare-only fields
-  for (const p of buildImportPreview(rows, links, dets, batches, input.uniformCanon)) {
+  for (const p of buildImportPreview(rows, links, dets, batches, input.uniformCanon, input.clientReqs)) {
     for (const c of p.changes) {
+      if (c.writeOnly) continue
       out.push({ sheetRowId: p.sheetRowId, detachmentId: p.detachmentId, kind: 'spec', field: c.field, sheetValue: show(c.sheet), appValue: show(c.appShown !== undefined ? c.appShown : c.app) })
     }
     for (const e of p.errors) {

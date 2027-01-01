@@ -55,14 +55,14 @@ export interface RosterRow {
 }
 
 /** Why this roster cannot be saved with a new detachment, or null. Covers what the database would refuse after the insert
- *  (a second Security Assistant employee), so it is refused before anything is written. */
+ *  (a second Security Assistant, by employee type or by position), so it is refused before anything is written. */
 export function rosterProblem(rows: readonly RosterRow[], required: boolean): string | null {
   const picked = rows.filter((r) => r.employee_id)
   const fail = (problem: string) => `Supervisors tab: ${problem}`
   if (required && picked.length === 0) return fail('add at least one supervisor or Security Assistant.')
   if (required && picked.some((r) => !r.position)) return fail('choose a position for every person.')
   if (new Set(picked.map((r) => r.employee_id)).size !== picked.length) return fail('the same person is listed twice.')
-  if (picked.filter((r) => r.employee_type === 'sa').length > 1) {
+  if (picked.filter((r) => r.employee_type === 'sa' || r.position === 'Security Assistant').length > 1) {
     return fail('a detachment can have only one Security Assistant. Remove one of them.')
   }
   return null

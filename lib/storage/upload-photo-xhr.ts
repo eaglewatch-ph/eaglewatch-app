@@ -37,7 +37,8 @@ export type XhrUploadResult =
   // `missingUserId`: expectedUserId was passed but empty, so nothing was requested (retryable once signed in; never the NO_SESSION fallback).
   // `network`: the request itself failed (xhr.onerror: connection lost / reset, no HTTP reply at all). Retryable once the
   // signal is back; HTTP-status failures and size/type refusals never carry it.
-  | { ok: false; error: string; rejected?: StorageRejection; stalled?: true; sessionTimeout?: true; accountMismatch?: true; missingUserId?: true; network?: true }
+  // `denied`: storage refused the insert under row-level security (#724). What that means depends on the bucket's policy.
+  | { ok: false; error: string; rejected?: StorageRejection; stalled?: true; sessionTimeout?: true; accountMismatch?: true; missingUserId?: true; network?: true; denied?: true }
 
 // getSession() can hang forever when supabase-js's auth lock is stuck (see lib/supabase/client.ts), so it is time-boxed.
 export const SESSION_TIMEOUT_MS = GET_SESSION_TIMEOUT_MS
@@ -111,6 +112,51 @@ async function resolveToken(
   if (r === 'aborted') return 'aborted'
   if (r === 'user-mismatch') return 'account-mismatch'
   return typeof r === 'string' ? 'timeout' : r
+}
+
+const LOGIN_CHECK_TIMEOUT_MS = 10_000
+
+/**
+ * Is this account's login still active? Asked before sending a photo storage may refuse only after the whole body is up (#760).
+ * NEVER throws: only a plain true / false from the database counts, everything else (no token, another account, timeout, any
+ * other reply) is 'unknown'.
+ */
+export async function checkLoginActive(
+  { expectedUserId, signal }: { expectedUserId: string; signal?: AbortSignal },
+): Promise<'active' | 'inactive' | 'unknown'> {
+  const request = new AbortController()
+  const abort = () => request.abort()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const resolved = await resolveToken(createClient(), signal, expectedUserId)
+    if (typeof resolved === 'string' || signal?.aborted) return 'unknown'
+    signal?.addEventListener('abort', abort, { once: true })
+    timer = setTimeout(abort, LOGIN_CHECK_TIMEOUT_MS)
+    const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/is_active_user`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${resolved.token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, 'content-type': 'application/json' },
+      body: '{}',
+      signal: request.signal,
+    })
+    if (res.status !== 200) return 'unknown'
+    const body: unknown = await res.json()
+    return body === true ? 'active' : body === false ? 'inactive' : 'unknown'
+  } catch {
+    return 'unknown'
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
+// Matched on the body's message, not the status: an expired token is also answered 403 "Unauthorized".
+function isRowPolicyRefusal(body: string): boolean {
+  try {
+    const message = (JSON.parse(body) as { message?: unknown } | null)?.message
+    return typeof message === 'string' && /row-level security/i.test(message)
+  } catch {
+    return false
+  }
 }
 
 export interface XhrUploadOpts {
@@ -196,7 +242,8 @@ export async function uploadWithProgress(file: File, opts: XhrUploadOpts): Promi
         // storage-api reports size/type refusals as HTTP 400 + JSON {statusCode:"413"|"415"}.
         const rejected = classifyStorageRejection(xhr.status, xhr.responseText ?? '')
         if (rejected) { done({ ok: false, error: storageRejectionMessage(rejected, opts.bucket), rejected }); return }
-        done({ ok: false, error: `Upload failed (${xhr.status}). Check your connection and try again.` })
+        const denied = isRowPolicyRefusal(xhr.responseText ?? '')
+        done({ ok: false, error: `Upload failed (${xhr.status}). Check your connection and try again.`, ...(denied && { denied: true as const }) })
       }
     }
     xhr.onerror = () => done({ ok: false, error: 'Could not upload — check your connection and try again.', network: true })

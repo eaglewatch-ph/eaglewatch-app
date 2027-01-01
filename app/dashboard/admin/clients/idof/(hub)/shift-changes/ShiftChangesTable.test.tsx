@@ -19,7 +19,7 @@ const base: ShiftChangeRow = {
   id: 'a1', changedAt: '2026-10-05T02:00:00Z', detachmentId: 'd1', detachmentName: 'Alpha Store', detachmentFound: true,
   detachmentCode: 'C-1', clientName: 'Client A', changer: { name: 'Santos, Sally', kind: 'sa' },
   changes: [{ field: 'duty_ds_start', label: 'Day shift start', from: '06:00', to: '07:00' }],
-  reviewable: true, review: null,
+  reviewable: true, review: null, newTimes: {},
 }
 const reviewedRow: ShiftChangeRow = {
   ...base, id: 'a2',
@@ -43,6 +43,22 @@ describe('ShiftChangesTable', () => {
     expect(screen.getAllByRole('button', { name: /^Mark reviewed/ })).toHaveLength(1)
     expect(screen.getByText(/Reviewed by Adam Admin/)).toBeTruthy()
     expect(screen.getAllByRole('button', { name: /^Undo/ })).toHaveLength(1)
+  })
+
+  it('marks only hours that differ from the order, and an unread order says so', () => {
+    const { container } = render(
+      <ShiftChangesTable
+        rows={[base, { ...base, id: 'a2' }, { ...base, id: 'a3' }]}
+        canReview={false}
+        hourChecks={{
+          a1: [{ shift: 'ds', hours: 10, rates: [12], differs: true }],
+          a2: [{ shift: 'ns', hours: 12, rates: [12], differs: false }],
+          a3: [{ shift: 'ds', hours: 10, rates: null, differs: false }],
+        }}
+      />,
+    )
+    const cells = [...container.querySelectorAll('tbody tr')].map((tr) => tr.querySelectorAll('td')[4].textContent)
+    expect(cells).toEqual(['Day: 10 h · order 12 hDiffers', 'Night: 12 h · order 12 h', 'Day: 10 h · could not check'])
   })
 
   it('a viewer without Clients edit sees the state but no buttons', () => {

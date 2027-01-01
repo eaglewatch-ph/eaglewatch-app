@@ -11,8 +11,10 @@ import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/l
 import {
   addCurriculumAssignment, removeCurriculumAssignment,
   setAssignmentCadence, clearAssignmentCadence, setModuleCadence, clearModuleCadence,
-  bulkSetCadence, previewCadenceImpact,
+  bulkSetCadence, previewCadenceImpact, previewCadenceClear,
 } from './actions'
+import type { CadenceClearImpact, ResumedRule } from '@/lib/training/cadence-preview'
+import type { CadenceExpected } from '@/lib/training/cadence-write'
 import type { CurriculumAssignmentsView, AssignmentTargetView, CurriculumModuleLite } from './loader'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
@@ -26,13 +28,21 @@ const wholeNumber = (value: string) => (Number.isInteger(Number(value)) && Numbe
 const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-base md:text-xs'
 
 type Result = { ok: boolean; error?: string }
-type PreviewArgs = {
-  moduleId?: string | null; detachmentId?: string | null; clientId?: string | null
-  mode: 'interval' | 'never'; value?: number | null; unit?: 'months' | 'days' | null
-}
+type ClearPreviewArgs = { moduleId?: string | null; detachmentId?: string | null; clientId?: string | null }
+type SetPreviewArgs = ClearPreviewArgs & { mode: 'interval' | 'never'; value?: number | null; unit?: 'months' | 'days' | null }
+/** A change to check before it is written: setting a refresher (it has a `mode`), or clearing one. */
+type PreviewArgs = SetPreviewArgs | ClearPreviewArgs
 type RunOpts = { label?: string; mayHaveWritten?: boolean; onSettled?: () => void }
+/** `expected` is passed to a clear only: the setting its preview judged. */
+type Commit = (action: (expected?: CadenceExpected) => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts, checkedOn?: string) => void
+/** A refused clear means the shown setting is out of date, so a returned failure re-reads. */
+const CLEAR_OPTS: RunOpts = { mayHaveWritten: true }
 /** `checkedOn`: a bulk change is counted on its first target only, and the box says which. */
-type Confirm = { impact: { affectedGuards: number; dueNow: number; overdueNow: number }; run: () => void; label: string; checkedOn?: string }
+type Box = { label: string } & (
+  | { clear?: undefined; impact: { affectedGuards: number; dueNow: number; overdueNow: number }; checkedOn?: string }
+  | { clear: 'track' | 'module'; impact: CadenceClearImpact }
+)
+type Confirm = Box & { run: () => void }
 type Removal = { name: string; kind: 'client' | 'detachment' | 'position'; action: () => Promise<Result> }
 
 export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownToAll }: {
@@ -49,7 +59,8 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
 
   /** Every assignment / cadence write goes through here. The actions no longer revalidatePath(),
    *  so the refresh is the ONLY repaint: once on success; on a returned failure only when the
-   *  action may have written before failing (`mayHaveWritten` — the bulk cadence write); and once
+   *  shown rows may be out of date (`mayHaveWritten` — the bulk cadence write, which can fail part
+   *  way, and a clear, which is refused when the setting changed); and once
    *  when the call REJECTS (network drop, deploy), where the write may have landed with only the
    *  response lost. The recovery refreshes (a rejection, a returned failure that may have written, or
    *  a refresh owed by an earlier rejected call) go through useSafeRefresh, awaited inside the locking
@@ -78,24 +89,32 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
     })
   }
 
-  function commit(action: () => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts, checkedOn?: string) {
+  async function readPreview(preview: PreviewArgs, checkedOn?: string): Promise<{ ok: false; error?: string } | { ok: true; box: Box; expected?: CadenceExpected }> {
+    if ('mode' in preview) {
+      const p = await previewCadenceImpact({ curriculumId, ...preview })
+      if (!p.ok) return p
+      const label = preview.mode === 'never' ? 'Stop requiring re-certification' : `Apply every ${preview.value} ${preview.unit}`
+      return { ok: true, box: { impact: p.data!, checkedOn, label } }
+    }
+    const p = await previewCadenceClear({ curriculumId, ...preview })
+    if (!p.ok) return p
+    return { ok: true, expected: p.data!.expected, box: preview.moduleId
+      ? { clear: 'module', impact: p.data!, label: 'Remove setting' }
+      : { clear: 'track', impact: p.data!, label: 'Clear setting' } }
+  }
+
+  const commit: Commit = (action, preview, opts, checkedOn) => {
     if (!preview) { doRun(action, opts); return }
     setErr(null)
     // The preview is a read: a returned failure or a rejection writes nothing, so neither
     // refreshes, and the write action is never called.
     start(async () => {
       try {
-        const p = await previewCadenceImpact({ curriculumId, ...preview })
+        const p = await readPreview(preview, checkedOn)
         // The preview revalidates nothing: a refresh owed by an earlier rejected write (it may have landed) runs now.
         if (noteServerReached()) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
         if (!p.ok) { setErr(p.error ?? 'Preview failed'); return }
-        const i = p.data!
-        setConfirmState({
-          impact: i,
-          checkedOn,
-          label: preview.mode === 'never' ? 'Stop requiring re-certification' : `Apply every ${preview.value} ${preview.unit}`,
-          run: () => doRun(action, { ...opts, onSettled: () => setConfirmState(null) }),
-        })
+        setConfirmState({ ...p.box, run: () => doRun(() => action(p.expected), { ...opts, onSettled: () => setConfirmState(null) }) })
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'training:preview-cadence')
         setErr(actionFailureText(e, 'Preview failed — check your connection and try again.'))
@@ -190,14 +209,17 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
       {confirmState && (
         <ConfirmActionDialog
           open onOpenChange={(o) => { if (!o) setConfirmState(null) }}
-          title="Change the refresher?"
-          description={<>
+          title={confirmState.clear === 'track' ? 'Clear this refresher setting?'
+            : confirmState.clear === 'module' ? 'Remove this module\'s refresher setting?'
+            : 'Change the refresher?'}
+          description={confirmState.clear ? <ClearImpactText kind={confirmState.clear} impact={confirmState.impact} /> : <>
             This affects <span className="font-semibold tabular-nums">{confirmState.impact.affectedGuards}</span> guard{confirmState.impact.affectedGuards === 1 ? '' : 's'}
             {confirmState.impact.overdueNow > 0 && <> — <span className="font-semibold tabular-nums">{confirmState.impact.overdueNow}</span> become overdue immediately</>}
             {confirmState.impact.dueNow > 0 && <>{confirmState.impact.overdueNow > 0 ? ', ' : ' — '}<span className="font-semibold tabular-nums">{confirmState.impact.dueNow}</span> become due soon</>}.
             {confirmState.checkedOn && <> Checked on <span className="break-words font-semibold">{confirmState.checkedOn}</span> only; the other targets are not counted.</>}
           </>}
-          confirmLabel={confirmState.label} pending={pending} pendingLabel="Applying…"
+          confirmLabel={confirmState.label} pending={pending}
+          pendingLabel={confirmState.clear === 'track' ? 'Clearing…' : confirmState.clear === 'module' ? 'Removing…' : 'Applying…'}
           onConfirm={confirmState.run}
         />
       )}
@@ -219,6 +241,42 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
       )}
     </div>
     </Panel>
+  )
+}
+
+function ruleText({ value, unit, source }: ResumedRule) {
+  const rule = value && unit ? `every ${value} ${value === 1 ? unit.slice(0, -1) : unit}` : 'no refresher'
+  if (source === 'client') return `${rule} (from the client's setting)`
+  if (source === 'detachment') return `${rule} (from this detachment's setting)`
+  return value ? `${rule} (module default)` : rule
+}
+
+/** The body of the box that asks before a refresher setting is cleared. Spans only: the description is a paragraph. */
+function ClearImpactText({ kind, impact }: { kind: 'track' | 'module'; impact: CadenceClearImpact }) {
+  const { resumes, affectedGuards, overdueNow, dueNow } = impact
+  const become = (n: number) => (n === 1 ? 'becomes' : 'become')
+  return (
+    <>
+      {resumes.length === 0 ? (
+        <span className="block">{kind === 'module' ? 'This module\'s refresher stays the same.' : 'No module\'s refresher changes.'}</span>
+      ) : kind === 'module' ? (
+        <span className="block">After this, this module&apos;s refresher is: {ruleText(resumes[0])}.</span>
+      ) : (
+        <span className="block">
+          After this, these modules change to:
+          {resumes.map((r) => (
+            <span key={`${r.value}-${r.unit}-${r.source}`} className="block">{r.modules} module{r.modules === 1 ? '' : 's'}: {ruleText(r)}</span>
+          ))}
+        </span>
+      )}
+      <span className="mt-2 block">
+        {affectedGuards === 0 ? 'No guard\'s due date changes.' : <>
+          This affects <span className="font-semibold tabular-nums">{affectedGuards}</span> guard{affectedGuards === 1 ? '' : 's'}
+          {overdueNow > 0 && <> — <span className="font-semibold tabular-nums">{overdueNow}</span> {become(overdueNow)} overdue immediately</>}
+          {dueNow > 0 && <>{overdueNow > 0 ? ', ' : ' — '}<span className="font-semibold tabular-nums">{dueNow}</span> {become(dueNow)} due soon</>}.
+        </>}
+      </span>
+    </>
   )
 }
 
@@ -249,7 +307,7 @@ function targetIds(kind: 'client' | 'detachment', id: string): { detachmentId?: 
 function TargetRow({ curriculumId, target, kind, modules, pending, commit, onRemove }: {
   curriculumId: string; target: AssignmentTargetView; kind: 'client' | 'detachment'
   modules: CurriculumModuleLite[]; pending: boolean
-  commit: (action: () => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts) => void
+  commit: Commit
   onRemove: () => void
 }) {
   const ids = targetIds(kind, target.id)
@@ -268,7 +326,7 @@ function TargetRow({ curriculumId, target, kind, modules, pending, commit, onRem
           () => setAssignmentCadence({ curriculumId, ...ids, mode, value, unit }),
           { ...ids, mode, value, unit, moduleId: null },
         )}
-        onClear={() => commit(() => clearAssignmentCadence({ curriculumId, ...ids }))}
+        onClear={() => commit((expected) => clearAssignmentCadence({ curriculumId, ...ids, expected: expected! }), ids, CLEAR_OPTS)}
       />
 
       <ModuleCadenceList
@@ -378,7 +436,7 @@ function ModuleCadenceList({ curriculumId, ids, modules, overrides, pending, com
   curriculumId: string; ids: { detachmentId?: string; clientId?: string }
   modules: CurriculumModuleLite[]; overrides: { moduleId: string; moduleTitle: string; mode: 'interval' | 'never'; value: number | null; unit: 'months' | 'days' | null }[]
   pending: boolean
-  commit: (action: () => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts) => void
+  commit: Commit
 }) {
   const [adding, setAdding] = useState(false)
   const [moduleId, setModuleId] = useState('')
@@ -413,7 +471,7 @@ function ModuleCadenceList({ curriculumId, ids, modules, overrides, pending, com
               <span className="min-w-0 break-words font-medium text-foreground">{o.moduleTitle}:</span>
               <span>{o.mode === 'never' ? 'Never re-certify' : `every ${o.value} ${o.unit}`}</span>
               <Button type="button" variant="ghost" size="sm" disabled={pending} className={TAP_MD}
-                onClick={() => commit(() => clearModuleCadence({ curriculumId, moduleId: o.moduleId, ...ids }))}>Remove</Button>
+                onClick={() => commit((expected) => clearModuleCadence({ curriculumId, moduleId: o.moduleId, ...ids, expected: expected! }), { moduleId: o.moduleId, ...ids }, CLEAR_OPTS)}>Remove</Button>
             </li>
           ))}
         </ul>

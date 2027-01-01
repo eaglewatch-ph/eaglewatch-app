@@ -33,7 +33,7 @@ export const OPTION_LISTS: Record<OptionListKey, ListConfig> = {
     addSections: ['human-resources'], manageSections: ['human-resources'],
   },
   uniform_type: {
-    noun: 'uniform type', nounPlural: 'uniform types', usageLabel: 'detachments',
+    noun: 'uniform type', nounPlural: 'uniform types', usageLabel: 'detachments and client requirements',
     addSections: ['clients'], manageSections: ['clients'],
   },
   religion: {

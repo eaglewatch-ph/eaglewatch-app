@@ -1,82 +1,83 @@
 'use client'
 
-// The promotions, demotions and role changes: a table from `md`, one ListCard per change below it.
+// Promotions and changes: a table from `md`, one ListCard per change below it.
 
 import Link from 'next/link'
 import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
-import { PhtDateTime } from '@/components/datetime/PhtDateTime'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import { EmptyState } from '@/components/ui/empty-state'
 import { StatusChip, type StatusTone } from '@/components/ui/status-chip'
-import type { ReclassificationRow } from '@/lib/employees/reclassification-history'
-import { RECLASSIFY_TYPE_LABEL, reclassifyDirectionShortLabel, type ReclassifiableType } from '@/lib/employees/reclassify-pure'
+import type { SupervisorChange, SupervisorChangeKind } from '@/lib/employees/supervisor-changes'
 import { flushPendingUrlDrafts } from '@/lib/use-url-draft'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import ReasonCell from './ReasonCell'
+import { CHANGE_WORD, changeDetail, changeSite, changedBy } from './changes-list'
 
-const TONE: Record<ReclassificationRow['direction'], StatusTone> = { promote: 'success', demote: 'warning', lateral: 'info' }
+const TONE: Record<SupervisorChangeKind, StatusTone> = {
+  promotion: 'success', position: 'success', demotion: 'warning', role: 'info', moved: 'info', added: 'neutral', removed: 'neutral',
+}
 
-const typeLabel = (type: string) => RECLASSIFY_TYPE_LABEL[type as ReclassifiableType] ?? type
-const fromTo = (r: ReclassificationRow) => `${typeLabel(r.from_type)} → ${typeLabel(r.to_type)}`
-const when = (r: ReclassificationRow) => <PhtDateTime value={r.changed_at} preset="medium" />
+const when = (c: SupervisorChange) => <PhtDate ymd={c.date} />
 
-const changeChip = (r: ReclassificationRow) => (
-  <StatusChip tone={TONE[r.direction]} icon="attention" className="whitespace-nowrap">
-    {reclassifyDirectionShortLabel(r.direction)}
+const changeChip = (c: SupervisorChange) => (
+  <StatusChip tone={TONE[c.kind]} icon="attention" className="whitespace-nowrap">
+    {CHANGE_WORD[c.kind]}
   </StatusChip>
 )
 
-function personLink(r: ReclassificationRow) {
+function personLink(c: SupervisorChange) {
   return (
-    <Link href={`/dashboard/admin/human-resources/employees/${r.employee_id}`} className={cn(TAP_MD, 'inline-flex items-center break-words font-medium hover:underline')}>
-      {r.full_name ?? '—'}
+    <Link href={`/dashboard/admin/human-resources/employees/${c.employeeId}`} className={cn(TAP_MD, 'inline-flex items-center break-words font-medium hover:underline')}>
+      {c.employeeName ?? '—'}
     </Link>
   )
 }
 
-const columns: RTColumn<ReclassificationRow>[] = [
-  // cardLabel '': the card's fact line already says the date.
+const columnsFor = (canAddReason: boolean): RTColumn<SupervisorChange>[] => [
+  // cardLabel '' (here and on Detachment): the card's fact line already says it.
   { id: 'date', label: 'Date', cardLabel: '', tdClassName: 'whitespace-nowrap', render: when },
   {
     id: 'person', label: 'Person', card: 'name', thClassName: 'min-w-44',
-    render: (r) => (
+    render: (c) => (
       <span className="inline-flex flex-wrap items-center gap-2">
-        {personLink(r)}
-        {r.guard_code && <span className="font-mono text-xs text-muted-foreground tabular-nums" translate="no">{r.guard_code}</span>}
+        {personLink(c)}
+        {c.guardCode && <span className="font-mono text-xs text-muted-foreground tabular-nums" translate="no">{c.guardCode}</span>}
       </span>
     ),
     cardRender: personLink,
   },
-  { id: 'code', label: 'Code', card: 'code', tableHidden: true, render: (r) => r.guard_code && <span translate="no">{r.guard_code}</span> },
+  { id: 'code', label: 'Code', card: 'code', tableHidden: true, render: (c) => c.guardCode && <span translate="no">{c.guardCode}</span> },
   {
     id: 'change', label: 'Change', card: 'chip',
-    render: (r) => (
+    render: (c) => (
       <span className="inline-flex flex-wrap items-center gap-2">
-        {changeChip(r)}
-        <span className="text-muted-foreground">{fromTo(r)}</span>
+        {changeChip(c)}
+        <span className="text-muted-foreground">{changeDetail(c)}</span>
       </span>
     ),
     cardRender: changeChip,
   },
-  { id: 'fact', label: 'From and to', card: 'fact', tableHidden: true, render: (r) => <>{fromTo(r)} · {when(r)}</> },
-  { id: 'detachment', label: 'Detachment', render: (r) => r.detachment_name ?? '—' },
-  { id: 'reason', label: 'Reason', render: (r) => <span className="break-words">{r.reason ?? '—'}</span> },
-  { id: 'changedBy', label: 'Changed by', render: (r) => <span className="break-all text-xs text-muted-foreground md:break-normal">{r.changed_by_email ?? '—'}</span> },
+  { id: 'fact', label: 'What and when', card: 'fact', tableHidden: true, render: (c) => <>{changeDetail(c)} · {changeSite(c)} · {when(c)}</> },
+  { id: 'detachment', label: 'Detachment', cardLabel: '', render: changeSite },
+  { id: 'reason', label: 'Reason', render: (c) => <ReasonCell change={c} canAddReason={canAddReason} /> },
+  { id: 'changedBy', label: 'Changed by', render: (c) => <span className="break-all text-xs text-muted-foreground md:break-normal">{changedBy(c)}</span> },
 ]
 
-export default function PromotionsTable({ rows, hasFilters, page }: { rows: ReclassificationRow[]; hasFilters: boolean; page: number }) {
+export default function PromotionsTable({ rows, hasFilters, page, canAddReason = false }: { rows: SupervisorChange[]; hasFilters: boolean; page: number; canAddReason?: boolean }) {
   const { writeParams } = useUrlParams()
   return (
     <ResponsiveTable
-      columns={columns}
+      columns={columnsFor(canAddReason)}
       rows={rows}
-      rowKey={(r) => r.id}
+      rowKey={(c) => c.key}
       cardVariant="list"
       page={page}
       emptyState={hasFilters ? (
         <EmptyState
           kind="no-match"
-          message="No promotions, demotions or role changes match these filters."
+          message="No changes match these filters."
           onClearFilters={() => {
             flushPendingUrlDrafts() // a search still inside the debounce would otherwise be written after the clear, undoing it
             writeParams((sp) => {
@@ -85,7 +86,7 @@ export default function PromotionsTable({ rows, hasFilters, page }: { rows: Recl
           }}
         />
       ) : (
-        <EmptyState kind="nothing-yet" message="No promotions, demotions or role changes yet." />
+        <EmptyState kind="nothing-yet" message="No promotions or changes yet." />
       )}
     />
   )

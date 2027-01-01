@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
+import { isDeepStrictEqual } from 'node:util'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { requireAdminSectionEdit, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logAuditEvent, resolveAuditContext } from '@/lib/audit-log'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
+import type { CadenceExpected } from '@/lib/training/cadence-write'
 
 // Admin Training writes must not revalidatePath: every caller router.refresh()es
 // on every path where the write may have landed (ModuleEditor, CurriculumAssignmentPanel,
@@ -12,7 +14,7 @@ import { analyzeFile } from '@/__tests__/helpers/action-calls'
 // push-only caller leaves Back/Forward stale unless the action revalidated).
 
 const FILE = 'app/dashboard/admin/training/actions.ts'
-const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact']
+const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact', 'previewCadenceClear']
 const KEEP = ['forceRetakeModule', 'createCurriculum']
 const DROP = ['createModule', 'updateModule', 'addLesson', 'deleteLesson', 'setLessonAudio', 'setLessonVideoUrl', 'importExam', 'setModuleStatus',
   'addCurriculumAssignment', 'removeCurriculumAssignment', 'updateCurriculum',
@@ -37,9 +39,18 @@ describe('admin training actions — single render per click', () => {
 // (the AST guard above proves the shape; this proves the value path end to end).
 const h = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
+  getRetroLockPreview: vi.fn(async () => ({ locked: 5, newlyLocked: 2 })),
+  savedSettings: vi.fn(async () => ({ retroEnforcementMode: 'soft', retroGraceDays: 14 })),
+  rpc: vi.fn(async (_fn: string, _args: Record<string, unknown>) => ({ data: true as boolean | null, error: null })),
+  upserts: [] as Record<string, unknown>[],
   lessonUpdates: [] as unknown[],
   lessonFilters: [] as unknown[][],
   inserts: [] as Record<string, unknown>[],
+  cadenceRows: [] as Record<string, unknown>[],
+  // The other tables a refresher clear reads, by name; training_cadence_overrides is read from cadenceRows.
+  cadenceReads: {} as Record<string, unknown[]>,
+  // Runs when the clear call reaches the database: after the action's re-read, before anything is compared or deleted.
+  beforeClear: null as null | (() => void),
   lessonUpdateResult: { data: { id: 'l-1' }, error: null } as { data: { id: string } | null; error: { message: string; code?: string } | null },
 }))
 vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }))
@@ -56,9 +67,15 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(() => ({
-    from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }),
-      upsert: async () => ({ error: null }),
+    from: (table: string) => ({
+      select: () => {
+        const rows = table === 'training_cadence_overrides' ? h.cadenceRows : h.cadenceReads[table]
+        if (!rows) return { eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }
+        const q: any = { eq: () => q, is: () => q, not: () => q, in: () => q, order: () => q,
+          range: async () => ({ data: rows, error: null }), maybeSingle: async () => ({ data: rows[0] ?? null, error: null }) }
+        return q
+      },
+      upsert: async (row: Record<string, unknown>) => { h.upserts.push(row); return { error: null } },
       update: (patch: unknown) => {
         h.lessonUpdates.push(patch)
         return {
@@ -70,11 +87,35 @@ vi.mock('@/lib/supabase/admin', () => ({
       },
       insert: (row: Record<string, unknown>) => { h.inserts.push(row); return { select: () => ({ single: async () => ({ data: { id: 'c-1' }, error: null }) }) } },
     }),
+    // clear_training_cadence_override: deletes the row by id only while the rules sent are still the stored ones.
+    rpc: async (fn: string, args: { p_override_id: string; p_rules: unknown }) => {
+      if (fn !== 'clear_training_cadence_override') return h.rpc(fn, args)
+      h.beforeClear?.()
+      const row = h.cadenceRows.find((r) => r.id === args.p_override_id)
+      if (!row) return { data: 'changed', error: null }
+      const byId = (list: any[]) => [...list].sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      const sent = args.p_rules as { client_id: unknown; due_soon_value: unknown; modules: unknown[]; overrides: unknown[] }
+      const site = (h.cadenceReads.detachments as any[] | undefined)?.find((d) => d.id === row.detachment_id)
+      const live = {
+        client_id: row.detachment_id ? site?.client_id ?? null : row.client_id,
+        due_soon_value: (h.cadenceReads.app_settings as any[] | undefined)?.[0]?.value ?? null,
+        modules: byId((h.cadenceReads.training_modules as any[]).map((m) => ({ id: m.id, value: m.refresher_interval_value, unit: m.refresher_interval_unit }))),
+        overrides: byId(h.cadenceRows.map((o) => ({ id: o.id, module_id: o.module_id, detachment_id: o.detachment_id, client_id: o.client_id,
+          mode: o.mode, value: o.refresher_interval_value, unit: o.refresher_interval_unit }))),
+      }
+      if (!isDeepStrictEqual(live, { client_id: sent.client_id, due_soon_value: sent.due_soon_value, modules: byId(sent.modules), overrides: byId(sent.overrides) })) return { data: 'changed', error: null }
+      h.cadenceRows = h.cadenceRows.filter((r) => r !== row)
+      return { data: 'cleared', error: null }
+    },
   })),
 }))
 vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: vi.fn(async () => undefined),
   resolveAuditContext: vi.fn(async () => ({ actor: { id: 'u-1', email: 'admin@example.test', role: 'admin' }, ip: '203.0.113.7', userAgent: 'vitest' })),
+}))
+vi.mock('@/lib/training/retro-admin', () => ({ getRetroLockPreview: h.getRetroLockPreview }))
+vi.mock('@/lib/training/settings', async (original) => ({
+  ...(await original<typeof import('@/lib/training/settings')>()), getTrainingDashboardSettingsStrict: h.savedSettings,
 }))
 
 describe('admin training actions — behaviour', () => {
@@ -198,6 +239,113 @@ describe('createAudioUploadUrl ids', () => {
   })
 })
 
+// A confirm box opened on one setting must not delete one saved since: finished modules could turn overdue with no warning.
+describe('clearing a refresher setting that may have changed since its preview', () => {
+  const stored = {
+    id: 'o-1', curriculum_id: 'c-1', detachment_id: null, client_id: 'cl-1',
+    mode: 'interval', refresher_interval_value: 6, refresher_interval_unit: 'months',
+  }
+  const changed = { ok: false, error: 'This refresher setting, or what clearing it would do, changed after you opened the box. Nothing was cleared. Check it and try again.' }
+  const moduleDefault = { id: 'm-1', refresher_interval_value: null as number | null, refresher_interval_unit: null as string | null }
+  const clears = [
+    ['the track setting', null, async (expected: CadenceExpected) =>
+      (await import('../actions')).clearAssignmentCadence({ curriculumId: 'c-1', clientId: 'cl-1', expected })],
+    ['a module setting', 'm-1', async (expected: CadenceExpected) =>
+      (await import('../actions')).clearModuleCadence({ curriculumId: 'c-1', moduleId: 'm-1', clientId: 'cl-1', expected })],
+  ] as const
+  /** What the box was opened on: the real preview of the stored rows. */
+  async function preview(moduleId: string | null) {
+    const res = await (await import('../actions')).previewCadenceClear({ curriculumId: 'c-1', moduleId, clientId: 'cl-1' })
+    if (!res.ok) throw new Error(res.error)
+    return res.data!.expected
+  }
+  beforeEach(() => {
+    vi.mocked(logAuditEvent).mockClear()
+    h.cadenceReads = {
+      detachments: [{ id: 'd-1' }],
+      training_modules: [moduleDefault],
+      training_module_completions: [{ employee_id: 'e-1', module_id: 'm-1', completed_at: '2020-01-01T00:00:00Z', employees: { detachment_id: 'd-1' } }],
+      app_settings: [],
+    }
+  })
+  afterEach(() => { h.cadenceReads = {}; h.beforeClear = null })
+
+  // Catches a rule saved between the re-read and the clear: the box said no guard is affected, clearing makes one overdue.
+  it('a client rule changed after the re-read, before the clear: refused, row kept, no audit event', async () => {
+    const never = { mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }
+    const site = { ...stored, ...never, id: 'o-site', module_id: null, detachment_id: 'd-1', client_id: null }
+    const client = { ...stored, ...never, module_id: null }
+    h.cadenceRows = [site, client]
+    h.cadenceReads.detachments = [{ id: 'd-1', client_id: 'cl-1' }]
+    const actions = await import('../actions')
+    const shown = await actions.previewCadenceClear({ curriculumId: 'c-1', detachmentId: 'd-1' })
+    if (!shown.ok) throw new Error(shown.error)
+    const saved = { ...client, mode: 'interval', refresher_interval_value: 1, refresher_interval_unit: 'months' }
+    h.beforeClear = () => { h.cadenceRows = h.cadenceRows.map((r) => (r.id === client.id ? saved : r)) }
+    await expect(actions.clearAssignmentCadence({ curriculumId: 'c-1', detachmentId: 'd-1', expected: shown.data!.expected })).resolves.toEqual(changed)
+    expect(h.cadenceRows).toEqual([site, saved])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // Catches the due-soon window being saved between the re-read and the clear: the box counted due-soon guards with the old one.
+  it('the due-soon window changed after the re-read, before the clear: refused, row kept, no audit event', async () => {
+    const row = { ...stored, module_id: null }
+    h.cadenceRows = [row]
+    h.cadenceReads.app_settings = [{ value: '14' }]
+    const actions = await import('../actions')
+    const expected = await preview(null)
+    h.beforeClear = () => { h.cadenceReads.app_settings = [{ value: '30' }] }
+    await expect(actions.clearAssignmentCadence({ curriculumId: 'c-1', clientId: 'cl-1', expected })).resolves.toEqual(changed)
+    expect(h.cadenceRows).toEqual([row])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  describe.each(clears)('%s', (_name, moduleId, clear) => {
+    it.each([
+      ['mode', { mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }],
+      ['number', { refresher_interval_value: 12 }],
+      ['unit', { refresher_interval_unit: 'days' }],
+    ])('a changed %s: not deleted, no audit event', async (_what, change) => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      const expected = await preview(moduleId)
+      const row = { ...stored, module_id: moduleId, ...change }
+      h.cadenceRows = [row]
+      await expect(clear(expected)).resolves.toEqual(changed)
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    // Catches a setting removed and saved again with the same values being deleted by a box opened on the old one.
+    it('an identical row with another id: not deleted, no audit event', async () => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      const expected = await preview(moduleId)
+      const row = { ...stored, id: 'o-2', module_id: moduleId }
+      h.cadenceRows = [row]
+      await expect(clear(expected)).resolves.toEqual(changed)
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    // Catches a clear going through after the rule that resumes changed: the box said no guard is affected, one becomes overdue.
+    it('the same row but a changed fallback rule: not deleted, no audit event', async () => {
+      const row = { ...stored, module_id: moduleId, mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }
+      h.cadenceRows = [row]
+      const expected = await preview(moduleId)
+      h.cadenceReads.training_modules = [{ ...moduleDefault, refresher_interval_value: 1, refresher_interval_unit: 'months' }]
+      await expect(clear(expected)).resolves.toEqual(changed)
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    it('unchanged: deleted and audited', async () => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      await expect(clear(await preview(moduleId))).resolves.toEqual({ ok: true })
+      expect(h.cadenceRows).toEqual([])
+      expect(logAuditEvent).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
 type Read = { data?: unknown; count?: number | null; status?: number; error: { code: string; message: string } | null }
 
 /** A PostgREST-like query: every filter returns itself; awaiting it (or single / maybeSingle) gives `res`. A response holds at most
@@ -266,6 +414,151 @@ describe('setModuleStatus publish check', () => {
   })
 })
 
+// A write that can lock guards out: the SAVED mode and grace decide whether it needs a confirmation, not the card's page-load copy.
+describe('a change that tightens the lock in hard mode', () => {
+  const ID = '32800000-0000-4000-8000-0000000000c1'
+  const saved = (retroEnforcementMode: 'off' | 'soft' | 'hard', retroGraceDays = 14) =>
+    h.savedSettings.mockResolvedValue({ retroEnforcementMode, retroGraceDays })
+  const enforce = async (confirmed?: unknown) => (await import('../actions')).setCurriculumRetroEnforced(ID, true, confirmed as never)
+  const shorten = async (days: number, confirmed?: unknown) => (await import('../actions')).setRetroGraceDays(days, confirmed as never)
+  const writes = () => [...h.lessonUpdates, ...h.upserts, ...h.rpc.mock.calls]
+  const lockWrite = (mode: string, grace: number, what: { p_grace: number } | { p_curriculum_id: string }) =>
+    ['training_write_retro_lock', { p_expected_mode: mode, p_expected_grace: grace, p_grace: null, p_curriculum_id: null, ...what }]
+  const ASK = (savedGrace: number) => ({ ok: false, error: expect.stringMatching(/nothing was changed/i), confirm: { locked: 5, newlyLocked: 2, savedGrace } })
+
+  beforeEach(() => {
+    h.lessonUpdates.length = 0
+    h.upserts.length = 0
+    h.rpc.mockClear()
+    h.getRetroLockPreview.mockClear()
+    saved('hard')
+    vi.mocked(logAuditEvent).mockClear()
+  })
+
+  // A card opened in Soft, before the scheduled switch, locked guards on one tick with no box.
+  it('enforcing a curriculum without confirmed counts writes nothing and asks', async () => {
+    await expect(enforce()).resolves.toEqual(ASK(14))
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ enforceCurriculumId: ID })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // Another admin raised the period; the stale card took the new value for a longer one.
+  it('a period below the SAVED one writes nothing and asks, with the saved period', async () => {
+    saved('hard', 21)
+    await expect(shorten(10)).resolves.toEqual(ASK(21))
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ graceDays: 10 })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // The box showed one number and the write restricted another; a value that only looks like the counts is no confirmation.
+  it.each([
+    ['fewer newly restricted', { locked: 5, newlyLocked: 0 }],
+    ['another total', { locked: 3, newlyLocked: 2 }],
+    ['text for numbers', { locked: '5', newlyLocked: '2' }],
+    ['no object', true],
+    ['null', null],
+  ])('confirmed counts that differ (%s) write nothing and return the fresh ones', async (_name, confirmed) => {
+    await expect(enforce(confirmed)).resolves.toEqual(ASK(14))
+    await expect(shorten(3, confirmed)).resolves.toEqual(ASK(14))
+    expect(writes()).toEqual([])
+  })
+
+  it('writes and audits once the confirmed counts are the fresh ones', async () => {
+    const counts = { locked: 5, newlyLocked: 2 }
+    await expect(enforce(counts)).resolves.toEqual({ ok: true })
+    await expect(shorten(3, counts)).resolves.toEqual({ ok: true })
+    expect(writes()).toEqual([lockWrite('hard', 14, { p_curriculum_id: ID }), lockWrite('hard', 14, { p_grace: 3 })])
+    expect(logAuditEvent).toHaveBeenCalledTimes(2)
+    expect(logAuditEvent).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'training.retro_grace_days.change', metadata: { before: '14', after: '3' } }))
+  })
+
+  // Another admin switched to Hard, or saved a longer period, between the check and the write: the stale write restricted guards unasked.
+  it.each([
+    ['a new grace period', 'hard', 7, () => shorten(10), { p_grace: 10 }],
+    ['enforcing', 'soft', 14, () => enforce(), { p_curriculum_id: ID }],
+  ] as const)('%s is refused when the settings change between the check and the write', async (_name, mode, grace, act, what) => {
+    saved(mode, grace)
+    h.rpc.mockResolvedValueOnce({ data: false, error: null })
+    await expect(act()).resolves.toEqual({
+      ok: false, error: 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.',
+    })
+    expect(writes()).toEqual([lockWrite(mode, grace, what)])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // The function only ever ticks: unticking sent through it would leave the curriculum enforced.
+  it('unticking is a plain update to false', async () => {
+    const { setCurriculumRetroEnforced } = await import('../actions')
+    await expect(setCurriculumRetroEnforced(ID, false)).resolves.toEqual({ ok: true })
+    expect(writes()).toEqual([{ retro_enforced: false }])
+  })
+
+  // A question in front of a change that restricts nobody new is noise.
+  it.each([
+    ['a longer period', 'hard', () => shorten(21)],
+    ['the same period', 'hard', () => shorten(14)],
+    ['unticking', 'hard', async () => (await import('../actions')).setCurriculumRetroEnforced(ID, false)],
+    ['ticking in Soft', 'soft', () => enforce()],
+    ['a shorter period in Off', 'off', () => shorten(0)],
+  ] as const)('%s writes at once', async (_name, mode, act) => {
+    saved(mode)
+    await expect(act()).resolves.toEqual({ ok: true })
+    expect(writes()).toHaveLength(1)
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+  })
+
+  // A lost settings read taken as the defaults (Soft) let the change through unasked.
+  it.each([['enforcing', () => enforce()], ['a new grace period', () => shorten(3)]] as const)(
+    '%s writes nothing when the saved settings do not load', async (_name, act) => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      h.savedSettings.mockRejectedValueOnce(new Error('The training settings did not load'))
+      await expect(act()).resolves.toEqual({ ok: false, error: 'The saved settings could not be checked, so nothing was changed. Please try again.' })
+      expect(writes()).toEqual([])
+      spy.mockRestore()
+    })
+
+  it.each([['enforcing', () => enforce()], ['a shorter period', () => shorten(3)]] as const)(
+    '%s writes nothing when the count does not load', async (_name, act) => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      h.getRetroLockPreview.mockRejectedValueOnce(new Error('boom'))
+      await expect(act()).resolves.toEqual({ ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' })
+      expect(writes()).toEqual([])
+      spy.mockRestore()
+    })
+
+  // The id is written into a filter string: anything but a uuid could rewrite which enrolments are read.
+  it('refuses a curriculum id that is not a uuid: nothing is read or written', async () => {
+    const { setCurriculumRetroEnforced } = await import('../actions')
+    await expect(setCurriculumRetroEnforced('x),retro_enforced.eq.false', true)).resolves.toEqual({ ok: false, error: 'Missing curriculum.' })
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+    expect(writes()).toEqual([])
+  })
+
+  // The string "false" is truthy: it enforced the curriculum, and the audit row said "false".
+  it('refuses a tick value that is not a boolean: nothing is written', async () => {
+    saved('soft')
+    const { setCurriculumRetroEnforced } = await import('../actions')
+    await expect(setCurriculumRetroEnforced(ID, 'false' as never)).resolves.toEqual({ ok: false, error: 'Invalid value.' })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // The count reads every guard's training with the service-role client, so it stays behind the writes' own gate.
+  it.each([
+    ['without training edit', { ok: false, error: 'No edit access.' }],
+    ['with training edit but not an admin', { ok: true, access: { isAdmin: false } }],
+  ])('refuses a caller %s: nothing is read or written', async (_name, gateReply) => {
+    vi.mocked(requireSectionEdit).mockResolvedValueOnce(gateReply as never)
+    const res = await enforce()
+    expect(res.ok).toBe(false)
+    expect(res).not.toHaveProperty('confirm')
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+    expect(writes()).toEqual([])
+  })
+})
+
 describe('forceRetakeModule', () => {
   const OP = '32800000-0000-4000-8000-000000000051'
   async function retake(reply: { data: { reopened: number; replayed: boolean } | null; error: { code: string; message: string } | null }, operationId = OP) {
@@ -329,5 +622,17 @@ describe('forceRetakeModule', () => {
     expect(logAuditEvent).not.toHaveBeenCalled()
     expect(h.revalidatePath).not.toHaveBeenCalled()
     spy.mockRestore()
+  })
+})
+
+// The preview returns cohort counts read with the service-role client, so the training edit gate has to stand in front of it.
+describe('previewCadenceClear gate', () => {
+  it('refuses a caller without training edit: no service-role read', async () => {
+    vi.mocked(requireSectionEdit).mockResolvedValueOnce({ ok: false, error: 'You do not have edit access to Training.' } as never)
+    vi.mocked(createAdminClient).mockClear()
+    const { previewCadenceClear } = await import('../actions')
+    const res = await previewCadenceClear({ curriculumId: 'c-1', clientId: 'cl-1' })
+    expect(res).toEqual({ ok: false, error: 'You do not have edit access to Training.' })
+    expect(createAdminClient).not.toHaveBeenCalled()
   })
 })

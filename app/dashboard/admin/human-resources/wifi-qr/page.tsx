@@ -1,10 +1,12 @@
-// Printable Wi-Fi QR poster for the EWI office guest network. Guards and
-// visitors at the office scan the code with their phone camera to join
-// without typing the password. The SSID is a constant below; the password is
-// server-only env WIFI_GUEST_PASSWORD (never in the source tree).
+// Two printable QR posters for the EWI office. The first joins the guest network:
+// guards and visitors scan it with their phone camera instead of typing the
+// password. The SSID is a constant below; the password is server-only env
+// WIFI_GUEST_PASSWORD (never in the source tree). The second opens the
+// applicant sign-up page and needs no password.
 
 import QRCode from 'qrcode'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import SignUpQrPanel from './SignUpQrPanel'
 import WifiQrPanel from './WifiQrPanel'
 
 export const metadata = { title: 'WIFI QR' }
@@ -23,17 +25,40 @@ export default async function Page() {
   // An earlier value was committed here, so set the env to a NEW passphrase after changing it
   // on the router: never re-use the old one (it stays readable in the repo history).
   const password = process.env.WIFI_GUEST_PASSWORD?.trim()
-  if (!password) {
-    return (
-      <Alert>
-        <AlertDescription>The guest Wi-Fi password isn&apos;t set up yet. Ask the system owner to add it.</AlertDescription>
-      </Alert>
-    )
-  }
-  const payload = `WIFI:T:${WIFI_AUTH};S:${esc(WIFI_SSID)};P:${esc(password)};;`
-  const [svg, pngDataUrl] = await Promise.all([
-    QRCode.toString(payload, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 }),
-    QRCode.toDataURL(payload, { errorCorrectionLevel: 'M', margin: 2, width: 1024 }),
+  const signUpUrl = `${process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'}/apply`
+  const payload = password ? `WIFI:T:${WIFI_AUTH};S:${esc(WIFI_SSID)};P:${esc(password)};;` : null
+  const [wifiCodes, signUpSvg] = await Promise.all([
+    payload
+      ? Promise.all([
+          QRCode.toString(payload, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 }),
+          QRCode.toDataURL(payload, { errorCorrectionLevel: 'M', margin: 2, width: 1024 }),
+        ])
+      : null,
+    QRCode.toString(signUpUrl, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 }),
   ])
-  return <WifiQrPanel ssid={WIFI_SSID} password={password} svg={svg} pngDataUrl={pngDataUrl} />
+  return (
+    <>
+      {password && wifiCodes ? (
+        <WifiQrPanel ssid={WIFI_SSID} password={password} svg={wifiCodes[0]} pngDataUrl={wifiCodes[1]} />
+      ) : (
+        <div className="mx-auto max-w-3xl px-6 pt-6">
+          <Alert>
+            <AlertDescription>The guest Wi-Fi password isn&apos;t set up yet. Ask the system owner to add it.</AlertDescription>
+          </Alert>
+        </div>
+      )}
+      <SignUpQrPanel url={signUpUrl} svg={signUpSvg} />
+      {/* Isolation from the app chrome is the shared .print-root rule in app/globals.css. That rule puts the
+          document at the top of the first sheet; two posters must instead follow each other, a sheet each.
+          The poster whose button was pressed carries data-print-only and prints alone. */}
+      <style>{`
+        @media print {
+          @page { margin: 14mm; }
+          body .print-root { position: static !important; margin: 0 auto !important; box-shadow: none !important; break-inside: avoid; }
+          .print-root[data-poster='wifi']:not([data-print-only]) { break-after: page; }
+          body:has([data-print-only]) .print-root:not([data-print-only]) { display: none !important; }
+        }
+      `}</style>
+    </>
+  )
 }

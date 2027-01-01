@@ -319,6 +319,10 @@ export async function deleteClient(id: string): Promise<{ ok: true } | { error: 
   const { error } = await supabase.from('clients').delete().eq('id', id)
   if (error) {
     console.error('[deleteClient] delete failed', { error })
+    // The delete guard (20270330100050): active detachments would silently lose the requirements they inherit.
+    if (error.message?.includes('client_has_requirements')) {
+      return { error: 'This company still has active detachments that use its requirements. Move them to another company first.' }
+    }
     // 23503: DMC documents / sign tokens / incident reports reference the client without a cascade.
     if (error.code === '23503') {
       return { error: 'This client still has linked records (such as DMC documents or incident reports), so it cannot be deleted.' }

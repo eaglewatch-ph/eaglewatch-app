@@ -13,7 +13,6 @@ import { SIGNED_OUT_BODY } from '@/lib/auth/signed-out'
 import {
   ACCESSIBILITY_DUE_BODY, ACCOUNT_UNREAD_BODY, LOGIN_NOT_ACTIVE_BODY, TRAINING_LOCK_BODY, type AccountGateBody,
 } from '@/lib/auth/account-gate'
-import { readBackupCookie } from '@/lib/impersonation/cookies'
 import { isStaging, stagingConfigProblem } from '@/lib/staging/flag'
 import { stagingAccessDecision } from '@/lib/staging/allowlist'
 import { stagingMaintenanceOn } from '@/lib/staging/maintenance'
@@ -126,12 +125,16 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/api/public/') ||
     // Public applicant status checker page — no session required. It only calls
     // the public /api/public/applicant-status route and never reads a session.
-    pathname.startsWith('/applicant-status')
+    pathname.startsWith('/applicant-status') ||
+    // Applicants line: the sign-up page and the room screen (app/apply). Neither signs in; both only call
+    // /api/public/apply. Exact or with a slash, so a neighbouring path is not opened with them.
+    pathname === '/apply' ||
+    pathname.startsWith('/apply/')
   ) {
     return stagingSession ? stagingSession.supabaseResponse : NextResponse.next({ request })
   }
 
-  const { supabaseResponse, user, supabase, authOutage, sessionLost, signedOut, lostSessionId } = stagingSession ?? await updateSession(request)
+  const { supabaseResponse, user, impersonated, supabase, authOutage, sessionLost, signedOut, lostSessionId } = stagingSession ?? await updateSession(request)
 
   // Auth service unreachable/degraded (refresh timed out or 5xx): fail fast
   // with an honest 503 instead of hanging to Vercel's 25s kill or bouncing a
@@ -226,9 +229,20 @@ export async function middleware(request: NextRequest) {
   // Scoped to /dashboard on purpose: /login and /pending branch on the
   // off-nominal states (pending, needs-setup) that are NEVER cached, so they
   // always read live and are low-volume anyway.
-  const profileVerdict = pathname.startsWith('/dashboard')
+  const cachedVerdict = pathname.startsWith('/dashboard')
     ? await verifyProfileCookie(request.cookies.get(PROFILE_COOKIE_NAME)?.value, user.id, now)
     : null
+
+  // A server-action POST must not be redirected by the account gates below: it gets a text answer (lib/auth/account-gate.ts).
+  // Except while an admin views as someone else: "Stop & return to Super Admin" is itself an action, and the pages the
+  // redirects land on carry it, so a refusal would trap the admin in the other account. That is read from the verified
+  // token's claim, never from the backup cookie: any session can send that cookie and would skip the live read and the answer.
+  const answersAction = isServerActionPost(request) && !impersonated
+
+  // Such an action never stands on the cached verdict: inside its 60s a login just turned off would skip the gates here,
+  // the action's own role gate would refuse with no retry, and a queued offline report would be failed for good (#727).
+  // It costs one profiles read per action. Page loads, soft navigations and prefetches keep the cookie.
+  const profileVerdict = answersAction ? null : cachedVerdict
 
   // Admins don't have an employees row, so the accessibility form (which
   // requires an employee link) would bounce them back to /pending and create
@@ -291,11 +305,6 @@ export async function middleware(request: NextRequest) {
     // user who passed both of these, and a user who fails either is never
     // cached, so becoming active / filing the form / filing the report all take
     // effect on the very next request.
-    // A server-action POST must not be redirected by the gates below: it gets a text answer (lib/auth/account-gate.ts).
-    // Except while an admin views as someone else: "Stop & return to Super Admin" is itself an action, and the pages the
-    // redirects land on carry it, so a refusal would trap the admin in the other account.
-    const answersAction = isServerActionPost(request) && readBackupCookie(request.cookies.getAll()) === null
-
     if (!profileVerdict) {
       if (!profile || profile.status !== 'active') {
         if (answersAction) {
@@ -324,7 +333,9 @@ export async function middleware(request: NextRequest) {
 
       // Everything above passed, so this user is fully clear and safe to cache.
       // Nothing below this point re-reads the profile.
-      mintedProfileCookie = await signProfileCookie(user.id, { isAdmin }, now)
+      // Not while the cookie sent is still valid (an action's live read): a cookie set here makes Next re-render the
+      // page on the action's answer.
+      mintedProfileCookie = cachedVerdict ? null : await signProfileCookie(user.id, { isAdmin }, now)
     }
 
     // Training completion gate (Plan 6). Runs ONLY for non-admin guards on

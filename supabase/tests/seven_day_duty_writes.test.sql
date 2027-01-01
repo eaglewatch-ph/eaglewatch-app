@@ -22,7 +22,7 @@
 --        12 admin with an AMBIGUOUS login · 13 SA with an employee row but NO detachment assignment (no submit scope anywhere). The two-session race is a sql-arms spec.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(221);
+select plan(222);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -190,6 +190,8 @@ select is(pg_temp.dec(array[10], array[2], 'approved'), '42501', 'admin with an 
 select pg_temp.act(5);
 select is(pg_temp.dec(array[11], array[1], 'approved'), 'P0409', 'a day that is not for_approval -> P0409');
 select is(pg_temp.dec(array[10], array[1], 'approved'), 'P0409', 'a stale version -> P0409');
+-- an array that does not start at 1 looks up NULL: `<>` let a changed day through
+select is(pg_temp.dec(array[10], '[0:0]={1}'::int[], 'approved'), 'P0409', 'decide: a stale version in an array that does not start at 1 is P0409');
 select is(pg_temp.dec(array[10], array[2], 'returned'), '22023', 'a return without a note -> 22023');
 select is(pg_temp.dec(array[10], array[2], 'rejected', 'short'), '22023', 'a rejection note under 10 characters -> 22023');
 select is(pg_temp.dec(array[10], array[2], 'maybe'), '22023', 'an unknown outcome -> 22023');

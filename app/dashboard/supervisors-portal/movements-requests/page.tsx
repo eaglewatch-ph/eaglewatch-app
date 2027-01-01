@@ -143,7 +143,7 @@ async function GatedToolbar({
 
 function ToolbarSkeleton() {
   return (
-    <div className="flex items-center gap-2 shrink-0 animate-pulse" aria-hidden="true">
+    <div className="flex flex-wrap items-center gap-2 animate-pulse" aria-hidden="true">
       <div className="h-9 w-44 rounded-md bg-gray-100" />
       <div className="h-9 w-40 rounded-md bg-gray-100" />
     </div>

@@ -189,8 +189,8 @@ describe('Proposed view', () => {
     expect(pin('s1').getAttribute('data-moved-from')).toBe('Ana Reyes')
     expect(pin('s2').getAttribute('data-moved')).toBe('false')
 
-    const ana = within(screen.getByTestId('territory-stats')).getByRole('button', { name: /Ana Reyes/ }).closest('tr') as HTMLElement
-    expect(within(ana).getAllByRole('cell')[1].textContent).toBe('2 → 1 (-1)')
+    const ana = screen.getAllByTestId('stats-row').find((r) => r.getAttribute('data-sa-key') === 'a') as HTMLElement
+    expect(within(ana).getByTestId('store-count').textContent).toBe('2 → 1 (-1)')
     expect(ana.getAttribute('data-changed')).toBe('true')
 
     expect(screen.getByTestId('chip-moves').textContent).toBe('1 move')
@@ -693,12 +693,10 @@ describe('create-employee link for label-only (TBD) SAs', () => {
     { detachmentId: 's1', proposedEmployeeId: null, proposedSaLabel: 'TBD Mia', baseEmployeeIds: ['a'] },
   ]
 
-  it('links the legend entry, the stats row and the reassign card to the employee form when the viewer may use it', () => {
+  it('links the SA row and the reassign card to the employee form when the viewer may use it', () => {
     render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={selectedEditor(tbdRows)} />)
-    const legend = screen.getByTestId('legend-create-employee')
-    expect(legend.textContent).toBe('Not in the app yet — create the employee, then assign')
-    expect(within(legend).getByRole('link', { name: 'create the employee' }).getAttribute('href')).toBe(HREF)
     const stats = screen.getByTestId('stats-create-employee')
+    expect(stats.textContent).toBe('Not in the app yet — create the employee, then assign')
     expect(within(stats).getByRole('link', { name: 'create the employee' }).getAttribute('href')).toBe(HREF)
     fireEvent.click(pin('s1'))
     const card = screen.getByTestId('popup-create-employee')
@@ -716,7 +714,7 @@ describe('create-employee link for label-only (TBD) SAs', () => {
 
   it('without HR edit rights the same words show but nothing links to the form', () => {
     render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={{ ...selectedEditor(tbdRows), canCreateEmployee: false }} />)
-    expect(screen.getByTestId('legend-create-employee').textContent).toContain('Not in the app yet')
+    expect(screen.getByTestId('stats-create-employee').textContent).toContain('Not in the app yet')
     expect(screen.queryByRole('link', { name: 'create the employee' })).toBeNull()
     fireEvent.click(pin('s1'))
     expect(screen.queryByRole('link', { name: 'create the employee' })).toBeNull()
@@ -1159,5 +1157,31 @@ describe('Apply', () => {
     expect(blocked.textContent).toMatch(/not in the app yet/)
     expect(await dialogBtn('Apply')).toHaveProperty('disabled', true)
     expect(applyActions.previewApply).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+describe('exports in Proposed', () => {
+  const rollup = Promise.resolve({
+    ok: true as const, stores: [], dq: [], noWindowIds: [], shiftCounts: {}, phonesUnavailable: false, storeGroups: null,
+  })
+  const openExports = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Export' }), { key: 'Enter' })
+  const disabled = (name: string) => screen.getByRole('menuitem', { name }).getAttribute('aria-disabled')
+
+  // The Stores CSV and the PDF carry today's real cover: offered over a draft, they would be read as the proposal.
+  it('turns the Stores CSV and the PDF off, and leaves them on in Current', async () => {
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={selectedEditor()} rollup={rollup} />)
+    })
+    openExports()
+    expect(disabled('Stores CSV')).toBe('true')
+    expect(disabled('PDF')).toBe('true')
+    expect(screen.getByText('Switch to Current to export')).toBeTruthy()
+    expect(disabled('SA totals CSV')).toBeNull()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    fireEvent.click(toggle('Current'))
+    openExports()
+    expect(disabled('Stores CSV')).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'PDF' }).getAttribute('href')).toContain('/store-shifts/pdf?view=territories')
   })
 })

@@ -2,7 +2,7 @@
 //
 // McDonald's Territories map (docs/superpowers/plans/2026-11-11-sa-territory-map.md, A8). Two roles:
 //   * ADMIN (default storage state): map + store pins, a pin popup naming the SA and "km from home", the Region select
-//     narrowing the pins, the legend hiding/restoring one SA's pins, the stats table and the needs-review list.
+//     narrowing the pins, an SA row's eye hiding/restoring that SA's pins, the SA list and the needs-review list.
 //   * SA (the palette SA, e2e/.auth/palette-sa.json): sees only their OWN home marker, "—" for every other SA's km, and no
 //     other SA's home coordinates anywhere in the page.
 //
@@ -102,7 +102,7 @@ test.describe('Territory map — admin', () => {
     await expect(page.locator(`[data-testid="stats-row"][data-sa-key="${METRO_SA}"]`)).toHaveCount(0)
   })
 
-  test('a legend click hides that SA\'s pins and home; Show all brings them back', async ({ page }) => {
+  test('an eye click hides that SA\'s pins and home; Show all brings them back', async ({ page }) => {
     await openMap(page)
     const luzonPins = page.locator(`[data-testid="territory-pin"][data-sa-key="${LUZON_SA}"]`)
     const luzonHome = page.locator(`[data-testid="territory-home"][data-sa-id="${LUZON_SA}"]`)
@@ -137,7 +137,7 @@ test.describe('Territory map — admin', () => {
     await expect(nonPin).toHaveCount(0)
   })
 
-  test('stats table, unassigned row and needs-review list', async ({ page }) => {
+  test('SA list, unassigned row and needs-review list', async ({ page }) => {
     await openMap(page)
     const row = (id: string) => page.locator(`[data-testid="stats-row"][data-sa-key="${id}"]`)
     await expect(row(LUZON_SA)).toHaveCount(1, { timeout: 30_000 })
@@ -206,6 +206,11 @@ test.describe('Territory map — SA', () => {
 
   test('another SA\'s pin popup shows the SA but no km', async ({ page }) => {
     await openMap(page)
+    // An SA lands on their own row, opened, with the map framed on their stores: close it so every store is in view again.
+    const own = page.locator(`[data-testid="stats-row"][data-sa-key="${PALETTE_SA}"] button[aria-expanded]`)
+    await expect(own).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
+    await own.click()
+    await expect(own).toHaveAttribute('aria-expanded', 'false')
     await expect(pinPath(page, LUZON_2)).toHaveCount(1, { timeout: 30_000 })
     await pinPath(page, LUZON_2).click()
     await expect(popup(page)).toContainText(`SA: ${LUZON_SA_NAME}`)
@@ -215,8 +220,8 @@ test.describe('Territory map — SA', () => {
 
 // ── Proposals (PR B) ──────────────────────────────────────────────────────
 // Admin flow on the same synthetic 'E2E Terr …' data: create a draft proposal, move one seeded store to another SA from the
-// map, see it in the Proposed view (the moved-store arrow, the pin's data-moved flag and today-vs-proposed counts in the stats
-// table), import a tiny synthetic CSV built in the test (store codes E2E-TERR-B3 / B6 and the two E2E Terr SA names, no real
+// map, see it in the Proposed view (the moved-store arrow, the pin's data-moved flag and today-vs-proposed counts in the SA
+// list), import a tiny synthetic CSV built in the test (store codes E2E-TERR-B3 / B6 and the two E2E Terr SA names, no real
 // people), then discard the proposal. Nothing here touches real assignments: a proposal is a draft until PR C's Apply.
 // Selectors are scoped to this proposal's own name and the seeded ids (other specs seed other McDo stores and SAs); the pin
 // path is the SVG path with the className prop (see TerritoryMapView), not a hidden list item.
@@ -225,7 +230,7 @@ test.describe('Territory map — proposals (admin)', () => {
     const proposalName = `E2E Terr proposal ${Date.now()}`
     const panel = page.getByTestId('proposal-panel')
     const row = (id: string) => page.locator(`[data-testid="stats-row"][data-sa-key="${id}"]`)
-    const countCell = (id: string) => row(id).locator('td').nth(1)
+    const countCell = (id: string) => row(id).getByTestId('store-count')
     const pinFor = (id: string) => page.locator(`[data-testid="territory-pin"][data-store-id="${id}"]`)
     const proposedToggle = page.getByRole('button', { name: 'Proposed', exact: true })
     let discarded = false
@@ -363,7 +368,7 @@ test.describe('Territory map — apply (admin)', () => {
     try {
       await openMap(page)
       await expect(pinFor(APPLY_STORE)).toHaveAttribute('data-sa-key', APPLY_FROM_SA, { timeout: 30_000 })
-      await expect(row(APPLY_FROM_SA).locator('td').nth(1)).toHaveText('1')
+      await expect(row(APPLY_FROM_SA).getByTestId('store-count')).toHaveText('1')
 
       await test.step('draft: move the store to the other SA', async () => {
         await panel.getByLabel('New proposal').fill(proposalName)
@@ -411,7 +416,7 @@ test.describe('Territory map — apply (admin)', () => {
         await expect(page.getByRole('alertdialog')).toHaveCount(0)
         await expect(proposalOption).toHaveCount(0)
         await expect(pinFor(APPLY_STORE)).toHaveAttribute('data-sa-key', APPLY_TO_SA, { timeout: 30_000 })
-        await expect(row(APPLY_TO_SA).locator('td').nth(1)).toHaveText('1')
+        await expect(row(APPLY_TO_SA).getByTestId('store-count')).toHaveText('1')
         // Current lists only SAs that still cover a store (TerritoryClient filters storeCount > 0): the outgoing SA has no row at all.
         await expect(row(APPLY_FROM_SA)).toHaveCount(0)
       })
@@ -420,7 +425,7 @@ test.describe('Territory map — apply (admin)', () => {
         await page.reload()
         await openMap(page)
         await expect(pinFor(APPLY_STORE)).toHaveAttribute('data-sa-key', APPLY_TO_SA, { timeout: 30_000 })
-        await expect(row(APPLY_TO_SA).locator('td').nth(1)).toHaveText('1')
+        await expect(row(APPLY_TO_SA).getByTestId('store-count')).toHaveText('1')
         // Current lists only SAs that still cover a store (TerritoryClient filters storeCount > 0): the outgoing SA has no row at all.
         await expect(row(APPLY_FROM_SA)).toHaveCount(0)
         await expect(proposalOption).toHaveCount(0)

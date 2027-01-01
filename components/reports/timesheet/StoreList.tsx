@@ -16,6 +16,7 @@ import { useIsMobile } from '@/lib/use-is-mobile'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
+import CheckStore from './CheckStore'
 import DayPanel from './DayPanel'
 import type { Paint } from './press'
 import StoreGrid from './StoreGrid'
@@ -28,6 +29,8 @@ export type StoreListProps = {
   onOpen: (id: string | null) => void
   /** By store id, the guards whose own line waits for somebody else. */
   ownLines?: Record<string, string[]>
+  /** By store id: counts up when a press outside the store changed it, and an opened store is read again. */
+  stale?: Record<string, number>
 }
 
 const TONES: Record<StoreSummary['status'], StatusTone> = {
@@ -67,7 +70,7 @@ function facts({ counts, counted, ordered }: StoreSummary): string {
 type Picked = { guardId: string; date: string; anchor: HTMLElement }
 
 /** An opened store: the grid (the phone's list on a phone), what is still open, and the opened day. */
-function StoreDays({ id, half, name, ownLines }: { id: string; half: string; name: string; ownLines?: string[] }) {
+function StoreDays({ id, half, name, ownLines, version }: { id: string; half: string; name: string; ownLines?: string[]; version?: number }) {
   const [view, setView] = useState<StoreView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -89,7 +92,7 @@ function StoreDays({ id, half, name, ownLines }: { id: string; half: string; nam
       }
     })()
     return () => { dropped = true }
-  }, [id, half, attempt])
+  }, [id, half, attempt, version])
 
   const retry = useCallback(() => {
     setError(null)
@@ -121,6 +124,7 @@ function StoreDays({ id, half, name, ownLines }: { id: string; half: string; nam
       {view.level === 'cover' && view.period?.status === 'checked' && view.period.at && (
         <p className="text-xs text-muted-foreground">Checked <PhtDate instant={view.period.at} month="short" /></p>
       )}
+      {view.level !== 'cover' && <CheckStore view={view} onStore={paint} />}
       {noGuard}
       {phone ? <StorePhone view={view} onOpen={onOpen} /> : <StoreGrid view={view} storeName={name} onOpen={onOpen} />}
       {view.level !== 'cover' && <ToSettle view={view} onStore={paint} ownLines={ownLines} />}
@@ -140,7 +144,7 @@ function StoreDays({ id, half, name, ownLines }: { id: string; half: string; nam
   )
 }
 
-function StoreRowCard({ store, half, openId, onOpen, ownLines }: StoreListProps & { store: ListStore }) {
+function StoreRowCard({ store, half, openId, onOpen, ownLines, stale }: StoreListProps & { store: ListStore }) {
   const { summary } = store
   const open = openId === store.id
   const work = needsWork(store)
@@ -170,7 +174,7 @@ function StoreRowCard({ store, half, openId, onOpen, ownLines }: StoreListProps 
       {summary?.checkedAt && (
         <p className="text-xs text-muted-foreground">Checked <PhtDate instant={summary.checkedAt} month="short" /></p>
       )}
-      {open && <StoreDays key={`${half}:${store.id}`} id={store.id} half={half} name={store.name} ownLines={ownLines?.[store.id]} />}
+      {open && <StoreDays key={`${half}:${store.id}`} id={store.id} half={half} name={store.name} ownLines={ownLines?.[store.id]} version={stale?.[store.id]} />}
     </li>
   )
 }

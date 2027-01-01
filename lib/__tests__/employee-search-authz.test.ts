@@ -229,3 +229,31 @@ describe('searchEmployees excludePlaceholders', () => {
     expect(placeholderFilters()).toEqual([])
   })
 })
+
+// Failure caught: a picker for one client's store offers another client's guard, on any of its four queries, or every other picker is narrowed.
+describe('searchEmployees clientId', () => {
+  const CLIENT = '66666666-6666-4666-8666-666666666666'
+  const selects = () => empCalls().filter((c) => c.method === 'select').map((c) => String(c.args[0]))
+  const byClient = () => empCalls().filter((c) => c.method === 'eq' && c.args[0] === 'detachments.client_id')
+  const inner = 'id, full_name, position, guard_code, status, photo_url, detachment_id, detachments!detachment_id!inner(name)'
+
+  it('joins to the client on every query when asked, and changes nothing when not', async () => {
+    asSaOrAdmin()
+    // name, current-code and previous-code paths
+    await searchEmployees('G-100', { clientId: CLIENT })
+    expect(selects()).toEqual(Array(3).fill(inner))
+    expect(byClient().map((c) => c.args[1])).toEqual(Array(3).fill(CLIENT))
+
+    h.calls.length = 0
+    await searchEmployees('', { ids: [DET_A], clientId: CLIENT })
+    expect(selects()).toEqual([inner])
+    expect(byClient()).toHaveLength(1)
+
+    h.calls.length = 0
+    await searchEmployees('G-100')
+    await searchEmployees('', { ids: [DET_A] })
+    expect(selects()).toHaveLength(4)
+    expect(selects().some((c) => c.includes('!inner'))).toBe(false)
+    expect(byClient()).toEqual([])
+  })
+})

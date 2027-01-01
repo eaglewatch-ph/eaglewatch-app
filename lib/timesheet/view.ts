@@ -77,6 +77,8 @@ export type CoveredView = Shared & { level: 'cover'; canWrite: false }
 export type FullView = Shared & {
   level: Exclude<StoreLevel, 'cover'>
   canWrite: boolean
+  /** The store's client: the guard picker offers that client's guards. */
+  clientId: string
   print: string
   status: StoreStatus
   shifts: ShiftState[]
@@ -237,6 +239,7 @@ export function toView(read: StoreRead, state: StoreState, names: ViewNames = {}
     ...shared,
     level,
     canWrite: read.can_write,
+    clientId: facts.store.client_id,
     print: printOf(state),
     status: state.status,
     dates: [...state.dates],

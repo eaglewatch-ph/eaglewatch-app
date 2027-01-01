@@ -52,7 +52,7 @@ export interface CommittedBatchLite {
   importedAt: string
   fileDate: string | null
   stats: {
-    totalExpiredActiveScope?: number
+    totalExpiredActiveScope?: number | null
     renewed?: number
     newlyExpired?: number
     /** Optional columns this export did not carry — drives the per-type
@@ -130,8 +130,8 @@ export async function loadMovementSummary(
   }))
   const importDate = curr.fileDate ?? phtDateOf(curr.importedAt)
   const summary = computeMovementSummary(
-    { totalExpired: prev.stats?.totalExpiredActiveScope ?? 0 },
-    { totalExpired: curr.stats?.totalExpiredActiveScope ?? 0 },
+    { totalExpired: prev.stats?.totalExpiredActiveScope ?? null },
+    { totalExpired: curr.stats?.totalExpiredActiveScope ?? null },
     slims,
     importDate,
   )

@@ -100,4 +100,25 @@ describe('computeMovementSummary', () => {
     expect(last.label).toBe('Left active scope (terminal / departed guards)')
     expect(last.running).toBe(10)
   })
+
+  // Failure caught: an uncounted total read as 0, showing a fall of thousands of expired documents that never happened (#829).
+  it.each([
+    ['current', 5181, null],
+    ['previous', null, 5178],
+  ])('compares nothing when the %s total could not be counted, keeping the event figures', (_, prevTotal, currentTotal) => {
+    const s = computeMovementSummary(
+      { totalExpired: prevTotal },
+      { totalExpired: currentTotal },
+      [
+        ev('renewed', 'g1', '2026-05-01', '2027-05-01'),
+        ev('newly_expired', 'g2', '2026-07-15', '2026-07-15'),
+        ev('new_record', 'g3', null, '2025-01-01'),
+      ],
+      IMPORT_DATE,
+    )
+    expect(s).toMatchObject({
+      prevTotal, currentTotal, netChange: null, leftScope: null, reconciliation: [],
+      renewedClearedDocs: 1, newlyExpiredDocs: 1, backlogDocs: 1,
+    })
+  })
 })

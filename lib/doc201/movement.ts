@@ -12,10 +12,17 @@
 // currentTotal rises unaccounted) and out-of-pipeline record edits — and it
 // CAN therefore be negative. The last reconciliation row's label is
 // sign-aware for that case.
+// A total is null when the count after that import's save could not be read:
+// netChange and leftScope are then null and reconciliation is empty (never
+// computed from 0). The event-based figures do not depend on the totals.
 // renewedCleared counts renewals that actually moved a doc out of the expired
 // set (old expiry past at import date AND new expiry not past) — a renewal
 // that lands on another past date leaves the expired total unchanged, so
 // counting it would unbalance the reconciliation.
+
+/** Shown (on screen and in the PDF) in place of the reconciliation when a total is null. */
+export const UNCOUNTED_TOTALS_TEXT =
+  'The expired total of at least one of these two imports could not be counted, so the totals cannot be compared.'
 
 export interface MovementEventSlim {
   employeeId: string
@@ -33,9 +40,9 @@ export interface MovementReconciliationRow {
 }
 
 export interface MovementSummary {
-  prevTotal: number
-  currentTotal: number
-  netChange: number
+  prevTotal: number | null
+  currentTotal: number | null
+  netChange: number | null
   renewedDocs: number
   renewedGuards: number
   renewedClearedDocs: number
@@ -44,13 +51,13 @@ export interface MovementSummary {
   backlogDocs: number
   backlogGuards: number
   /** Reconciliation residual — usually guards that left active scope, but absorbs any untracked expired-total change (re-entries, out-of-pipeline edits) and can be negative. */
-  leftScope: number
+  leftScope: number | null
   reconciliation: MovementReconciliationRow[]
 }
 
 export function computeMovementSummary(
-  prev: { totalExpired: number },
-  curr: { totalExpired: number },
+  prev: { totalExpired: number | null },
+  curr: { totalExpired: number | null },
   latestBatchEvents: MovementEventSlim[],
   importDate: string, // YYYY-MM-DD (batch file_date, else PHT date of imported_at)
 ): MovementSummary {
@@ -64,31 +71,34 @@ export function computeMovementSummary(
   )
   const distinct = (evs: MovementEventSlim[]) => new Set(evs.map((e) => e.employeeId)).size
 
-  const leftScope =
-    prev.totalExpired + newlyExpired.length + backlog.length - renewedCleared.length - curr.totalExpired
+  let netChange: number | null = null
+  let leftScope: number | null = null
+  const reconciliation: MovementReconciliationRow[] = []
+  if (prev.totalExpired !== null && curr.totalExpired !== null) {
+    netChange = curr.totalExpired - prev.totalExpired
+    leftScope = prev.totalExpired + newlyExpired.length + backlog.length - renewedCleared.length - curr.totalExpired
 
-  let running = prev.totalExpired
-  const reconciliation: MovementReconciliationRow[] = [
-    { label: 'Expired total at previous import', delta: null, running },
-  ]
-  const push = (label: string, delta: number) => {
-    running += delta
-    reconciliation.push({ label, delta, running })
+    let running = prev.totalExpired
+    reconciliation.push({ label: 'Expired total at previous import', delta: null, running })
+    const push = (label: string, delta: number) => {
+      running += delta
+      reconciliation.push({ label, delta, running })
+    }
+    push('Newly expired since previous import', +newlyExpired.length)
+    push('Backlog added (new guards / new records already expired)', +backlog.length)
+    push('Renewed out of the expired set', -renewedCleared.length)
+    push(
+      leftScope >= 0
+        ? 'Left active scope (terminal / departed guards)'
+        : 'Re-entered scope / other adjustments',
+      -leftScope,
+    )
   }
-  push('Newly expired since previous import', +newlyExpired.length)
-  push('Backlog added (new guards / new records already expired)', +backlog.length)
-  push('Renewed out of the expired set', -renewedCleared.length)
-  push(
-    leftScope >= 0
-      ? 'Left active scope (terminal / departed guards)'
-      : 'Re-entered scope / other adjustments',
-    -leftScope,
-  )
 
   return {
     prevTotal: prev.totalExpired,
     currentTotal: curr.totalExpired,
-    netChange: curr.totalExpired - prev.totalExpired,
+    netChange,
     renewedDocs: renewed.length,
     renewedGuards: distinct(renewed),
     renewedClearedDocs: renewedCleared.length,

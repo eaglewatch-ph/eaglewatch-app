@@ -188,6 +188,22 @@ describe('filing for a guard', () => {
     fireEvent.click(screen.getAllByTitle('Click to review sound-off')[0])
     expect(boxes.at(-1)).toMatchObject({ canFile: false })
   })
+
+  // FAILS IF picking a guard who already has a Start opens a blank "not yet submitted" box, which invites a second Start.
+  it.each([
+    ['the open one of two', [duty({ guardId: 'g9', startId: 's3', endId: 'e3' }), duty({ guardId: 'g9', startId: 's4' })], { startSoundoff: { id: 's4' }, endSoundoff: null }],
+    ['an ended one when that is all', [duty({ guardId: 'g9', startId: 's3', endId: 'e3' })], { startSoundoff: { id: 's3' }, endSoundoff: { id: 'e3' } }],
+  ])('opens the picked guard on %s', (_case, own, target) => {
+    const short = store('a', {
+      dsShift: shift('no_start', { needsAction: true, duties: [duty(), ...own] }),
+      dsStartList: ['s1', 's3', 's4'].map((id) => snap(id, 'start', '2026-12-30T06:45:00+08:00')),
+      dsEndList: [snap('e3', 'end', '2026-12-30T11:00:00+08:00')],
+    })
+    render(<SoundoffBoard {...props({ saSections: sections(short) })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'File for a guard' }))
+    fireEvent.click(screen.getByRole('button', { name: 'pick guard' }))
+    expect(boxes.at(-1)).toMatchObject({ target: { guardId: 'g9', ...target } })
+  })
 })
 
 describe('the group bar and the day-off list', () => {

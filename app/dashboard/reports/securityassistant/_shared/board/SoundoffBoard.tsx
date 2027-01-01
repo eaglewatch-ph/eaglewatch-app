@@ -382,7 +382,13 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
             storeName={filingAt.name}
             assigned={assigned(filing.storeId, filing.shiftKey)}
             onClose={() => setFiling(null)}
-            onPick={(guard) => { setFiling(null); setBox({ store: filingAt, shiftKey: filing.shiftKey, guard, side: 'start' }) }}
+            onPick={(guard) => {
+              // A guard who already has a Start here opens on it: a blank box would invite a second one (#821).
+              const started = storeShifts(filingAt).find((s) => s.key === filing.shiftKey)?.view.duties
+                .filter((d) => d.guardId === guard.id && d.startId) ?? []
+              setFiling(null)
+              setBox({ store: filingAt, shiftKey: filing.shiftKey, guard, duty: started.find((d) => !d.endId) ?? started[0], side: 'start' })
+            }}
           />
         )}
         {hoursOf && editing && (

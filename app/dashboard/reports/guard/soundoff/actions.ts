@@ -20,7 +20,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
+import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso, formatDatePHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import {
@@ -1644,6 +1644,36 @@ async function endStampForOneStart(
   return submittedAt ? { submittedAt, workDate: phtDateOf(start.submitted_at) } : { error: FILE_END_REFUSED }
 }
 
+/** A staff Start for a guard who already has one (#821), judged after the caller's scope and one-store checks; null = allowed.
+ *  Refused: any live Start of that date and shift, or the guard's OWN Start of the other shift, at or before the new stamp, with no
+ *  End after it (the database would then refuse the guard's End as `later_start_by_staff`). Read with the service role. */
+async function existingStartRefusal(
+  guardId: string, workDate: string, shift: 'DS' | 'NS', submittedAt: string,
+): Promise<string | null> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows = (type: 'start' | 'end', columns: string) => (createAdminClient() as any)
+    .from('guard_soundoffs')
+    .select(columns)
+    .eq('guard_id', guardId)
+    .eq('type', type)
+    .is('deleted_at', null)
+  const { gteUtc, lteUtc } = phtDayBoundsUtc(workDate)
+  const { data: starts, error } = await rows('start', 'shift, submitted_at, filed_on_behalf')
+    .gte('submitted_at', gteUtc).lte('submitted_at', lteUtc)
+  if (error || !Array.isArray(starts)) return SOUNDOFF_BUSY_RETRY
+  const day = starts as { shift: string | null; submitted_at: string; filed_on_behalf: boolean }[]
+  if (day.some((s) => s.shift === shift)) {
+    return `This guard already has a Start of Duty for this shift on ${formatDatePHT(workDate)}. Refresh the page to see it.`
+  }
+  const own = day.filter((s) => !s.filed_on_behalf && Date.parse(s.submitted_at) <= Date.parse(submittedAt))
+  if (own.length === 0) return null
+  // An End after the latest of them is after all of them.
+  const latest = own.reduce((a, b) => (Date.parse(b.submitted_at) > Date.parse(a.submitted_at) ? b : a))
+  const { data: ends, error: endError } = await rows('end', 'id').gt('submitted_at', latest.submitted_at).limit(1)
+  if (endError || !Array.isArray(ends)) return SOUNDOFF_BUSY_RETRY
+  return ends.length > 0 ? null : `This guard has an open Start of Duty on ${formatDatePHT(workDate)}. File its End first.`
+}
+
 // Admin/SA-side manual backfill: create a Start or End of Duty sound-off
 // on behalf of a guard who couldn't file (phone died, missed it, etc.).
 // Skips the photo + GPS requirements that submitGuardSoundoff enforces for
@@ -1793,6 +1823,12 @@ export async function createGuardSoundoffAsSA(input: {
   // the one-store check: the time comes from the guard's Start, which an SA may not learn when it is at another store.
   if (input.type === 'end' && Date.parse(submittedAt) > Date.now()) {
     return { error: `This End would be saved at ${formatPhtDateTime(submittedAt, 'medium')}, which is still in the future. Check the hours, or save it again after that time.` }
+  }
+  // The staff page can be stale: the guard may have filed their own Start since it loaded. Judged after the one-store check, which
+  // answers a Start at another store without naming it to an SA.
+  if (input.type === 'start') {
+    const existing = await existingStartRefusal(input.guardId, input.workDate, input.shift, submittedAt)
+    if (existing) return { error: existing }
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

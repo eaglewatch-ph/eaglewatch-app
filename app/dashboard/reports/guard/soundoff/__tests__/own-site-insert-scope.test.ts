@@ -120,26 +120,31 @@ describe('updateGuardSoundoff — a refused re-point shows fixed copy', () => {
 })
 
 // File End for ONE Start: the End is stamped from the Start the button named, and refused unless it would close exactly that Start.
-describe('createGuardSoundoffAsSA — closesStartId', () => {
-  type Row = Record<string, unknown>
-  const pht = (local: string) => `${local}:00+08:00`
-  const start = (id: string, at: string, over: Row = {}): Row =>
-    ({ id, guard_id: 'g1', detachment_id: 'd-store-assigned', type: 'start', submitted_at: pht(at), deleted_at: null, ...over })
-  const end = (id: string, at: string, over: Row = {}): Row => ({ ...start(id, at, over), type: 'end' })
-  const endInput = { ...input, type: 'end' as const, hoursRendered: 12, closesStartId: 's1' as string | undefined }
+type Row = Record<string, unknown>
+const pht = (local: string) => `${local}:00+08:00`
+const start = (id: string, at: string, over: Row = {}): Row =>
+  ({ id, guard_id: 'g1', detachment_id: 'd-store-assigned', type: 'start', submitted_at: pht(at), deleted_at: null, ...over })
+const end = (id: string, at: string, over: Row = {}): Row => ({ ...start(id, at, over), type: 'end' })
 
-  // A guard_soundoffs table that applies the filters the action sends, so a wrong guard / store / id really returns nothing.
-  const answer = (rows: Row[]) => (filters: [string, ...unknown[]][]) => {
-    const hit = rows.filter((r) => filters.every(([fn, col, v]) => {
-      const x = r[col as string]
-      if (fn === 'eq') return x === v
-      if (fn === 'is') return (x ?? null) === v
-      if (fn === 'in') return (v as unknown[]).includes(x)
-      if (fn === 'gte') return Date.parse(String(x)) >= Date.parse(String(v))
-      return true
-    }))
-    return { data: filters.some(([fn, col]) => fn === 'eq' && col === 'id') ? hit[0] ?? null : hit, error: null }
-  }
+// A guard_soundoffs table that applies the filters the action sends, so a wrong guard / store / id / time really returns nothing.
+const answer = (rows: Row[]) => (filters: [string, ...unknown[]][]) => {
+  const hit = rows.filter((r) => filters.every(([fn, col, v]) => {
+    const x = r[col as string]
+    const at = () => Date.parse(String(x))
+    if (fn === 'eq') return x === v
+    if (fn === 'is') return (x ?? null) === v
+    if (fn === 'in') return (v as unknown[]).includes(x)
+    if (fn === 'gt') return at() > Date.parse(String(v))
+    if (fn === 'gte') return at() >= Date.parse(String(v))
+    if (fn === 'lt') return at() < Date.parse(String(v))
+    if (fn === 'lte') return at() <= Date.parse(String(v))
+    return true
+  }))
+  return { data: filters.some(([fn, col]) => fn === 'eq' && col === 'id') ? hit[0] ?? null : hit, error: null }
+}
+
+describe('createGuardSoundoffAsSA — closesStartId', () => {
+  const endInput = { ...input, type: 'end' as const, hoursRendered: 12, closesStartId: 's1' as string | undefined }
   async function file(rows: Row[], over: Partial<typeof endInput> = {}) {
     signInAs({ scope: { data: [], error: null }, isAdmin: true })
     adminFake = fakeSupabase({ tables: { guard_soundoffs: { select: answer(rows) } } })
@@ -226,5 +231,78 @@ describe('createGuardSoundoffAsSA — closesStartId', () => {
   it('without the id it is the noon stamp, as before', async () => {
     const out = await file([start('s1', '2026-10-12T07:00')], { closesStartId: undefined })
     expect(out.at).toBe('2026-10-12T12:00:00+08:00')
+  })
+})
+
+// #821: a staff Start is stamped noon of its date, so it can land on top of a Start the guard (or another staff member) already has.
+describe('createGuardSoundoffAsSA — a guard who already has a Start', () => {
+  const own = (id: string, at: string, shift: 'DS' | 'NS', over: Row = {}) => start(id, at, { shift, filed_on_behalf: false, ...over })
+  const staff = (id: string, at: string, shift: 'DS' | 'NS', over: Row = {}) => own(id, at, shift, { filed_on_behalf: true, ...over })
+
+  async function file(rows: Row[], shift: 'DS' | 'NS') {
+    signInAs({ scope: { data: [], error: null }, isAdmin: true })
+    adminFake = fakeSupabase({ tables: { guard_soundoffs: { select: answer(rows) } } })
+    return createGuardSoundoffAsSA({ ...input, shift: shift as 'DS' }, '/x')
+  }
+  const SAME_SHIFT = 'This guard already has a Start of Duty for this shift on October 12, 2026. Refresh the page to see it.'
+  const STILL_OPEN = 'This guard has an open Start of Duty on October 12, 2026. File its End first.'
+
+  // FAILS IF a second Start of the same shift lands (the guard's own End is then refused until staff delete it).
+  it.each([
+    ["the guard's own", [own('s1', '2026-10-12T06:50', 'DS')]],
+    ['a staff-filed', [staff('s1', '2026-10-12T12:00', 'DS')]],
+    ['an already ended', [own('s1', '2026-10-12T06:50', 'DS'), end('e1', '2026-10-12T11:00')]],
+    ['one stamped after noon,', [own('s1', '2026-10-12T13:00', 'DS')]],
+    ['one just after PHT midnight (the UTC day before),', [own('s1', '2026-10-12T00:10', 'DS')]],
+  ])('refuses when %s Start of that shift and date exists', async (_n, rows) => {
+    expect(await file(rows, 'DS')).toEqual({ error: SAME_SHIFT })
+    expect(inserts()).toHaveLength(0)
+  })
+
+  // FAILS IF a staff Start is stacked on the guard's own open Start because the form carried the other shift.
+  it.each([
+    ['nothing ended it', []],
+    ['the only End is before it', [end('e0', '2026-10-12T05:00')]],
+    ['the only End after it was removed', [end('e1', '2026-10-12T11:00', { deleted_at: pht('2026-10-12T11:30') })]],
+    ["the only End after it is another guard's", [end('e1', '2026-10-12T11:00', { guard_id: 'g2' })]],
+  ])("refuses the other shift while the guard's own Start is open: %s", async (_n, ends) => {
+    expect(await file([own('s1', '2026-10-12T06:50', 'DS'), ...ends], 'NS')).toEqual({ error: STILL_OPEN })
+    expect(inserts()).toHaveLength(0)
+  })
+
+  // FAILS IF a legitimate backfill is blocked, leaving staff unable to record a duty that was worked.
+  it.each([
+    ['an older date while a newer Start is open', [own('s1', '2026-10-13T07:00', 'DS')], 'DS'],
+    ['a date while an older Start is still open', [own('s1', '2026-10-11T23:50', 'DS')], 'DS'],
+    ['a night Start after a finished day shift', [own('s1', '2026-10-12T06:50', 'DS'), end('e1', '2026-10-12T19:00')], 'NS'],
+    ['a night Start after an open staff-filed day Start', [staff('s1', '2026-10-12T12:00', 'DS')], 'NS'],
+    ["a day Start while the guard's own night Start (after noon) is open", [own('s1', '2026-10-12T18:50', 'NS')], 'DS'],
+    ['a Start whose earlier one was removed', [own('s1', '2026-10-12T06:50', 'DS', { deleted_at: pht('2026-10-12T08:00') })], 'DS'],
+    ["a Start while only another guard has one", [own('s1', '2026-10-12T06:50', 'DS', { guard_id: 'g2' })], 'DS'],
+  ] as const)('allows %s', async (_n, rows, shift) => {
+    expect(await file([...rows], shift)).toEqual({ ok: true })
+    expect(inserts()).toHaveLength(1)
+  })
+
+  // FAILS IF a read that did not answer passes as "no Start" (or "ended") and the second Start lands.
+  it.each([
+    ['the Starts read errors', 'start', { data: null, error: { message: 'boom' } }],
+    ['the Starts read returns no list', 'start', { data: null, error: null }],
+    ['the End read errors', 'end', { data: null, error: { message: 'boom' } }],
+    ['the End read returns no list', 'end', { data: null, error: null }],
+  ])('refuses with the retry text when %s', async (_n, type, broken) => {
+    const ok = answer([own('s1', '2026-10-12T06:50', 'DS')])
+    // Only this check's two reads break: the day's Starts (bounded above) and an End after one (bounded below). The
+    // one-store reads before them use `lt`.
+    const bound = type === 'start' ? 'lte' : 'gt'
+    const isThisRead = (filters: [string, ...unknown[]][]) =>
+      filters.some(([fn, col, v]) => fn === 'eq' && col === 'type' && v === type) && filters.some(([fn]) => fn === bound)
+    signInAs({ scope: { data: [], error: null }, isAdmin: true })
+    adminFake = fakeSupabase({ tables: { guard_soundoffs: {
+      select: (filters) => (isThisRead(filters) ? broken : ok(filters)),
+    } } })
+    const res = await createGuardSoundoffAsSA({ ...input, shift: 'NS' as 'DS' }, '/x')
+    expect(res).toEqual({ error: 'The system was busy and your sound-off was not saved. Please try again.' })
+    expect(inserts()).toHaveLength(0)
   })
 })

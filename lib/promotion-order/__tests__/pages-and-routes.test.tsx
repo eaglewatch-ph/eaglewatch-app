@@ -12,7 +12,10 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => {} }))
 vi.mock('@/lib/export-auth', () => ({ requireAdminExportAccess: h.exportGate }))
-vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({ isAdmin: true }) }))
+vi.mock('@/lib/admin-rbac/access', () => ({
+  getAdminAccess: async () => ({ isAdmin: true }),
+  canViewSection: (_access: unknown, section: string) => h.views.includes(section),
+}))
 vi.mock('@/lib/admin-rbac/require', () => ({
   passesSectionView: (_access: unknown, section: string) => h.views.includes(section),
   requireSectionEdit: vi.fn(),
@@ -61,7 +64,7 @@ describe('old address of a detachment', () => {
   })
 
   it('downloads the newest saved order, also without Materials', async () => {
-    h.views = ['human-resources']
+    h.views = ['clients']
     expect(await sentTo(detDownload())).toBe(`${PAGES}/order-1/pdf`)
   })
 

@@ -444,3 +444,4 @@ full record.
 - 2027-01-01 · #773 · McDonald's DTR page: see each store's hours per half month, filled in from the sound-offs (#699) · risk high · rounds 2 · arbiter 2 (opus 1) · merged — prod smoke pending · Codex 7d: 801 runs (322 high)
 - 2027-01-01 · #778 · 201 import keeps the expiry date HR corrected on approval · risk medium · rounds 2 · arbiter 0 · merged — prod smoke pending · Codex 7d: 804 runs (323 high)
 - 2027-01-01 · #692 · Client requirements, part 1: one set of requirements per client that detachments can follow · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 806 runs (325 high)
+- 2027-01-01 · #764 · Supervisors tab with one row per person; HR incomplete info and change list (#734) · risk high · rounds 4 · arbiter 4 · merged — prod smoke pending · Codex 7d: 806 runs (325 high)

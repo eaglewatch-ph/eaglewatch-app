@@ -79,8 +79,8 @@ export function readDraft(
 
 /** Returns false when nothing was stored: storage refused the write (quota, denied site data, SSR), or `atSubmit` left the slot.
  *  `atSubmit` is a write made on a Submit's behalf, at the tap or around storing the report on the phone: a stored draft this
- *  page did not write or restore (another tab's) stays, and only this page's memory takes the data. The same when storage
- *  cannot be read, as the slot may then be another tab's (#776).
+ *  page did not write or restore (another tab's) stays, and only this page's memory takes the data. When storage cannot be
+ *  read, the slot and the memory both stay: it may be another tab's, and what this page stored is still its own (#776).
  *  `savedAt` is REQUIRED — this module is client-reachable and a clock-reading
  *  default is exactly what `npm run lint:clock-render` blocks. Every real
  *  caller already writes from an effect/handler/debounce timer (post-mount),
@@ -90,7 +90,8 @@ export function writeDraft(key: string, data: Record<string, unknown>, savedAt: 
   try {
     if (atSubmit) {
       const read = readDraftData([key], []) // null: could not be read, which is not "no draft there"
-      if (!read || (read[key] !== undefined && read[key] !== pageDrafts.get(key))) {
+      if (!read) return false
+      if (read[key] !== undefined && read[key] !== pageDrafts.get(key)) {
         pageDrafts.set(key, JSON.stringify(data))
         return false
       }

@@ -123,6 +123,17 @@ describe('storage failure safety', () => {
     expect(localStorage.getItem('k')).toContain('other tab')
   })
 
+  // #776: an unreadable read must not disown this page's stored draft, or an edit typed after Submit is never stored.
+  it('writeDraft at Submit still stores a later edit once an unreadable slot reads again', () => {
+    writeDraft('own', { a: 'A' }, Date.now())
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new Error('SecurityError')
+    })
+    expect(writeDraft('own', { a: 'B' }, Date.now(), true)).toBe(false)
+    expect(writeDraft('own', { a: 'C' }, Date.now(), true)).toBe(true)
+    expect(readDraft('own')?.data).toEqual({ a: 'C' })
+  })
+
   it('readDraft returns null when getItem throws', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError')

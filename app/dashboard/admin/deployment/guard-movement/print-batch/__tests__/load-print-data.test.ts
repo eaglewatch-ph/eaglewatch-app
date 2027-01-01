@@ -5,6 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const pii = vi.hoisted(() => ({ loadOneEmployeePii: vi.fn() }))
 vi.mock('@/lib/employees/pii-lookup', () => pii)
 
+// The server's client, faked apart from the login's: the only one that answers the site phone.
+const server = vi.hoisted(() => ({ from: (_table: string): unknown => null }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: (table: string) => server.from(table) }) }))
+
 import { loadAoPrintBatch, loadAoPrintData } from '../../[id]/print/load-print-data'
 import { SYSTEM_ACTOR_ID } from '@/lib/system-actor'
 import { LEAVE_SWEEP_NOTES_PREFIX, ROSTER_IMPORT_NOTES_PREFIX, SYSTEM_FILED_AO_PRINT_REFUSAL } from '@/lib/movements/system-filed'
@@ -19,15 +23,18 @@ function fakeClient(reports: Record<string, Record<string, unknown> | null>) {
     { key: 'assignment_order_preparer_id', value: 'pr1' },
     { key: 'assignment_order_footer_text', value: 'Footer' },
   ]
-  const result = (r: Read) => {
+  const result = (r: Read, byServer: boolean, columns: string) => {
     reads.push({ table: r.table, eq: { ...r.eq } })
+    // The login has no grant on the contact column.
+    if (!byServer && columns.includes('contact_number')) return { data: null, error: { message: 'permission denied' } }
+    if (byServer && r.table !== 'detachments') return { data: null }
     switch (r.table) {
       case 'guard_movement_reports':
         return { data: reports[r.eq.id as string] ?? null }
       case 'employees':
         return { data: { full_name: `Emp ${String(r.eq.id ?? r.eq.user_id)}`, first_name: 'F', last_name: 'L', position: 'Pos', guard_code: 'G-1' } }
       case 'detachments':
-        return { data: { name: 'Store One', address_1: 'A1', address_2: 'A2', contact_number: '555', client_id: 'c1', ddo_shift_hours: 12 } }
+        return { data: { name: 'Store One', address_1: 'A1', address_2: 'A2', ...(byServer ? { contact_number: '555' } : {}), client_id: 'c1', ddo_shift_hours: 12 } }
       case 'app_settings':
         return { data: settings }
       case 'clients':
@@ -38,19 +45,21 @@ function fakeClient(reports: Record<string, Record<string, unknown> | null>) {
         return { data: null }
     }
   }
-  const from = (table: string) => {
+  const builder = (byServer: boolean) => (table: string) => {
     const r: Read = { table, eq: {} }
+    let columns = ''
     const o: Record<string, unknown> = {
-      select: () => o,
+      select: (cols: string) => ((columns = cols), o),
       eq: (c: string, v: unknown) => ((r.eq[c] = v), o),
       in: () => o,
       limit: () => o,
       maybeSingle: () => o,
-      then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(result(r)).then(res, rej),
+      then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(result(r, byServer, columns)).then(res, rej),
     }
     return o
   }
-  return { client: { from }, reads }
+  server.from = builder(true)
+  return { client: { from: builder(false) }, reads }
 }
 
 const report = (id: string, over: Record<string, unknown> = {}) => ({
@@ -120,6 +129,8 @@ describe('loadAoPrintBatch shared reads', () => {
     const r = await loadAoPrintBatch(client, [{ id: 'a' }, { id: 'b' }, { id: 'c' }])
     expect(r.docs.map((d) => d.id)).toEqual(['a', 'b', 'c'])
     expect(r.failed).toEqual([])
+    // the printed order carries the site phone, which only the server's client can read
+    expect(r.docs.map((d) => d.props.detachment.phone)).toEqual(['555', '555', '555'])
 
     expect(count(reads, 'app_settings')).toBe(1)
     expect(count(reads, 'detachments', { id: 'd1' })).toBe(1)

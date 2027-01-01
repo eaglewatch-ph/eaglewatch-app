@@ -9,23 +9,25 @@ const h = vi.hoisted(() => ({
   docReads: vi.fn(),
   canViewParent: true,
 }))
-
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({
-    from: (table: string) => {
-      const q: any = {
-        select: () => q,
-        eq: () => q,
-        is: () => q,
-        maybeSingle: async () => ({ data: { name: 'C', signature_mode: 'digital', dmc_portal_email: 'old-address@client.invalid' } }),
-        // the send reads no document itself: the label dates come from the issuing function
-        then: (res: (v: unknown) => unknown) => { if (table === 'dmc_documents') h.docReads(); return res({ data: null, error: null }) },
-      }
-      return q
+// One builder for both clients. Only the server's answers the portal address; the login has no grant on it, so asking is an error.
+const fakeFrom = vi.hoisted(() => (byServer: boolean, docReads: () => void) => (table: string) => {
+  let columns = ''
+  const q: any = {
+    select: (cols: string) => { columns = cols; return q },
+    eq: () => q,
+    is: () => q,
+    maybeSingle: async () => {
+      if (!byServer && columns.includes('dmc_portal_email')) return { data: null, error: { message: 'permission denied' } }
+      return { data: { name: 'C', signature_mode: 'digital', ...(byServer ? { dmc_portal_email: 'old-address@client.invalid' } : {}) } }
     },
-  }),
-}))
-vi.mock('@/lib/supabase/admin', () => ({ hasAdminClient: () => true, createAdminClient: () => ({ rpc: h.rpc }) }))
+    // the send reads no document itself: the label dates come from the issuing function
+    then: (res: (v: unknown) => unknown) => { if (table === 'dmc_documents') docReads(); return res({ data: null, error: null }) },
+  }
+  return q
+})
+
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: fakeFrom(false, h.docReads) }) }))
+vi.mock('@/lib/supabase/admin', () => ({ hasAdminClient: () => true, createAdminClient: () => ({ rpc: h.rpc, from: fakeFrom(true, h.docReads) }) }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireAdminSectionEdit: async () => ({ ok: true, access: { userId: 'u1', isAdmin: true } }) }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: vi.fn(), canViewSection: (_a: unknown, key: string) => (key === 'manhour' ? h.canViewParent : true) }))
 vi.mock('@/lib/dtr-scope', () => ({ periodLockState: vi.fn(), periodLockMessage: vi.fn() }))

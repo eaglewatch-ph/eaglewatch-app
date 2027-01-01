@@ -5,16 +5,17 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { TerritoryClientConfig } from '@/lib/sa-territories/clients'
 import { groupOptions, regionOptions } from '@/lib/sa-territories/region'
-import { DEFAULT_LIST_FILTERS, listBrands, parseListFilters, writeListFilters, type TerritoryListFilters } from '@/lib/sa-territories/store-list'
-import type { TerritoryRollup, TerritoryStore } from '@/lib/sa-territories/types'
+import { DEFAULT_LIST_FILTERS, joinStores, listBrands, parseListFilters, writeListFilters, type TerritoryListFilters } from '@/lib/sa-territories/store-list'
+import type { ClassifiedStore, TerritoryRollup } from '@/lib/sa-territories/types'
 import { useUrlParams } from '@/lib/use-url-params'
 
 const SEARCH_DEBOUNCE_MS = 350
 
-export function useListFilters(client: TerritoryClientConfig, stores: readonly TerritoryStore[], rollup: TerritoryRollup | null) {
+export function useListFilters(client: TerritoryClientConfig, stores: readonly ClassifiedStore[], rollup: TerritoryRollup | null) {
   const { readParams, writeParams } = useUrlParams()
-  const regions = useMemo(() => regionOptions(stores, client.regionGroup), [stores, client.regionGroup])
-  const groups = useMemo(() => groupOptions(stores), [stores])
+  // Once the roll-up is there, the stores only it knows have a region too (the PDF builds its options the same way).
+  const regions = useMemo(() => regionOptions(joinStores(stores, rollup), client.regionGroup), [stores, rollup, client.regionGroup])
+  const groups = useMemo(() => groupOptions(stores.map((c) => c.store)), [stores])
   const brands = useMemo(() => (rollup?.ok ? listBrands(rollup.stores) : null), [rollup])
   const params = readParams()
   const parsed = parseListFilters(params, client, { regions, groups, brands })

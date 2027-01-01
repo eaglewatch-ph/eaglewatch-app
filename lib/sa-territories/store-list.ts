@@ -172,7 +172,7 @@ export const DEFAULT_LIST_FILTERS: TerritoryListFilters = {
 }
 
 export interface ListFilterOptions {
-  /** `regionOptions(stores, client.regionGroup)`. */
+  /** `regionOptions(joinStores(...), client.regionGroup)`: every listed store, the roll-up's own included. */
   regions: readonly FacetOption[]
   /** `groupOptions(stores)`. */
   groups: readonly FacetOption[]

@@ -118,8 +118,7 @@ export default function TerritoryClient({
   const { writeParams } = useUrlParams()
   const isMobile = useIsMobile()
   const rollup = useRollup(rollupPromise)
-  const allStores = useMemo(() => data.stores.map((c) => c.store), [data.stores])
-  const filterState = useListFilters(client, allStores, rollup)
+  const filterState = useListFilters(client, data.stores, rollup)
   const { filters, query } = filterState
   // An SA viewer lands on their own row, once, on first load, and not when the address already carries a filter.
   const [landingKey] = useState(() => {

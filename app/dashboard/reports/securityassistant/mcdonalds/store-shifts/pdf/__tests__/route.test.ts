@@ -142,6 +142,15 @@ describe('GET mcdonalds store-shifts pdf — ?view=territories', () => {
     expect(buildStoresPdfData).not.toHaveBeenCalled()
   })
 
+  it('filters to a region only a roll-up store has, never printing every region instead', async () => {
+    loadShiftRollup.mockResolvedValue({
+      refDate: TODAY, auth: { stores: [] }, dq: [], rows: [],
+      perStore: [store('in'), store('out'), { ...store('extra'), area: 'Bohol' }],
+    })
+    await call('?view=territories&region=Bohol')
+    expect([...selection().ids]).toEqual(['extra'])
+  })
+
   it('answers with an error, never an unfiltered PDF, when the territory read fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     loadTerritoryStores.mockRejectedValue(new Error('read failed'))

@@ -209,6 +209,18 @@ describe('TerritoryClient', () => {
     expect(screen.getByTestId('territory-summary').textContent).toContain('1 SAs')
   })
 
+  // A drill into a region held only by stores outside territories would otherwise show, and print, every region.
+  it('offers a region only the roll-up stores have, and filters to it', async () => {
+    const d = data()
+    const rolls = [...d.stores.map((c) => roll(c.store.detachmentId)), roll('outside', { area: 'Visayas' })]
+    setUrl('region=Visayas')
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(rolls))} />)
+    })
+    expect((screen.getByLabelText('Region') as HTMLSelectElement).value).toBe('Visayas')
+    expect(screen.getByTestId('total-row').textContent).toContain('Total: 1 stores')
+  })
+
   it('offers the McDo group select only when stores carry a group', () => {
     const { rerender } = render(<TerritoryClient today="2026-11-12" data={data()} />)
     expect(screen.queryByLabelText('McDo group')).toBeNull()
@@ -355,6 +367,20 @@ describe('hours and guards', () => {
     const store = openStore('Ana')
     expect(store.textContent).toContain('Phone numbers could not be loaded')
     expect(store.querySelector('a[href^="tel:"]')).toBeNull()
+  })
+
+  // "Only stores with a problem" lists a store on these items: without them nothing on screen says why.
+  it('an opened store says what is wrong with it, outside an SA row too', async () => {
+    const d = data({ stores: [cs({ kind: 'unassigned' })] })
+    const detId = d.stores[0].store.detachmentId
+    const dq = [{ detId, store: 'Sample', region: 'NCR', shift: 'day' as const, kind: 'hours_drift' as const, detail: 'Sample hours mismatch', saRefs: [] }]
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(withRolls(d), { dq }))} />)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'All stores' }))
+    const store = screen.getByTestId('store-row')
+    fireEvent.click(within(store).getByRole('button'))
+    expect(store.textContent).toContain('Sample hours mismatch')
   })
 
   // Links into pages the viewer has no section for would land them on a refusal.

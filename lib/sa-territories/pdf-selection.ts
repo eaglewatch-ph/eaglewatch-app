@@ -20,14 +20,14 @@ export async function loadTerritorySelection(
   const client = TERRITORY_CLIENTS[clientKey]
   const { stores, sas } = await loadTerritoryStores(supabase, clientKey)
   const rollup = toTerritoryRollup(roll, SHIFT_CONFIGS[clientKey], null)
-  const territory = stores.map((c) => c.store)
+  const joined = joinStores(stores, rollup)
   const filters = parseListFilters(searchParams, client, {
-    regions: regionOptions(territory, client.regionGroup),
-    groups: groupOptions(territory),
+    regions: regionOptions(joined, client.regionGroup),
+    groups: groupOptions(stores.map((c) => c.store)),
     brands: listBrands(roll.perStore),
   })
   const saNames = new Map(sas.map((s) => [s.employeeId, s.name]))
-  const picked = filterListStores(joinStores(stores, rollup), filters, { client, saNames, rollup })
+  const picked = filterListStores(joined, filters, { client, saNames, rollup })
   // The PDF's rows come from the roll-up, so such a store would be left out of it.
   if (picked.some((s) => !s.roll)) throw new Error('Territories PDF: a listed store has no hours and guards')
   const words = describeListFilters(filters, client)

@@ -42,7 +42,7 @@ function facetOptions(
 }
 
 /** "All", each area as stored (sorted), the client's grouped option, then "No region" when some store has none. */
-export function regionOptions(stores: readonly TerritoryStore[], group?: RegionGroup): FacetOption[] {
+export function regionOptions(stores: readonly Pick<TerritoryStore, 'area'>[], group?: RegionGroup): FacetOption[] {
   return facetOptions(
     stores.map((s) => s.area),
     { all: 'All', none: 'No region' },

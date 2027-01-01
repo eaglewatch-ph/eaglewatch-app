@@ -75,12 +75,21 @@ export default function StoreDetail({ store, ctx }: { store: TerritoryListStore;
   const roll = store.roll
   const state = rollupState(rollup)
   const ok = rollup?.ok ? rollup : null
+  // Why the store counts as having a problem: the row's chips do not show these, and only an SA's row lists them above.
+  const dq = ok ? ok.dq.filter((d) => d.detId === store.id) : []
   const slug = client.key === 'mcdo' ? 'mcdonalds' : 'planet-sports'
   const mhd = (shift?: 'day' | 'night') => manhourDeviationHref(slug, { ...ctx.period, det: store.id, shift })
   const bothShifts = roll !== null && !client.dayOnly && (roll.hasDayPostIdof || roll.dayHours != null) && (roll.hasNightPostIdof || roll.nightHours != null)
 
   return (
     <div className="space-y-2 bg-muted px-3 py-2 text-sm">
+      {dq.length > 0 ? (
+        <ul className="space-y-1 text-xs text-warning-fg" data-testid="store-to-fix">
+          {dq.map((d, i) => (
+            <li key={`${d.kind}-${d.shift}-${i}`}>{d.detail}</li>
+          ))}
+        </ul>
+      ) : null}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
         {roll ? (
           <>

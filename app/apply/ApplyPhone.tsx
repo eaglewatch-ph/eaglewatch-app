@@ -13,6 +13,8 @@ import { InLine } from './InLine'
 import { ReturnForm, StartForm } from './StartForm'
 
 type Lang = keyof typeof COPY
+/** notRemembered: the number on screen is kept, but this phone sends no cookie, so nothing can update it. */
+type Shown = ApplyState & { notRemembered?: true }
 
 const LANG_KEY = 'ewi-apply-lang'
 const LANGUAGES = [
@@ -29,7 +31,7 @@ export default function ApplyPhone({
   turnstileSiteKey: string | null
 }) {
   const [lang, setLang] = useState<Lang>('en')
-  const [state, setState] = useState(initialState)
+  const [state, setState] = useState<Shown | null>(initialState)
   const [switching, setSwitching] = useState(false)
   const [offline, setOffline] = useState(false)
   const [lostSession, setLostSession] = useState(false)
@@ -44,7 +46,7 @@ export default function ApplyPhone({
     writeStorage(LANG_KEY, next)
   }
 
-  const polling = !switching && (state === null || state.kind === 'in_line')
+  const polling = !switching && (state === null || (state.kind === 'in_line' && !state.notRemembered))
   useEffect(() => {
     if (!polling) return
     // false once this poll is stopped: an answer still on its way (for the previous person) changes nothing
@@ -60,7 +62,11 @@ export default function ApplyPhone({
           throw new Error('apply state unavailable')
         }
         setOffline(false)
-        setState(reply.state)
+        const next = reply.state
+        // a phone that blocks cookies has just been given its number: keep it, and stop asking
+        setState((shown) =>
+          next.kind === 'none' && next.noCookie && shown?.kind === 'in_line' ? { ...shown, notRemembered: true } : next,
+        )
       },
     })
     return () => {
@@ -78,7 +84,7 @@ export default function ApplyPhone({
 
   const startForm = switching || state?.kind === 'none'
   // the full-screen call covers the notice up here, so it says it itself
-  const called = state?.kind === 'in_line' && state.line === 'called' && !startForm
+  const called = state?.kind === 'in_line' && state.line === 'called' && !state.notRemembered && !startForm
 
   return (
     <main lang={lang} className="min-h-dvh bg-background px-4 py-6">
@@ -112,7 +118,13 @@ export default function ApplyPhone({
             onSwitch={() => setSwitching(true)}
           />
         ) : state?.kind === 'in_line' ? (
-          <InLine state={state} copy={copy} offline={offline} onSwitch={() => setSwitching(true)} />
+          <InLine
+            state={state}
+            copy={copy}
+            offline={offline}
+            notRemembered={state.notRemembered}
+            onSwitch={() => setSwitching(true)}
+          />
         ) : null}
       </div>
     </main>

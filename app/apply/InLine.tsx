@@ -30,16 +30,18 @@ function lineText(state: InLineState, copy: ApplyCopy): string | null {
 }
 
 export function InLine({
-  state, copy, offline, onSwitch,
+  state, copy, offline, notRemembered, onSwitch,
 }: {
   state: InLineState
   copy: ApplyCopy
   offline: boolean
+  /** The page can no longer hear about this number: no line sentence, no call, no sound. */
+  notRemembered?: boolean
   onSwitch: () => void
 }) {
   const [soundOn, setSoundOn] = useState(isSoundOn)
   const [asking, setAsking] = useState(false)
-  const called = state.line === 'called'
+  const called = state.line === 'called' && !notRemembered
   const calledAt = called ? state.calledAt : null
   const finished = state.line === 'done' || state.line === 'left'
   const number = formatLineNumber(state.number)
@@ -70,10 +72,17 @@ export function InLine({
         )}
         <p className={cn('text-base', !called && 'text-muted-foreground')}>{copy.yourNumber}</p>
         <p className="text-8xl font-bold tabular-nums">{number}</p>
-        <p aria-live="assertive" aria-atomic="true" className={called ? 'text-5xl font-bold break-words' : 'text-lg break-words'}>
-          {lineText(state, copy)}
+        <p
+          aria-live="assertive"
+          aria-atomic="true"
+          className={cn(
+            'break-words',
+            called ? 'text-5xl font-bold' : notRemembered ? 'rounded-md bg-warning-bg p-3 text-sm text-warning-fg' : 'text-lg',
+          )}
+        >
+          {notRemembered ? copy.notRemembered : lineText(state, copy)}
         </p>
-        {!soundOn && !finished && (
+        {!soundOn && !finished && !notRemembered && (
           <Button type="button" variant="secondary" onClick={() => setSoundOn(enableSound())} className={`w-full ${TAP_ALWAYS}`}>
             {copy.soundOn}
           </Button>

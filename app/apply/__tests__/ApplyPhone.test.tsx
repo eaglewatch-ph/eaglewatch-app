@@ -141,6 +141,64 @@ describe('ApplyPhone', () => {
     expect(chime).toHaveBeenCalledTimes(2)
   })
 
+  // Catches (#745): a phone that blocks all cookies getting its number, then losing it to a blank sign-up form.
+  it('keeps the number on a phone that blocks cookies, says why, and stops asking', async () => {
+    let number = 14
+    fetchMock.mockImplementation(async (url) =>
+      url === '/api/public/apply/register'
+        ? answer(inLine({ firstName: 'Testo', number: ++number, ahead: null }))
+        : answer({ kind: 'none', noCookie: true }),
+    )
+    const signUp = async () => {
+      fillStartForm()
+      fireEvent.submit(screen.getByRole('button', { name: 'Get my number' }).closest('form')!)
+      await settle()
+      await settle()
+    }
+    const expectKept = async (shown: string) => {
+      expect(screen.getByText(shown)).toBeInTheDocument()
+      expect(screen.getByText(/this phone blocks cookies/i)).toHaveAttribute('aria-live', 'assertive')
+      expect(screen.queryByRole('button', { name: 'Get my number' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Sound on' })).toBeNull()
+      expect(screen.queryByRole('status')).toBeNull()
+      const asked = fetchMock.mock.calls.length
+      await nextPoll(60_000)
+      expect(fetchMock).toHaveBeenCalledTimes(asked)
+    }
+    render(<ApplyPhone initialState={{ kind: 'none' }} turnstileSiteKey={null} />)
+    await signUp()
+    await expectKept('015')
+
+    // the next person on the same phone is told the same; Cancel goes back to the kept number, still not asking
+    fireEvent.click(screen.getByRole('button', { name: /not testo/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign up another person' }))
+    await signUp()
+    await expectKept('016')
+    fireEvent.click(screen.getByRole('button', { name: /not testo/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign up another person' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await expectKept('016')
+  })
+
+  // Catches: a phone whose record HR deleted being left on a number that no longer exists.
+  it('shows the start form when the poll answers a plain none', async () => {
+    fetchMock.mockResolvedValue(answer({ kind: 'none' }))
+    render(<ApplyPhone initialState={inLine()} turnstileSiteKey={null} />)
+    await settle()
+    expect(screen.queryByText('014')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Get my number' })).toBeInTheDocument()
+  })
+
+  // Catches: "Go to Table 3" staying full screen for good once the page can no longer hear that the call is over.
+  it('leaves the full-screen call, but keeps the number, when the cookie goes missing', async () => {
+    fetchMock.mockResolvedValue(answer({ kind: 'none', noCookie: true }))
+    render(<ApplyPhone initialState={inLine({ line: 'called', table: 3, ahead: null })} turnstileSiteKey={null} />)
+    await settle()
+    expect(screen.queryByText('Go to Table 3')).toBeNull()
+    expect(screen.getByText('014').closest('.fixed')).toBeNull()
+    expect(screen.getByText(/this phone blocks cookies/i)).toBeInTheDocument()
+  })
+
   // Catches: the bot check failing to load and leaving a dead button, with no word why and no way to try again.
   it('says the check could not load when its script fails, and loads it again on request', async () => {
     render(<ApplyPhone initialState={{ kind: 'none' }} turnstileSiteKey="test-site-key" />)

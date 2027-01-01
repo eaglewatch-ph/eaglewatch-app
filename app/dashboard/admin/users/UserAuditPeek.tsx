@@ -18,6 +18,7 @@ const ACTION_LABELS: Record<string, string> = {
   'user.login.restored': 'Login turned back on',
   'user.login.restore_skipped': 'Login left off at rehire',
   'user.login.turned_on': 'Login turned back on',
+  'user.login.replaced': 'Login turned off (replaced)',
 }
 
 // Why the database left a returned guard's login off (the SQLSTATE of the activation guard, 20270127100000).
@@ -37,6 +38,7 @@ function isAutomaticLink(e: UserAuditEntry): boolean {
 function summarize(e: UserAuditEntry): string | null {
   const m = e.metadata ?? {}
   if (e.action === 'user.login.restored') return 'the employee came back'
+  if (e.action === 'user.login.replaced') return 'a new login replaced it'
   if (e.action === 'user.login.restore_skipped') return SKIP_REASONS[String(m.sqlstate)] ?? 'an error'
   if (e.action === 'user.employee.link' && m.source === 'signup_email') return 'matched by email at sign-up'
   if (e.action === 'user.employee.link' && m.source === 'training_invite') return 'via training invite'

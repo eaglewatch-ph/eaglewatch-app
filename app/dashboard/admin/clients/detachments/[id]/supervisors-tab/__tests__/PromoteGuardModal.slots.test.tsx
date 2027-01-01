@@ -12,7 +12,9 @@ const m = vi.hoisted(() => ({
   slots: vi.fn(),
   refresh: vi.fn(),
   breadcrumb: vi.fn(),
+  save: vi.fn(),
 }))
+vi.mock('../mutations', () => ({ saveSupervisorAssignment: m.save }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: m.refresh }) }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: m.breadcrumb }))
 vi.mock('@/lib/employee-search', () => ({ searchEmployees: m.search }))
@@ -28,13 +30,14 @@ const ok = (slotsRemoved: Array<{ detachmentId: string; position: string | null 
   ok: true as const,
   data: {
     fromType: 'guard', toType: 'supervisor', direction: 'promote', position: 'Supervisor',
-    slotsRemoved, slotAdded: null, loginAccessRequested: true, accounts,
+    slotsRemoved, slotAdded: null, loginAccessRequested: true, accounts, expected: null as unknown,
   },
 })
 
-async function pickGuard() {
+async function pickGuard(reason = 'Passed the exam') {
   fireEvent.change(screen.getByPlaceholderText(/Search a guard/), { target: { value: 'gil' } })
   fireEvent.click(await screen.findByRole('button', { name: /Gil Sample/ }))
+  fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: reason } })
 }
 
 let ping: ReturnType<typeof stubPing>
@@ -52,7 +55,7 @@ describe('PromoteGuardModal slot removal (R1-F1)', () => {
       { detachment_id: 'd1', detachment_name: 'Store A', position: 'Safety Marshal' },
       { detachment_id: 'd2', detachment_name: 'Store B', position: null },
     ])
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
     await pickGuard()
     expect(m.slots).toHaveBeenCalledWith('g1')
     const warning = await screen.findByText(/Every current detachment slot/)
@@ -61,7 +64,7 @@ describe('PromoteGuardModal slot removal (R1-F1)', () => {
 
   it('shows the generic warning when the slots cannot be listed', async () => {
     m.slots.mockRejectedValue(new Error('x'))
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
     await pickGuard()
     expect(await screen.findByText(/Every current detachment slot/)).not.toHaveTextContent('Currently')
   })
@@ -69,7 +72,7 @@ describe('PromoteGuardModal slot removal (R1-F1)', () => {
   it('reports the removed slots in the result toast', async () => {
     m.promote.mockResolvedValue(ok([{ detachmentId: 'd1', position: 'Safety Marshal' }, { detachmentId: 'd2', position: null }]))
     const onPromoted = vi.fn()
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={onPromoted} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={onPromoted} />)
     await pickGuard()
     fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
     await waitFor(() => expect(onPromoted).toHaveBeenCalledTimes(1))
@@ -80,7 +83,7 @@ describe('PromoteGuardModal slot removal (R1-F1)', () => {
     m.promote.mockResolvedValue(ok([{ detachmentId: 'd1', position: null }], [
       { accountId: 'a1', email: 'a@example.com', status: 'skipped', reason: 'account_deactivated' },
     ]))
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
     await pickGuard()
     fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
     await waitFor(() => expect(toast.message).toHaveBeenCalled())
@@ -91,11 +94,23 @@ describe('PromoteGuardModal slot removal (R1-F1)', () => {
 
   it('says nothing extra when no slot was removed and no account skipped', async () => {
     const onPromoted = vi.fn()
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={onPromoted} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={onPromoted} />)
     await pickGuard()
     fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
     await waitFor(() => expect(onPromoted).toHaveBeenCalledTimes(1))
     expect(toast.message).not.toHaveBeenCalled()
+  })
+})
+
+describe('PromoteGuardModal reason and position', () => {
+  it('cannot promote until a reason is typed, then sends it with the chosen position', async () => {
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
+    await pickGuard('   ')
+    expect(screen.getByRole('button', { name: 'Promote' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Passed the exam' } })
+    fireEvent.change(screen.getByLabelText('Position'), { target: { value: 'Detachment Commander' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
+    await waitFor(() => expect(m.promote).toHaveBeenCalledWith(expect.objectContaining({ position: 'Detachment Commander', reason: 'Passed the exam' })))
   })
 })
 
@@ -104,7 +119,7 @@ describe('PromoteGuardModal rejected action (R2-F1)', () => {
     m.promote.mockRejectedValue(new Error('network'))
     const onPromoted = vi.fn()
     const onClose = vi.fn()
-    render(<PromoteGuardModal detachmentId="det-1" onClose={onClose} onPromoted={onPromoted} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={onClose} onPromoted={onPromoted} />)
     await pickGuard()
     fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
     expect(await screen.findByText('Could not confirm the role change. Reload the page to see the current role.')).toBeInTheDocument()
@@ -118,7 +133,7 @@ describe('PromoteGuardModal rejected action (R2-F1)', () => {
   it('a rejection with the server unreachable: no refresh, the connection toast is shown, the fixed text stays; a returned { error } after it still refreshes once', async () => {
     ping.setReachable(false)
     m.promote.mockRejectedValueOnce(new Error('network'))
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
     await pickGuard()
     fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
     expect(await screen.findByText('Could not confirm the role change. Reload the page to see the current role.')).toBeInTheDocument()
@@ -137,7 +152,7 @@ describe('PromoteGuardModal rejected action (R2-F1)', () => {
   it('a returned uncertain error shows its text and refreshes once; nothing closes', async () => {
     m.promote.mockResolvedValue({ error: 'Could not confirm the role change. Reload the page to see the current role.', uncertain: true })
     const onPromoted = vi.fn()
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={onPromoted} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={onPromoted} />)
     await pickGuard()
     fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
     expect(await screen.findByText('Could not confirm the role change. Reload the page to see the current role.')).toBeInTheDocument()
@@ -147,7 +162,7 @@ describe('PromoteGuardModal rejected action (R2-F1)', () => {
 
   it('a returned { error } keeps its own text and does not refresh', async () => {
     m.promote.mockResolvedValue({ error: 'Could not change the role, and nothing was changed. Try again.' })
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={() => {}} />)
     await pickGuard()
     fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
     expect(await screen.findByText(/nothing was changed/)).toBeInTheDocument()
@@ -160,7 +175,7 @@ describe('PromoteGuardModal: a returned uncertain error repaints through the rea
     ping.setReachable(false)
     m.promote.mockResolvedValue({ error: 'Could not confirm the role change. Reload the page to see the current role.', uncertain: true })
     const onPromoted = vi.fn()
-    render(<PromoteGuardModal detachmentId="det-1" onClose={() => {}} onPromoted={onPromoted} />)
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} onPromoted={onPromoted} />)
     await pickGuard()
     fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
     expect(await screen.findByText('Could not confirm the role change. Reload the page to see the current role.')).toBeInTheDocument()
@@ -169,5 +184,51 @@ describe('PromoteGuardModal: a returned uncertain error repaints through the rea
     await settleProbes()
     expect(m.refresh).not.toHaveBeenCalled()
     expect(onPromoted).not.toHaveBeenCalled()
+  })
+})
+
+describe('PromoteGuardModal — shift and dates after the promotion', () => {
+  const promote = async (position?: string) => {
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={() => {}} />)
+    await pickGuard()
+    if (position) fireEvent.change(screen.getByLabelText('Position'), { target: { value: position } })
+    fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
+    await waitFor(() => expect(m.save).toHaveBeenCalledTimes(1))
+    return m.save.mock.calls[0][0]
+  }
+  const expected = (value: unknown) => m.promote.mockResolvedValue({ ok: true, data: { ...ok([]).data, expected: value } })
+  beforeEach(() => { m.save.mockResolvedValue({ ok: true }) })
+
+  // Failure caught: a guard the promotion already put on the list being added a second time.
+  it('edits the person the promotion put on the list', async () => {
+    expected({ assigned: true, position: 'Supervisor Reliever', shift: null, promotion_order_label: null, position_since: '2026-10-14', supervisor_since: null })
+    expect(await promote()).toEqual({
+      detachmentId: 'det-1', employeeId: 'g1',
+      expected: { position_since: '2026-10-14', supervisor_since: null },
+      values: { position_since: '2026-10-14', supervisor_since: '2026-10-14' },
+    })
+  })
+
+  it('saves only the date for a Security Assistant, keeping a "Supervisor since" already on file', async () => {
+    expected({ assigned: true, position: 'Security Assistant', shift: null, promotion_order_label: null, position_since: '2026-10-14', supervisor_since: '2020-01-01' })
+    expect(await promote('Security Assistant')).toEqual({
+      detachmentId: 'det-1', employeeId: 'g1', expected: { position_since: '2026-10-14' }, values: { position_since: '2026-10-14' },
+    })
+  })
+
+  // Failure caught: a refused second Security Assistant closing the dialog as if promoted, or going on to the second step.
+  it('shows why a Security Assistant promotion was refused and does nothing else', async () => {
+    const error = 'That store already has a Security Assistant. Pick another detachment, or remove the current one first.'
+    m.promote.mockResolvedValue({ error })
+    const onPromoted = vi.fn()
+    const onClose = vi.fn()
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={onClose} onPromoted={onPromoted} />)
+    await pickGuard()
+    fireEvent.change(screen.getByLabelText('Position'), { target: { value: 'Security Assistant' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
+    expect(await screen.findByText(error)).toBeInTheDocument()
+    expect(m.save).not.toHaveBeenCalled()
+    expect(onPromoted).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

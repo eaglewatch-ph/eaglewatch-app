@@ -6,6 +6,7 @@ import {
 import type { GmBulkRowResult } from '@/lib/movements/bulk-eligibility'
 import type { BulkProgress, BulkSelection } from '@/components/admin/queue-page/bulk-selection'
 import { SIGNED_OUT_BODY } from '@/lib/auth/signed-out'
+import { LOGIN_NOT_ACTIVE_BODY } from '@/lib/auth/account-gate'
 import type { MovementStatus } from '@/lib/movements/transitions-data'
 
 // The same string status-transitions.ts returns for a lost database reply (that module is server-only, so
@@ -398,6 +399,17 @@ describe('runGmBulk — a chunk call that rejects (P4 / R2)', () => {
     expect(r.skipped!.every((s) => s.reason === GM_NOT_STARTED)).toBe(true)
     expect(r.skipped!.map((s) => s.id)).toEqual([...chunk2, ...chunk3])
     expectExactlyOnce(r, ids, ids.slice(0, 25))
+  })
+
+  it('a login-gate chunk rejection (#724): gated names it, never signedOut, and no reconcile re-read', async () => {
+    const { h, transition } = setup(async () => { throw new Error(LOGIN_NOT_ACTIVE_BODY) })
+    const r = await runGmBulk({ selection: FILTER_SEL, action: 'acknowledge', resolve: h.resolve, transition })
+    if (!r.ok) throw new Error('expected ok')
+    expect(r.gated).toBe(LOGIN_NOT_ACTIVE_BODY)
+    expect(r.signedOut).toBeUndefined()
+    expect(h.resolve).toHaveBeenCalledTimes(1)
+    expect(r.rejected).toBeUndefined()
+    expect(r.skipped!.map((s) => s.id)).toEqual([...chunk2, ...chunk3])
   })
 
   it('a non-signed-out rejection carries no signedOut flag', async () => {

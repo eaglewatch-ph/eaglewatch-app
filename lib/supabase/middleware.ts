@@ -16,6 +16,8 @@ export type MiddlewareUser = { id: string; email: string | null }
 export type UpdateSessionResult = {
   supabaseResponse: NextResponse
   user: MiddlewareUser | null
+  /** True when the VERIFIED token carries a non-empty `ew_impersonator` claim: an admin viewing as this user. */
+  impersonated: boolean
   supabase: ReturnType<typeof createServerClient<Database>>
   /** True when the auth service is unreachable/degraded (timeout or 5xx on
    *  token refresh). Distinct from `user: null` (genuinely signed out) so the
@@ -97,15 +99,18 @@ export async function updateSession(request: NextRequest): Promise<UpdateSession
       AUTH_TIMEOUT_MS,
     )
     if (error && isTransientAuthError(error)) {
-      return { supabaseResponse, supabase, user: null, authOutage: true, sessionLost: false, signedOut: false, lostSessionId: null }
+      return { supabaseResponse, supabase, user: null, impersonated: false, authOutage: true, sessionLost: false, signedOut: false, lostSessionId: null }
     }
     const claims = data?.claims
     const user = claims?.sub ? { id: claims.sub, email: claims.email ?? null } : null
+    const impersonator: unknown = claims?.ew_impersonator
+    const impersonated = !!user && typeof impersonator === 'string' && impersonator !== ''
     const sessionLost = !user && hadAuthCookie && isSessionLostError(error)
     return {
       supabaseResponse,
       supabase,
       user,
+      impersonated,
       authOutage: false,
       sessionLost,
       signedOut: !user && !hadAuthCookie,
@@ -113,7 +118,7 @@ export async function updateSession(request: NextRequest): Promise<UpdateSession
     }
   } catch (err) {
     if (err instanceof AuthTimeoutError || isTransientAuthError(err)) {
-      return { supabaseResponse, supabase, user: null, authOutage: true, sessionLost: false, signedOut: false, lostSessionId: null }
+      return { supabaseResponse, supabase, user: null, impersonated: false, authOutage: true, sessionLost: false, signedOut: false, lostSessionId: null }
     }
     throw err
   }

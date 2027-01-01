@@ -4,7 +4,7 @@ import { useTransition } from 'react'
 import SignedOutCard from '@/components/errors/SignedOutCard'
 import ConnectionErrorCard from '@/components/errors/ConnectionErrorCard'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import { useChunkRecovery } from '@/lib/use-chunk-recovery'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
 
@@ -14,7 +14,7 @@ export default function StatisticsError({ error, reset }: { error: Error & { dig
   const safeRefresh = useSafeRefresh()
   const [, startTransition] = useTransition()
 
-  if (isSignedOutRejection(error)) return <SignedOutCard reset={reset} />
+  if (isSignedOut(error)) return <SignedOutCard reset={reset} />
   if (mode !== 'surface') return <ConnectionErrorCard mode={mode} />
 
   return <LoadFailedAlert what="these statistics" onRetry={() => {

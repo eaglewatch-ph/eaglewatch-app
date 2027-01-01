@@ -317,7 +317,8 @@ const ALLOWLIST: ReadonlySet<string> = new Set([
   'app/dashboard/admin/clients/detachments/[id]/dar-coverage-actions.ts',
   'app/dashboard/admin/clients/detachments/[id]/idofs/actions.ts',
   'app/dashboard/admin/clients/detachments/[id]/posts/actions.ts',
-  'app/dashboard/admin/clients/detachments/[id]/supervisors-tab/actions.ts',
+  // The tab's one-person writes: admin role + Clients edit; low-volume admin maintenance.
+  'app/dashboard/admin/clients/detachments/[id]/supervisors-tab/mutations.ts',
   // Per-detachment Duty Detail Order generate/void (PR2): RBAC-gated via
   // requireSectionEdit('clients') (admin/dept-manager only); low-volume manual
   // monthly PNP-document generation + soft-delete (void) on the detachment_ddos

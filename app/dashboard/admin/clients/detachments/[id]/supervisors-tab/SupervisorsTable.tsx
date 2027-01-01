@@ -1,18 +1,18 @@
 'use client'
 
+// The supervisor rows of "Add Detachment": a draft that posts with the create form. A saved detachment's list is PeopleTable.
 import { useEffect, useRef, useState } from 'react'
 import { EmployeeCombo } from '../../EmployeeCombo'
-import PromoteGuardModal from './PromoteGuardModal'
 import { useDisplayPrefs } from '@/components/settings/DisplayPrefsProvider'
 import { densityPadY } from '@/lib/ui/density'
 import { formatTenure } from '@/lib/tenure'
 import { positionRank } from '@/lib/allowance/types'
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
-import { Printer } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { requestDetachmentFormDirty } from '@/lib/detachments/form-dirty'
 import type { RosterRow } from '../../new/initial-setup'
 import { TAP_MD, TAP_ICON_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { COMMON_LABELS, PositionOptions } from '@/components/employees/position-options'
 
 interface SupervisorOption {
   id: string
@@ -27,21 +27,19 @@ interface SupervisorOption {
   awol_notice_sequence?: number | null
 }
 
-interface AssignedSupervisor {
+interface DraftSupervisor {
   employee_id: string
   position: string | null
   shift: string | null
   promotion_order_label: string | null
-  /** Per-person Start Date (promotion date) from supervisor_profiles. */
+  /** "Supervisor since" (supervisor_profiles.start_date). */
   start_date: string | null
-  status?: string | null
-  awol_notice_sequence?: number | null
 }
 
 // Internal row carries a stable client-only uid so React keys survive the
 // live position-sort below — without it, index keys would scramble the
 // EmployeeCombo's internal state (and focus) when rows reorder.
-type Row = AssignedSupervisor & { _uid: string; _autoSa?: boolean; _personDate?: boolean }
+type Row = DraftSupervisor & { _uid: string; _autoSa?: boolean; _personDate?: boolean }
 
 // Sort by the canonical position order (DC → ADC → Supervisor → Supervisor
 // Reliever → Safety Marshal → Security Assistant → unknown). JS sort is
@@ -51,61 +49,14 @@ function sortByPosition(rs: Row[]): Row[] {
 }
 
 interface Props {
-  /** Absent on "Add Detachment": no print link and no "Promote a guard" (both need a saved detachment), and picking a
-   *  Security Assistant fills the position. */
-  detachmentId?: string
   /** A picked person must have a position (native validity on the select). */
   requirePosition?: boolean
   /** Told the rows as they change. Pass a stable function. */
   onRowsChange?: (rows: RosterRow[]) => void
   options: SupervisorOption[]
-  defaultAssigned: AssignedSupervisor[]
-  postedUnassigned?: SupervisorOption[]
   /** Today in PHT (YYYY-MM-DD) — defaults a new row's Start Date + drives the
    *  tenure badge. Passed from the server so it's stable across SSR/hydration. */
   today: string
-}
-
-// Grouped so the dropdown reads as the three distinct kinds of assignment:
-// the chain of command, fixed-post support roles (custom allowance, never on
-// DAR — see SUPPORT_POSITIONS), and the office-side SA.
-const POSITION_GROUPS = [
-  {
-    label: 'Supervisory',
-    options: [
-      { value: 'Detachment Commander',           label: 'DETACHMENT COMMANDER' },
-      { value: 'Assistant Detachment Commander', label: 'ASSISTANT DETACHMENT COMMANDER' },
-      { value: 'Supervisor',                     label: 'SUPERVISOR' },
-      { value: 'Supervisor Reliever',            label: 'SUPERVISOR RELIEVER' },
-    ],
-  },
-  {
-    label: 'Support',
-    options: [
-      { value: 'Safety Marshal',                 label: 'SAFETY MARSHAL' },
-      { value: 'CCTV',                           label: 'CCTV' },
-    ],
-  },
-  {
-    label: 'Office',
-    options: [
-      { value: 'Security Assistant',             label: 'SECURITY ASSISTANT' },
-    ],
-  },
-]
-
-function PositionOptions() {
-  return (
-    <>
-      {POSITION_GROUPS.map((g) => (
-        <optgroup key={g.label} label={g.label}>
-          {g.options.map((p) => (
-            <option key={p.value} value={p.value}>{p.label}</option>
-          ))}
-        </optgroup>
-      ))}
-    </>
-  )
 }
 
 function positionPill(position: string | null) {
@@ -137,56 +88,24 @@ function shiftCell(shift: string | null, position: string | null) {
   return <span className="inline-block text-xs font-semibold px-2 py-0.5 rounded bg-gray-100 text-gray-700">{shift}</span>
 }
 
-const COMMON_LABELS = [
-  'DC',
-  'ADC', 'ADC/T2', 'ADC/Retail',
-  'T1 - DS', 'T2 - DS', 'Retail - DS',
-  'T1 - NS', 'T2 - NS', 'Retail - NS',
-  'SIC Reliever',
-  'SM',
-  'CCTV', 'CCTV Reliever',
-]
-
-export default function SupervisorsTable({ detachmentId, options, defaultAssigned, postedUnassigned = [], today, requirePosition = false, onRowsChange }: Props) {
+export default function SupervisorsTable({ options, today, requirePosition = false, onRowsChange }: Props) {
   const uidCounter = useRef(0)
   const mkUid = () => `row-${uidCounter.current++}`
-  const [rows, setRows] = useState<Row[]>(() => {
-    const base = defaultAssigned.length > 0
-      ? defaultAssigned
-      : [{ employee_id: '', position: '', shift: '', promotion_order_label: '', start_date: today }]
-    return sortByPosition(base.map((r) => ({ ...r, _personDate: !!(r.employee_id && r.start_date), _uid: mkUid() })))
-  })
-  const [showPromote, setShowPromote] = useState(false)
-  const [extraOptions, setExtraOptions] = useState<SupervisorOption[]>([])
+  const [rows, setRows] = useState<Row[]>(() => [{ employee_id: '', position: '', shift: '', promotion_order_label: '', start_date: today, _uid: mkUid() }])
   const { tableDensity } = useDisplayPrefs()
   const padY = densityPadY(tableDensity, 'py-2.5')
-
-  const allOptions = [...options, ...extraOptions]
 
   useEffect(() => {
     onRowsChange?.(rows.map((r) => ({
       employee_id: r.employee_id,
       position: r.position,
-      employee_type: [...options, ...extraOptions].find((o) => o.id === r.employee_id)?.employee_type,
+      employee_type: options.find((o) => o.id === r.employee_id)?.employee_type,
     })))
-  }, [rows, options, extraOptions, onRowsChange])
-
-  // A save reloads the saved data without remounting the table: a date now on file for its row's person is theirs.
-  // Returns the same rows when nothing changes, so a caller passing a new array on every render cannot loop.
-  useEffect(() => {
-    setRows((prev) => {
-      const next = prev.map((row) => (
-        !row._personDate && row.start_date && defaultAssigned.some((s) => s.employee_id === row.employee_id && s.start_date === row.start_date)
-          ? { ...row, _personDate: true }
-          : row
-      ))
-      return next.some((row, i) => row !== prev[i]) ? next : prev
-    })
-  }, [defaultAssigned])
+  }, [rows, options, onRowsChange])
 
   // Re-sort by position whenever a position changes, so the table always reads
   // in command order. Other edits (shift, label, start date) don't reorder.
-  function updateRow(i: number, patch: Partial<AssignedSupervisor>) {
+  function updateRow(i: number, patch: Partial<DraftSupervisor>) {
     setRows((prev) => {
       // A position chosen by hand is the user's own, no longer the Security Assistant auto-fill.
       // Likewise a typed Start Date no longer belongs to the person it was prefilled from.
@@ -204,9 +123,9 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
   // from the previous person goes back to today (else saving would write it to
   // this one's profile); a typed date, or a new row's today, stays.
   function selectPerson(i: number, id: string) {
-    const picked = allOptions.find((o) => o.id === id)
+    const picked = options.find((o) => o.id === id)
     setRows((prev) => {
-      const fillSa = !detachmentId && picked?.employee_type === 'sa' && !prev[i]?.position
+      const fillSa = picked?.employee_type === 'sa' && !prev[i]?.position
       // An auto-filled position leaves with the Security Assistant it came from.
       const clearSa = !!prev[i]?._autoSa && picked?.employee_type !== 'sa'
       const next = prev.map((row, idx) => (idx !== i ? row : {
@@ -231,101 +150,14 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
     requestDetachmentFormDirty()
   }
 
-  // One-click assign for someone already posted here: prefill a row rather
-  // than writing directly, because these rows are submitted by the page's
-  // DetachmentForm — there is no standalone assign action to call.
-  function assignPosted(p: SupervisorOption) {
-    setRows((prev) => {
-      if (prev.some((r) => r.employee_id === p.id)) return prev
-      // Reuse a pristine blank row if the table is showing one, so a fresh
-      // detachment doesn't end up with an empty row stranded above the new one.
-      const blankIdx = prev.findIndex((r) => !r.employee_id)
-      const next: Row = {
-        employee_id: p.id,
-        position: p.position ?? (p.employee_type === 'sa' ? 'Security Assistant' : 'Supervisor'),
-        shift: '',
-        promotion_order_label: '',
-        start_date: p.start_date ?? today,
-        _personDate: !!p.start_date,
-        _uid: blankIdx >= 0 ? prev[blankIdx]._uid : mkUid(),
-      }
-      const merged = blankIdx >= 0
-        ? prev.map((r, i) => (i === blankIdx ? next : r))
-        : [...prev, next]
-      return sortByPosition(merged)
-    })
-    setExtraOptions((prev) => (prev.some((o) => o.id === p.id) || options.some((o) => o.id === p.id) ? prev : [...prev, p]))
-    requestDetachmentFormDirty()
-  }
-
-  const stillUnassigned = postedUnassigned.filter((p) => !rows.some((r) => r.employee_id === p.id))
-
   return (
     <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-      {/* #3487: tells updateDetachment the roster was loaded and is posted (even when empty); without it the save leaves the roster alone. */}
-      <input type="hidden" name="supervisors_loaded" value="1" />
-      {stillUnassigned.length > 0 && (
-        <div className="border-b border-amber-200 bg-amber-50 px-4 py-3">
-          <p className="text-sm font-semibold text-amber-900">
-            {stillUnassigned.length} {stillUnassigned.length === 1 ? 'person is' : 'people are'} posted
-            here but not assigned
-          </p>
-          <p className="mt-0.5 text-xs text-amber-800">
-            Being posted to a site (their employee record) is not the same as being
-            assigned to it. Until they have a row in this table they cannot see this
-            site in their portal — no DAR, no inspections, no roster.
-          </p>
-          <ul className="mt-2 flex flex-wrap gap-1.5">
-            {stillUnassigned.map((p) => (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  onClick={() => assignPosted(p)}
-                  className={cn(
-                    TAP_MD,
-                    'inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-white px-2.5 py-1 text-xs text-amber-900 hover:bg-amber-100',
-                  )}
-                >
-                  <span className="font-medium">{p.full_name ?? '—'}</span>
-                  <span className="text-amber-700">Assign</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-[11px] text-amber-700">
-            Assign adds them to the table below — the change is saved when you hit
-            Save on this page.
-          </p>
-        </div>
-      )}
       <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-gray-800">Supervisors / Security Assistants</h2>
           <p className="text-xs text-gray-500 mt-0.5">Who is assigned to this detachment, and in what role.</p>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {/* The order lists SAVED assignments, so with none saved it would only open an empty sheet. */}
-          {detachmentId && defaultAssigned.length > 0 && (
-            <a
-              href={`/dashboard/admin/clients/detachments/${detachmentId}/promotion-order?print=1`}
-              target="_blank"
-              rel="noreferrer"
-              title="Opens the printable Promotion Order for this detachment (reflects saved assignments — save any pending edits first)."
-              className={cn(TAP_MD, 'inline-flex items-center gap-1 text-sm font-medium text-slate-600 hover:text-slate-800')}
-            >
-              <Printer className="h-4 w-4" />
-              Print Promotion Order
-            </a>
-          )}
-          {detachmentId && (
-            <button
-              type="button"
-              onClick={() => setShowPromote(true)}
-              className={cn(TAP_MD, 'text-sm font-medium text-emerald-700 hover:text-emerald-800')}
-            >
-              + Promote a guard
-            </button>
-          )}
           <button
             type="button"
             onClick={add}
@@ -352,7 +184,7 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
           <tbody className="divide-y divide-gray-100">
             {rows.map((row, i) => {
               const othersSelected = rows.filter((r, idx) => idx !== i && r.employee_id).map((r) => r.employee_id)
-              const available = allOptions.filter(
+              const available = options.filter(
                 (o) => o.id === row.employee_id || !othersSelected.includes(o.id)
               )
               const isSA = row.position === 'Security Assistant'
@@ -373,6 +205,8 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
                         <input type="hidden" name="supervisor_shifts"      value={row.shift ?? ''} />
                         <input type="hidden" name="supervisor_labels"      value={row.promotion_order_label ?? ''} />
                         <input type="hidden" name="supervisor_start_dates" value={row.start_date ?? ''} />
+                        {/* The date on file for this person as shown, so the save can tell that it changed meanwhile. */}
+                        <input type="hidden" name="supervisor_since_expected" value={options.find((o) => o.id === row.employee_id)?.start_date ?? ''} />
                       </>
                     )}
                   </td>
@@ -380,7 +214,7 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
                   {/* Status (live employee status of the selected person) */}
                   <td className={`px-4 ${padY} whitespace-nowrap`}>
                     {(() => {
-                      const opt = allOptions.find((o) => o.id === row.employee_id)
+                      const opt = options.find((o) => o.id === row.employee_id)
                       if (!row.employee_id || !opt?.status) {
                         return <span className="text-xs text-gray-300">—</span>
                       }
@@ -495,33 +329,6 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
         </table>
       </div>
 
-      {showPromote && detachmentId && (
-        <PromoteGuardModal
-          detachmentId={detachmentId}
-          onClose={() => setShowPromote(false)}
-          onPromoted={(emp) => {
-            setExtraOptions((prev) =>
-              prev.some((o) => o.id === emp.id) || options.some((o) => o.id === emp.id)
-                ? prev
-                : [...prev, { id: emp.id, full_name: emp.full_name, employee_type: emp.targetType, guard_code: emp.guard_code ?? null, position: null, start_date: null, status: emp.status ?? null, awol_notice_sequence: null }]
-            )
-            // The promotion deleted every slot the guard held, this detachment's included (the saved roster re-adds it with the new title),
-            // so a row already listed for them is replaced, never doubled.
-            setRows((prev) => sortByPosition([
-              ...prev.filter((r) => r.employee_id !== emp.id),
-              {
-                employee_id: emp.id,
-                position: emp.targetType === 'sa' ? 'Security Assistant' : 'Supervisor Reliever',
-                shift: '',
-                promotion_order_label: '',
-                start_date: today,
-                _uid: mkUid(),
-              },
-            ]))
-            requestDetachmentFormDirty()
-          }}
-        />
-      )}
     </section>
   )
 }

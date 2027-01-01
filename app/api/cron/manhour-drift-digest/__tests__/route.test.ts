@@ -87,6 +87,13 @@ describe('manhour-drift-digest cron: delivery before the cursor (#2208)', () => 
     await run()
     expect(cursorWrites()).toHaveLength(1)
   })
+  // Catches: a notifier still working from an older registry copy sends nothing, and the cursor moves past the notice anyway.
+  it('email off and the notifier has no inbox channel: skips without moving the cursor', async () => {
+    channels = ['in_app']
+    notifyAdmins.mockResolvedValue({ inAppExpected: false, inAppRowId: null, emailSent: false })
+    expect(await run()).toEqual({ skipped: true, reason: 'no_channel' })
+    expect(cursorWrites()).toHaveLength(0)
+  })
   it('cursor upsert error: throws with the code only', async () => {
     upsert.mockResolvedValue({ error: { code: '23505', message: 'secret detail' } })
     const err = await run().catch((e) => e as Error)

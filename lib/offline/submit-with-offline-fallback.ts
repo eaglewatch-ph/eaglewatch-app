@@ -17,7 +17,7 @@
 import { isOnline } from './use-online-status'
 import { enqueue, noteSaveSucceeded, type QueueItem } from './queue'
 import { isNextRedirect, isNetworkError } from './queue-handlers'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import { SignedOutError } from './signed-out-error'
 import { showQueuedToast } from './queued-toast'
 
@@ -86,7 +86,7 @@ export async function submitWithOfflineFallback(
       // signed-out Error, or the middleware's 401 text/plain (the common expired-session case). Neither navigates, so the
       // form stays mounted. Not a save (no streak reset, no navigation as if filed) and not queued: the signed-out phone
       // owns no queue (enqueue would refuse).
-      if (isSignedOutRejection(e)) throw new SignedOutError()
+      if (isSignedOut(e)) throw new SignedOutError()
       if (isNextRedirect(e)) {                // success → let Next navigate
         noteSaveSucceeded()                   // a redirect is the saved path: the phone is working (#2022)
         throw e

@@ -168,6 +168,21 @@ async function countStores(supabase: Awaited<ReturnType<typeof createClient>>, t
   return Number(count ?? 0)
 }
 
+/**
+ * The stores a merge moved, from its journal row. The store form follows the merge only for a store named here: another
+ * person may have moved its store elsewhere first. A failed read names none, so the form keeps the old type and its save
+ * is refused rather than written over someone's change.
+ */
+async function readMergedStoreIds(changeId: number): Promise<string[]> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (createAdminClient() as any).from('option_list_changes').select('affected_rows').eq('id', changeId).maybeSingle()
+  if (error) {
+    console.error('[store-types] could not read which stores the merge moved', { changeId, code: error.code, error })
+    return []
+  }
+  return ((data?.affected_rows?.stores ?? []) as { id: string }[]).map((r) => r.id)
+}
+
 export async function createStoreTypeInline(name: string): Promise<ManagedResult<CreateOutcome>> {
   try {
     const gate = await gateStoreTypes(true)
@@ -207,7 +222,8 @@ export async function createStoreTypeInline(name: string): Promise<ManagedResult
   }
 }
 
-export async function renameStoreTypeInline(id: string, name: string): Promise<ManagedResult<RenameOutcome>> {
+/** `movedStoreIds`: on a merge, the stores it moved. */
+export async function renameStoreTypeInline(id: string, name: string): Promise<ManagedResult<RenameOutcome & { movedStoreIds?: string[] }>> {
   try {
     const gate = await gateStoreTypes(true)
     if (!gate.ok) return gate
@@ -237,7 +253,9 @@ export async function renameStoreTypeInline(id: string, name: string): Promise<M
         action: AUDIT_ACTIONS.store_type.merge, resourceType: 'store_type', resourceId: target.id,
         metadata: { from: source.name, to: target.name, source_id: id, target_id: target.id, moved },
       })
-      return { ok: true, option: { id: target.id, label: target.name }, merged: true, from: source.name, affected: moved, changeId: d.change_id == null ? null : Number(d.change_id) }
+      const changeId = d.change_id == null ? null : Number(d.change_id)
+      const movedStoreIds = changeId === null ? [] : await readMergedStoreIds(changeId)
+      return { ok: true, option: { id: target.id, label: target.name }, merged: true, from: source.name, affected: moved, changeId, movedStoreIds }
     }
 
     // A plain rename keeps the id, so no store moves: nothing to journal (changeId null). The payload is the name ALONE:

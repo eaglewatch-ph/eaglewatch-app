@@ -7,6 +7,8 @@ import { PageHeading } from '@/components/ui/page-heading'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
+import { effectiveUniform } from '@/lib/client-requirements/resolve'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { requireAdmin } from '@/lib/auth'
 import { requireAdminSection } from '@/lib/admin-rbac/require'
@@ -19,6 +21,9 @@ import SupervisorsToolbar, { type SupervisorsSortKey } from './SupervisorsToolba
 import RosterTable, { type RosterAllowance, type RosterRow } from './RosterTable'
 import type { ClusterDetachment } from './SupervisorRowActions'
 import PromotionsTab from './PromotionsTab'
+import IncompleteTab from './IncompleteTab'
+import { incompleteSites, loadIncompletePeople } from './incomplete-data'
+import { isIncomplete } from './incomplete'
 import PermanentOutTab from './PermanentOutTab'
 import PermanentOutBookmarkNotice from '../PermanentOutBookmarkNotice'
 import AllowanceTab from './allowance/AllowanceTab'
@@ -34,7 +39,8 @@ import type { ScopedAllowance } from '@/lib/allowance/pool-scope'
 import { dcByDetachment, rosterClusterKey } from '@/lib/allowance/roster-clusters'
 import { classifyAllowanceStatus, standardToNumber } from '@/lib/allowance/status-rule'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
-import { parseDirectionFilter } from '@/lib/employees/reclassify-pure'
+import { canEditSection } from '@/lib/admin-rbac/access'
+import { parseChangeFilter } from './changes-list'
 
 export const metadata = { title: 'Supervisors' }
 
@@ -76,20 +82,23 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
   // can build the "Copy Detachment Details" clipboard string without an
   // extra round-trip per row.
   type DetInfo = {
-    id: string; name: string; city: string | null; area: string | null;
+    id: string; name: string; client_id: string | null; city: string | null; area: string | null;
     contact_number: string | null; address_1: string | null; address_2: string | null;
     uniform_type: string | null; duty_ds_start: string | null;
     parent_detachment_id: string | null; status: string | null; end_date: string | null; reliever_ratio: number | null;
   }
   // Paged + error-checked (fetchAllRows throws): the pool and the cluster grouping below must never be built from a short read (E-R2).
-  const detOptionsTyped = await fetchAllRows<DetInfo>(() =>
-    (supabase as any)
-      .from('detachments')
-      .select('id, name, city, area, contact_number, address_1, address_2, uniform_type, duty_ds_start, parent_detachment_id, status, end_date, reliever_ratio')
-      .neq('status', 'terminated')
-      .order('name'))
+  const [detOptionsTyped, clientReqs] = await Promise.all([
+    fetchAllRows<DetInfo>(() =>
+      (supabase as any)
+        .from('detachments')
+        .select('id, name, client_id, city, area, contact_number, address_1, address_2, uniform_type, duty_ds_start, parent_detachment_id, status, end_date, reliever_ratio')
+        .neq('status', 'terminated')
+        .order('name')),
+    loadClientRequirements(supabase),
+  ])
   const detachmentMap = new Map<string, DetInfo>()
-  for (const d of detOptionsTyped) detachmentMap.set(d.id, d)
+  for (const d of detOptionsTyped) detachmentMap.set(d.id, { ...d, uniform_type: effectiveUniform(clientReqs.get(d.client_id ?? '')?.values, d.uniform_type) })
   const today = getRequestTodayPHT()
   // Chunked + paged + throws on any failed read: a short pool would silently change the roster's Standard (E-R2).
   // stored: 'all' keeps this page's LEGACY allowance-row selection (no effective-date filter) for every row, pooled too (E-R6).
@@ -460,6 +469,8 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
   })
 
   return {
+    sites: incompleteSites(loadedPools.supervisorRows, (id) => detachmentMap.get(id)?.name),
+    supervisorSince: new Map(profileRows.map((p) => [p.employee_id, text(p.start_date)])),
     detachments: detOptionsTyped.map(({ id, name }) => ({ id, name })),
     cities: allCities,
     supervisorCount: distinctSupervisorCount,
@@ -479,21 +490,18 @@ export default async function SupervisorsPage({
   searchParams: Promise<SearchParams>
 }) {
   await requireAdmin()
-  await requireAdminSection('human-resources')
+  const canEdit = canEditSection(await requireAdminSection('human-resources'), 'human-resources')
   const params = await searchParams
   const supabase = await createClient()
 
-  // Tab switch: Roster (default) | Promotions history. The Promotions tab
-  // reads from employee_classification_changes via PromotionsTab; the roster
-  // JSX below renders only on the Roster tab.
-  // `dir` is already used at function-body scope (sort direction), so the
-  // promotions filter param is read as `promotionDir`.
+  // Tab switch: Roster (default) and the tabs below; the roster JSX renders only on the Roster tab.
   const view =
     params.view === 'promotions' ? 'promotions'
     : params.view === 'permanent_out' ? 'permanent_out'
     : params.view === 'allowance' ? 'allowance'
+    : params.view === 'incomplete' ? 'incomplete'
     : 'roster'
-  const promotionDir = parseDirectionFilter(params.dir)
+  const changeKind = parseChangeFilter(params.dir)
   const page = Number(params.page) || 1
 
   // The roster also feeds the heading on every tab, so a load problem is caught here: only the Roster tab shows it.
@@ -512,6 +520,15 @@ export default async function SupervisorsPage({
   ])
   if (permanentOut.error) console.error('[supervisors] could not count the permanent-out records', { error: permanentOut.error })
   const permanentOutCount: number = permanentOut.error ? 0 : (permanentOut.count ?? 0)
+  // Read on every tab: the tab's own label carries the number.
+  const people = roster
+    ? await loadIncompletePeople(supabase, roster.sites, roster.supervisorSince, view === 'incomplete', getRequestTodayPHT()).catch((e: unknown) => {
+      unstable_rethrow(e)
+      console.error('[supervisors] could not read the incomplete records', { error: e })
+      return null
+    })
+    : null
+  const incompleteCount = people?.filter(isIncomplete).length ?? 0
 
   return (
     // Phones: bottom padding lets the last card scroll clear of the floating QuickCreateFab (as the Deployment statistics pages).
@@ -536,16 +553,19 @@ export default async function SupervisorsPage({
         current={view}
         items={[
           { id: 'roster', label: 'Roster', href: '/dashboard/admin/human-resources/supervisors' },
-          { id: 'promotions', label: 'Promotions', href: '/dashboard/admin/human-resources/supervisors?view=promotions' },
+          { id: 'incomplete', label: incompleteCount > 0 ? `Incomplete info (${incompleteCount})` : 'Incomplete info', href: '/dashboard/admin/human-resources/supervisors?view=incomplete' },
+          { id: 'promotions', label: 'Promotions and changes', href: '/dashboard/admin/human-resources/supervisors?view=promotions' },
           { id: 'permanent_out', label: permanentOutCount > 0 ? `Permanent Out (${permanentOutCount})` : 'Permanent Out', href: '/dashboard/admin/human-resources/supervisors?view=permanent_out' },
           { id: 'allowance', label: 'Allowance', href: '/dashboard/admin/human-resources/supervisors?view=allowance' },
         ]}
       />
 
-      {view === 'permanent_out' ? (
+      {view === 'incomplete' ? (
+        <IncompleteTab people={people} canEdit={canEdit} />
+      ) : view === 'permanent_out' ? (
         <PermanentOutTab page={page} q={params.q} status={params.status} sort={params.sort} />
       ) : view === 'promotions' ? (
-        <PromotionsTab page={page} direction={promotionDir} from={params.from} to={params.to} q={params.q} />
+        <PromotionsTab page={page} kind={changeKind} from={params.from} to={params.to} q={params.q} canEdit={canEdit} />
       ) : view === 'allowance' ? (
         <AllowanceTab searchParams={params as Record<string, string | string[] | undefined>} />
       ) : !roster ? (

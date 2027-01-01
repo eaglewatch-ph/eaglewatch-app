@@ -1,6 +1,7 @@
 'use server'
 
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
+import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
@@ -19,6 +20,8 @@ import { isUuid } from '@/lib/uuid'
 
 const GUARD_CONFLICT_MESSAGE =
   'Your supervisor updated this report while you were revising it. Reload to see their changes — your draft is kept.'
+
+const FILING_CHECK_FAILED_MESSAGE = 'Could not confirm whether this report was already saved. Please try again.'
 
 const LIST_PATH = '/dashboard/reports/guard/uir'
 
@@ -47,16 +50,19 @@ export async function submitGuardUIR(
   // same result and message; the one checkFilingGrammar consults). It re-calls
   // createClient/requireUser (local claims, cheap). Both reads still start
   // together and the probe RESULT is checked first, so a replay wins over a
-  // gate denial (P2-8). Order is unchanged: replay -> guard lookup -> rate limit.
+  // gate denial (P2-8), and an unreadable probe is retryable before any gate
+  // denial or write. Order is unchanged: replay -> guard lookup -> rate limit.
   const [existing, g] = await Promise.all([
     clientSubmissionId
       ? supabase
-          .from('guard_uirs').select('id').eq('client_submission_id', clientSubmissionId).maybeSingle()
-          .then((r) => r.data)
-      : Promise.resolve(null),
+          .from('guard_uirs').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
+          .then((r) => ({ data: r.data, failed: Boolean(r.error) }))
+      : Promise.resolve({ data: null, failed: false }),
     gateGuardUirFiling(),
   ])
-  if (existing) {
+  // A failed probe never falls through to the gate: a permanent denial there could fail a report that is already saved.
+  if (existing.failed) return { error: FILING_CHECK_FAILED_MESSAGE, retryAfter: 30 }
+  if (existing.data) {
     revalidatePath(LIST_PATH)
     redirect(`${LIST_PATH}?flash=uir_submitted`)
   }
@@ -153,11 +159,23 @@ export async function submitGuardUIR(
     : await insertQuery
 
   if (insertErr) {
-    // A racing replay (same id) lost the unique index → the report exists; treat as success.
-    if ((insertErr as { code?: string }).code === '23505') {
-      revalidatePath(LIST_PATH)
-      redirect(`${LIST_PATH}?flash=uir_submitted`)
+    // A racing replay (same id) lost the unique index → the report exists; treat as success. Success ONLY if the row holding this
+    // client id is this caller's own (the SELECT policy also admits rows this account did not file, so visible is not proof THIS filing
+    // saved). An unreadable answer is retryable; no own row is a permanent refusal (no retryAfter: the replay keeps the draft).
+    if (isDuplicateClientSubmission(insertErr)) {
+      const usedByAnother = { error: 'This report could not be saved because its form ID is already used by another filing. Open a new report form and file it again.' }
+      if (!clientSubmissionId) return usedByAnother
+      const { data: own, error: ownReadError } = await supabase
+        .from('guard_uirs').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
+      if (ownReadError) return { error: FILING_CHECK_FAILED_MESSAGE, retryAfter: 30 }
+      if (own) {
+        revalidatePath(LIST_PATH)
+        redirect(`${LIST_PATH}?flash=uir_submitted`)
+      }
+      return usedByAnother
     }
+    // Any other unique index (a colliding uir_ref, #723) means nothing was saved.
+    if ((insertErr as { code?: string }).code === '23505') return { error: 'Your report was not saved. Please try again.' }
     return { error: retiredRefMessage(insertErr) ?? insertErr.message }
   }
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { isSignedOutRejection, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
+import { isSignedOut, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 import { useChunkRecovery, retryAfterChunkError } from '@/lib/use-chunk-recovery'
 
 // Inline styles throughout: global-error replaces the entire document, so the
@@ -59,7 +59,7 @@ export default function GlobalError({
 
   // A server action rejected because the session ended (the middleware's 401): not a crash, and not reported (the hook skips
   // it). Same note as every other boundary; this file has no stylesheet, so inline styles. /login does not read a return path.
-  if (isSignedOutRejection(error)) {
+  if (isSignedOut(error)) {
     return (
       <html>
         <body style={BODY}>

@@ -196,12 +196,12 @@ export interface Detachment {
   height_req: string | null
   education_req: string | null
   uniform_type: string | null
-  iot_required: boolean
+  iot_required: boolean | null
   additional_req: string | null
   // master sheet check (20261227100500): height_req is the SG height; LG height shows only while lady_guard_required
   ppe_exposed: boolean | null
   ojt_allowance: boolean | null
-  lady_guard_required: boolean
+  lady_guard_required: boolean | null
   lg_height_req: string | null
   final_interview_by: string | null
   // deployment

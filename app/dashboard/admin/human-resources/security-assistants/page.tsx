@@ -6,6 +6,8 @@ import { PageHeading } from '@/components/ui/page-heading'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
+import { effectiveUniform } from '@/lib/client-requirements/resolve'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { requireAdmin } from '@/lib/auth'
 import { requireAdminSection } from '@/lib/admin-rbac/require'
@@ -50,16 +52,16 @@ async function loadSaRoster(supabase: Awaited<ReturnType<typeof createClient>>, 
   // build the "Copy Detachment Details" clipboard string without an extra
   // round-trip per row.
   type DetInfo = {
-    id: string; name: string; city: string | null; area: string | null;
+    id: string; name: string; client_id: string | null; city: string | null; area: string | null;
     contact_number: string | null; address_1: string | null; address_2: string | null;
     uniform_type: string | null; duty_ds_start: string | null;
   }
   // Every read is paged (PostgREST's 1,000-row cap, h18; fetchAllRows adds the unique id / PK tiebreak, h17) and a failed page THROWS:
   // a failed read shows the load-failed panel, never a roster built from a short pool (#3185).
-  const [detOptions, profileRows, trainingRows, allowanceRows] = await Promise.all([
+  const [detOptions, profileRows, trainingRows, allowanceRows, clientReqs] = await Promise.all([
     fetchAllRows<DetInfo>(() => supabase
       .from('detachments')
-      .select('id, name, city, area, contact_number, address_1, address_2, uniform_type, duty_ds_start')
+      .select('id, name, client_id, city, area, contact_number, address_1, address_2, uniform_type, duty_ds_start')
       .neq('status', 'terminated')
       .order('name')),
     // SAs share the supervisor_profiles table — same fields apply (license,
@@ -82,10 +84,11 @@ async function loadSaRoster(supabase: Awaited<ReturnType<typeof createClient>>, 
       .order('effective_from', { ascending: true })
       // same start: the later-updated row wins, then the greater id (the paging tiebreak): as lib/allowance/pool-scope-loader.ts
       .order('updated_at', { ascending: true, nullsFirst: true })),
+    loadClientRequirements(supabase),
   ])
   const detOptionsTyped = detOptions
   const detachmentMap = new Map<string, DetInfo>()
-  for (const d of detOptionsTyped) detachmentMap.set(d.id, d)
+  for (const d of detOptionsTyped) detachmentMap.set(d.id, { ...d, uniform_type: effectiveUniform(clientReqs.get(d.client_id ?? '')?.values, d.uniform_type) })
 
   const profileByEmpId = new Map<string, ProfileLite>()
   for (const p of profileRows) {

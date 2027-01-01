@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import { captureExceptionLazy } from '@/lib/monitoring/sentry-lazy'
 import {
   isChunkLoadError,
@@ -39,7 +39,7 @@ export function useChunkRecovery(
   useEffect(() => {
     // A signed-out rejection is expected control flow (the session ended), not a crash: no recovery, no Sentry event, no
     // console.error. The boundary shows the signed-out note instead (components/errors/SignedOutCard, app/global-error.tsx).
-    if (isSignedOutRejection(error)) return
+    if (isSignedOut(error)) return
 
     const action = planChunkRecovery({
       isChunkError: isChunkLoadError({ name: error.name, message: error.message }),

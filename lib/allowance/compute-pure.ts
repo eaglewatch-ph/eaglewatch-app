@@ -5,6 +5,7 @@ import type {
 } from './types'
 import { ON_DAR_POSITIONS, SUPPORT_POSITIONS } from './types'
 import type { SupportRates } from './support-rates'
+import { parseAmount } from './format'
 
 export interface ComputeInput {
   self: SupervisorAssignment
@@ -27,14 +28,6 @@ export function tierLookupPure(handled: number, tiers: TierRow[]): string | null
     else break
   }
   return last ? String(last.amount) : null
-}
-
-export function parseAmount(s: string | null | undefined): number | null {
-  if (!s) return null
-  const cleaned = s.replace(/[^\d.-]/g, '')
-  if (!cleaned || cleaned === '-') return null
-  const n = Number(cleaned)
-  return Number.isFinite(n) ? n : null
 }
 
 export function computeAllowanceRow(input: ComputeInput): ComputedAllowance {

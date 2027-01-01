@@ -11,11 +11,12 @@ import { getAdminAccess, canViewSection, canEditSection, type AdminAccess } from
 import { sectionKeyForPath } from '@/lib/admin-rbac/sections'
 import { isSystemActor } from '@/lib/system-actor'
 import { resolveAuditContext } from '@/lib/audit-log'
+import { todayPHT } from '@/lib/datetime/pht'
 import {
   planPromotion, planDemotion, planReclassification, reasonRequired,
   mapReclassifyError, isReclassifyUncertain, reclassifyErrorToken, RECLASSIFY_FAILED_MESSAGE, RECLASSIFY_UNCONFIRMED_MESSAGE,
   type RECLASSIFY_RPC_ARG_KEYS,
-  type ReclassifyDecision, type ReclassifyDirection, type SkipReason,
+  type PromotionPosition, type ReclassifyDecision, type ReclassifyDirection, type SkipReason,
 } from './reclassify-pure'
 
 const SUPERVISORS_PATH = '/dashboard/admin/human-resources/supervisors'
@@ -77,6 +78,21 @@ export interface RoleChangeData {
   loginAccessRequested: boolean
   accounts: RoleChangeAccount[]
 }
+
+/** `p_expected` for save_supervisor_assignment, the second step of a promotion: the person as the promotion left them on the
+ *  site's list. */
+export type PromotedExpected = {
+  assigned: true
+  position: string | null
+  shift: string | null
+  promotion_order_label: string | null
+  position_since: string | null
+  supervisor_since: string | null
+}
+
+export type PromoteResult =
+  | { ok: true; data: RoleChangeData & { expected: PromotedExpected | null } }
+  | { error: string; uncertain?: true }
 
 // `uncertain: true` = the failure may follow a COMMITTED change (the connection died, house rule S): the text does not claim
 // "nothing was changed" and the caller repaints once. A failure without it is a DEFINITE refusal.
@@ -173,12 +189,9 @@ async function reclassifyCore(args: {
   reason?: string | null
   detachmentId?: string | null
   slotPosition?: string | null
-  contextDetachmentId?: string | null
   updateLoginAccess: boolean
   access: AdminAccess
   revalidateProfile: boolean
-  /** The profile dialog demands a reason for demote / lateral; the older entries keep theirs optional. */
-  enforceReason: boolean
   /** Narrows what the entry accepts (promote: guards only; demote: supervisors / SAs only). */
   plan?: (currentType: string) => ReclassifyDecision
 }): Promise<RoleChangeResult> {
@@ -207,7 +220,7 @@ async function reclassifyCore(args: {
   if (!decision.ok) return { error: decision.error! }
   const fromType = emp.employee_type as string
   const reason = args.reason?.trim() || null
-  if (args.enforceReason && reasonRequired(decision.direction!) && !reason) {
+  if (reasonRequired(decision.direction!) && !reason) {
     return { error: 'Give a reason for this change.' }
   }
 
@@ -230,7 +243,7 @@ async function reclassifyCore(args: {
     const paths = new Set<string>([SUPERVISORS_PATH])
     if (args.revalidateProfile) paths.add(`${EMPLOYEES_PATH}/${args.employeeId}`)
     if (updateIds.length > 0) paths.add(USERS_PATH)
-    for (const id of [args.detachmentId, args.contextDetachmentId]) if (id) paths.add(`/dashboard/admin/clients/detachments/${id}`)
+    if (args.detachmentId) paths.add(`/dashboard/admin/clients/detachments/${args.detachmentId}`)
     try { for (const p of paths) revalidatePath(p) } catch { /* best effort on an error path */ }
     return { error: message, uncertain: true }
   }
@@ -263,7 +276,7 @@ async function reclassifyCore(args: {
     p_update_login_account_ids: updateIds,
     p_detachment_id: args.detachmentId ?? null,
     p_slot_position: args.slotPosition ?? null,
-    p_context_detachment_id: args.contextDetachmentId ?? null,
+    p_context_detachment_id: null,
     p_audit: audit,
   }
 
@@ -323,7 +336,6 @@ async function reclassifyCore(args: {
     ...slotsRemoved.map((r) => r.detachmentId),
     ...(slotAdded ? [slotAdded.detachmentId] : []),
     ...(args.detachmentId ? [args.detachmentId] : []),
-    ...(args.contextDetachmentId ? [args.contextDetachmentId] : []),
   ])
   for (const id of detachmentIds) paths.add(`/dashboard/admin/clients/detachments/${id}`)
   for (const path of paths) revalidatePath(path)
@@ -361,18 +373,17 @@ export async function changeEmployeeRole(input: ChangeEmployeeRoleInput): Promis
     updateLoginAccess: input.updateLoginAccess,
     access: gate.access,
     revalidateProfile: true,
-    enforceReason: true,
   })
 }
 
 export async function promoteGuardToSupervisor(input: {
   employeeId: string
-  targetType: 'supervisor' | 'sa'
+  position: PromotionPosition
   reason?: string | null
   detachmentId?: string | null
   /** Also move the linked login accounts to the new role (PromoteGuardModal checkbox). */
   updateLoginAccess?: boolean
-}): Promise<RoleChangeResult> {
+}): Promise<PromoteResult> {
   // requireSectionEdit alone is NOT a sufficient gate: it returns ok for any
   // non-admin (its doc: "the action's own role-check is what authorizes them").
   // requireAdmin() is that role-check — match the sibling updateDetachment.
@@ -387,25 +398,45 @@ export async function promoteGuardToSupervisor(input: {
   // are invoked from the employee profile (/dashboard/admin/human-resources/
   // employees/[id]) → 'human-resources'. Gating promote on 'human-resources'
   // would lock out an admin who is allowed to run the Supervisors tab. Same
-  // split as supervisors-tab/actions.ts, which also writes detachment_supervisors
+  // split as supervisors-tab/mutations.ts, which also writes detachment_supervisors
   // under 'clients'.
   await requireAdmin()
   const gate = await requireSectionEdit('clients')
   if (!gate.ok) return { error: gate.error }
-  // The Supervisors tab adds the roster row itself when the detachment form is
-  // saved, so the detachment here is history context only (no slot is written).
-  return reclassifyCore({
+  // The person's row on the site's list is written with the promotion, so both commit together, and a second Security Assistant
+  // is refused with nothing changed. No store-group join is owed: every old list row is deleted first, so a newly promoted
+  // person has no other site whose group this one could join.
+  const targetType = input.position === 'Security Assistant' ? 'sa' : 'supervisor'
+  const slot = input.detachmentId || null
+  // "Supervisor since" is read before the promotion, which never writes it.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createClient()) as any
+  const profile = slot
+    ? await supabase.from('supervisor_profiles').select('start_date').eq('employee_id', input.employeeId).maybeSingle()
+    : null
+  if (profile?.error) console.error('[reclassify] supervisor since read failed', { employeeId: input.employeeId, code: profile.error.code })
+  const res = await reclassifyCore({
     employeeId: input.employeeId,
-    toType: input.targetType,
+    toType: targetType,
     reason: input.reason,
-    contextDetachmentId: input.detachmentId ?? null,
+    detachmentId: slot,
+    slotPosition: targetType === 'supervisor' ? input.position : null,
     updateLoginAccess: input.updateLoginAccess ?? false,
     access: gate.access,
     revalidateProfile: false,
-    enforceReason: false,
     // This entry only promotes a guard; anything else is refused with the old text.
-    plan: (t) => planPromotion(t, input.targetType),
+    plan: (t) => planPromotion(t, targetType),
   })
+  if ('error' in res) return res
+  // The rest is what reclassify_employee just wrote (every old slot deleted, the new one inserted with no shift or wording).
+  // It is not read back: a later read could pick up another editor's change, which the second step would then overwrite.
+  const expected: PromotedExpected | null = profile && !profile.error
+    ? {
+        assigned: true, position: input.position, shift: null, promotion_order_label: null,
+        position_since: todayPHT(), supervisor_since: profile.data?.start_date ?? null,
+      }
+    : null
+  return { ok: true, data: { ...res.data, expected } }
 }
 
 export async function demoteSupervisorToGuard(input: {
@@ -425,7 +456,6 @@ export async function demoteSupervisorToGuard(input: {
     updateLoginAccess: input.updateLoginAccess ?? false,
     access: gate.access,
     revalidateProfile: true,
-    enforceReason: false,
     plan: planDemotion,
   })
 }

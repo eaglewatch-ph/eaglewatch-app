@@ -1,4 +1,5 @@
--- Supervisor position history and the Supervisors-tab writes: pgTAP for the supabase/migrations/202703281101* .. 1103* files and the history schema before them.
+-- Supervisor position history and the Supervisors-tab writes: pgTAP for the supabase/migrations/202703281101* .. 1103* files, the history schema before them
+-- and 20270409100100 (the list and the allowances are written through the functions).
 -- Each assertion names the production failure it catches. Synthetic data only (fixed UUIDs, .invalid addresses); everything rolls back.
 -- Fixtures are written under session_replication_role = replica (no triggers, no foreign keys); everything under test runs with triggers on.
 -- "set constraints public.zz_supervisor_position_history immediate" stands for the commit. Cross-session proofs live in scripts/sql-arms.
@@ -17,13 +18,16 @@ create function pg_temp.hist(p_emp int, p_site int) returns text language sql as
            || ' ' || coalesce((pg_temp.d(0) - h.started_on)::text, '?') || '>' || coalesce((pg_temp.d(0) - h.ended_on)::text, 'now'),
            ', ' order by h.started_on nulls first, h.ended_on nulls last, h.id), '')
     from public.supervisor_position_history h where h.employee_id = pg_temp.u(p_emp) and h.detachment_id = pg_temp.u(p_site) $$;
--- run one statement as a signed-in user (NULL = anon) and return its single value, or "SQLSTATE nnnnn"
+-- run one statement as a signed-in user (NULL = anon, 0 = service_role) and return its single value, or "SQLSTATE nnnnn"
 create function pg_temp.run(p_user int, p_sql text) returns text language plpgsql as $$
 declare r text;
 begin
   if p_user is null then
     perform set_config('request.jwt.claims', '', true);
     set local role anon;
+  elsif p_user = 0 then
+    perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+    set local role service_role;
   else
     perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.u(p_user), 'role', 'authenticated')::text, true);
     set local role authenticated;
@@ -169,7 +173,7 @@ set constraints public.zz_supervisor_position_history deferred;
 -- ===== the trigger ====================================================================================================================================================
 -- catches: every "Save" of an unchanged roster closing and reopening everybody's period
 create temp table before_sync as select * from public.supervisor_position_history where detachment_id = pg_temp.u(203);
-select is(pg_temp.run(1, format('select public.sync_detachment_supervisors(%L, %L)::text', pg_temp.u(203),
+select is(pg_temp.run(0, format('select public.sync_detachment_supervisors(%L, %L)::text', pg_temp.u(203),
             jsonb_build_array(jsonb_build_object('employee_id', pg_temp.u(103), 'position', 'Assistant Detachment Commander')))), '', 'sync of the unchanged roster runs');
 set constraints public.zz_supervisor_position_history immediate;
 select results_eq(format('select * from public.supervisor_position_history where detachment_id = %L', pg_temp.u(203)), 'select * from before_sync',
@@ -458,7 +462,7 @@ select is((select string_agg(c.fn, ',' order by c.fn) from calls c where c.fn in
 select is((select coalesce(string_agg(p.proname || ' ' || r.rol, ', '), '') from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r(rol)
             where p.pronamespace = 'public'::regnamespace
               and p.proname in ('supervisor_history_reconcile', 'supervisor_history_move', 'supervisor_periods_ok', 'supervisor_change_day', 'supervisor_doubled_days',
-                                'supervisor_periods_normalize', 'supervisor_period_correct', 'supervisor_position_history_sync')
+                                'supervisor_periods_normalize', 'supervisor_period_correct', 'supervisor_position_history_sync', 'apply_supervisor_allowance')
               and has_function_privilege(r.rol, p.oid, 'EXECUTE')), '', 'no session role can execute an internal helper');
 select is(pg_temp.run(1, format('select public.supervisor_history_move(%L, %L, null, %L)::text', pg_temp.u(121), pg_temp.u(221), pg_temp.d(0))), 'SQLSTATE 42501', 'not even a Clients editor');
 -- catches: the history or the promotions log (with reasons) being readable by accounts without Clients or HR
@@ -484,9 +488,63 @@ select is(pg_temp.run(2, pg_temp.ins('roster')) || ' ' || pg_temp.run(2, pg_temp
 select is(pg_temp.run(2, 'with x as (update public.detachment_supervisors set shift = ''NS'' returning 1) select count(*)::text from x') || ' '
           || pg_temp.run(2, 'with x as (delete from public.detachment_supervisors returning 1) select count(*)::text from x') || ' '
           || pg_temp.run(2, 'with x as (delete from public.detachment_supervisor_allowance returning 1) select count(*)::text from x') || ' '
-          || pg_temp.run(1, 'with x as (delete from public.promotion_order_signatories returning 1) select count(*)::text from x'), '0 0 0 0', 'no update or delete either');
-select is(pg_temp.run(1, pg_temp.ins('roster')) || ' ' || pg_temp.run(1, pg_temp.ins('allowance')) || ' ' || pg_temp.run(7, pg_temp.ins('signatories')), '1 1 1',
-          'a Clients editor writes the roster and allowances, a super admin the signatories');
+          || pg_temp.run(1, 'with x as (delete from public.promotion_order_signatories returning 1) select count(*)::text from x'),
+          'SQLSTATE 42501 SQLSTATE 42501 SQLSTATE 42501 0', 'no update or delete either');
+select is(pg_temp.run(7, pg_temp.ins('signatories')), '1', 'a super admin inserts a signatory');
+
+-- ===== the list and the allowances are written through the functions ======================================================================================================
+-- catches: the Clients editor losing a save through the functions (they run as their owner, the allowance step included) once sessions cannot write the tables
+select is(pg_temp.save(1, 240, 150, '{"assigned":false}', '{"position":"Supervisor"}') || ' '
+          || pg_temp.run(1, format('select public.save_supervisor_amounts(%L, %L) ->> ''result''', pg_temp.u(240), jsonb_build_array(jsonb_build_object(
+               'employee_id', pg_temp.u(150), 'client_subsidized', 'pgTAP rate', 'agency_subsidized', null, 'expected_client_subsidized', null, 'expected_agency_subsidized', null)))),
+          'saved saved', 'a Clients editor adds a person and an amount through the functions');
+-- catches: the same editor writing the tables directly, past the checks, the reason and the history of the functions
+select is(pg_temp.run(1, pg_temp.ins('roster')) || ' '
+          || pg_temp.run(1, format('with x as (update public.detachment_supervisors set shift = ''NS'' where detachment_id = %L returning 1) select count(*)::text from x', pg_temp.u(240))) || ' '
+          || pg_temp.run(1, format('with x as (delete from public.detachment_supervisors where detachment_id = %L returning 1) select count(*)::text from x', pg_temp.u(240))),
+          'SQLSTATE 42501 SQLSTATE 42501 SQLSTATE 42501', 'a Clients editor cannot write the list directly');
+select is(pg_temp.run(1, pg_temp.ins('allowance')) || ' '
+          || pg_temp.run(1, format('with x as (update public.detachment_supervisor_allowance set client_subsidized = ''x'' where detachment_id = %L returning 1) select count(*)::text from x', pg_temp.u(240))) || ' '
+          || pg_temp.run(1, format('with x as (delete from public.detachment_supervisor_allowance where detachment_id = %L returning 1) select count(*)::text from x', pg_temp.u(240))),
+          'SQLSTATE 42501 SQLSTATE 42501 SQLSTATE 42501', 'nor the allowances');
+select is(pg_temp.run(1, format('select public.apply_supervisor_allowance(%L, %L, %L, null, null, null)::text', pg_temp.u(240), pg_temp.u(150), 'x')),
+          'SQLSTATE 42501', 'nor call the allowance step');
+select is((select client_subsidized || '/' || (effective_to is null) from public.detachment_supervisor_allowance where detachment_id = pg_temp.u(240)), 'pgTAP rate/true',
+          'and the saved amount stands');
+
+-- one person saved as a detachment's whole list (NULL = an empty list)
+create function pg_temp.first(p_user int, p_site int, p_emp int, p_position text default 'Supervisor') returns text language sql as $$
+  select pg_temp.run(p_user, format('select public.sync_detachment_supervisors(%L, %L)::text', pg_temp.u(p_site),
+    case when p_emp is null then '[]'::jsonb else jsonb_build_array(jsonb_build_object('employee_id', pg_temp.u(p_emp), 'position', p_position)) end)) $$;
+create function pg_temp.listed(p_site int) returns text language sql as $$
+  select coalesce(string_agg(right(employee_id::text, 3), ',' order by employee_id), '') from public.detachment_supervisors where detachment_id = pg_temp.u(p_site) $$;
+-- catches: Add Detachment unable to save the first list of a new detachment
+select is(pg_temp.first(1, 239, 151) || pg_temp.listed(239), '151', 'the first list of a detachment is saved');
+-- catches: a whole-list save replacing or emptying a list that is already there
+select is(pg_temp.first(1, 239, 152) || ' ' || pg_temp.first(1, 239, null) || ' ' || pg_temp.listed(239), 'SQLSTATE EWT01 SQLSTATE EWT01 151',
+          'a second list from a signed-in caller is refused and nothing changes');
+-- catches: the refusal reaching service_role, whose scripts replace a list
+select is(pg_temp.first(0, 239, 152) || pg_temp.listed(239), '152', 'service_role replaces a list as before');
+-- catches: a first list taking someone the per-person save refuses: a guard, someone who left, an unknown person or an unknown position
+select is(pg_temp.first(1, 226, 161) || ' ' || pg_temp.first(1, 226, 122) || ' ' || pg_temp.first(1, 226, 999) || ' ' || pg_temp.first(1, 226, 153, 'pgTAP position')
+            || ' ' || pg_temp.listed(226),
+          'SQLSTATE EWT01 SQLSTATE EWT01 SQLSTATE EWT01 SQLSTATE EWT01 ', 'a first list with someone who cannot be added is refused and nothing is saved');
+-- catches: Add Detachment losing a support role that is a guard by type, or a person saved without a position
+select is(pg_temp.first(1, 226, 162, 'Safety Marshal') || pg_temp.listed(226) || ' ' || pg_temp.first(1, 227, 153, null) || pg_temp.listed(227), '162 153',
+          'a support role by job title, and a row without a position, are saved');
+-- catches: the eligibility check reaching service_role
+select is(pg_temp.first(0, 227, 161) || pg_temp.listed(227), '161', 'service_role is not checked');
+-- two rows of a first list, the first one a Security Assistant
+create function pg_temp.pair(p_site int, p_a int, p_b int, p_b_position text default 'Security Assistant') returns text language sql as $$
+  select pg_temp.run(1, format('select public.sync_detachment_supervisors(%L, %L)::text', pg_temp.u(p_site), jsonb_build_array(
+    jsonb_build_object('employee_id', pg_temp.u(p_a), 'position', 'Security Assistant'),
+    jsonb_build_object('employee_id', pg_temp.u(p_b), 'position', p_b_position)))) $$;
+-- catches: a first list naming two Security Assistants (by position, or one by type), which the per-person save refuses
+select is(pg_temp.pair(228, 152, 153) || ' ' || pg_temp.pair(228, 152, 132, 'Supervisor') || ' ' || pg_temp.listed(228),
+          'SQLSTATE EWT01 SQLSTATE EWT01 ', 'a first list with two Security Assistants is refused and nothing is saved');
+-- catches: the same person listed twice being counted as two, or one Security Assistant beside a supervisor being refused
+select is(pg_temp.pair(228, 152, 152) || pg_temp.listed(228) || ' ' || pg_temp.pair(229, 152, 153, 'Supervisor') || pg_temp.listed(229), '152 152,153',
+          'the same person listed twice counts once, and one Security Assistant passes');
 
 -- ===== "Supervisor since" and the rest of the profile ==================================================================================================================
 create function pg_temp.prof(p_user int, p_op text, p_emp int) returns text language sql as $$

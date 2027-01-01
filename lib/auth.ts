@@ -113,8 +113,8 @@ export const getMyProfile = cache(async (): Promise<MyProfile | null> => (await 
 
 /**
  * The roles a profile may ACT on: its stored roles when `status === 'active'`, else none. A deactivated, pending
- * or rejected profile keeps its stored roles, and middleware skips its status check while the 60s profile cookie
- * is warm — so every role gate reads roles through here, never `profile.roles` directly. Mirrors the DB's
+ * or rejected profile keeps its stored roles, and middleware skips its status check on page loads while the 60s
+ * profile cookie is warm (server actions read live) — so every role gate reads roles through here, never `profile.roles` directly. Mirrors the DB's
  * is_active_user() and getAdminAccess()'s status check. Enforced by lib/__tests__/profile-roles-ratchet.test.ts.
  */
 export function activeRoles(profile: Pick<MyProfile, 'roles' | 'status'> | null | undefined): string[] {

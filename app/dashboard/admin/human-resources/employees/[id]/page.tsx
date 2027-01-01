@@ -6,6 +6,7 @@ import EmployeeProfile, { type LinkedAccount, type ClaimCandidate } from './Empl
 import type { UserRole } from '@/types/auth'
 import { EMPLOYEE_INACTIVE_STATUSES, isPermanentOutStatus } from '@/lib/employee-statuses'
 import SupervisorProfileAuditTimeline from './SupervisorProfileAuditTimeline'
+import PositionHistory from './PositionHistory'
 import EmployeeEditHistory from './EmployeeEditHistory'
 import { readEmployeeEditHistory } from '@/lib/employees/edit-history'
 import { lastEditOf, type LastEdit } from '@/lib/employees/edit-history-pure'
@@ -1004,11 +1005,18 @@ export default async function EmployeeProfilePage({
 
   // Reclassification history (promote/demote events) for the profile timeline.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: reclassificationsRaw } = await (supabase as any)
-    .from('employee_classification_changes')
-    .select('id, from_type, to_type, direction, reason, changed_at')
-    .eq('employee_id', id)
-    .order('changed_at', { ascending: false })
+  // Supervisor records (role changes, position history) are for viewers of Clients or Human Resources.
+  const canViewRecords = !!hrAccess?.isAdmin && (canViewSection(hrAccess, 'clients') || canViewSection(hrAccess, 'human-resources'))
+  const reclassificationsRead = canViewRecords
+    ? await (supabase as any)
+      .from('employee_classification_changes')
+      .select('id, from_type, to_type, direction, reason, changed_at')
+      .eq('employee_id', id)
+      .order('changed_at', { ascending: false })
+    : { data: [], error: null }
+  const reclassificationsFailed = readFailed(reclassificationsRead)
+  if (reclassificationsFailed) console.error('[employee-profile] role changes read failed', { error: reclassificationsRead.error })
+  const reclassificationsRaw = reclassificationsRead.data
   const reclassifications: Array<{
     id: string
     from_type: string
@@ -1091,6 +1099,17 @@ export default async function EmployeeProfilePage({
         disciplineCases12moFailed={disciplineCases12moFailed}
         episodes={episodes}
         reclassifications={reclassifications}
+        reclassificationsFailed={reclassificationsFailed}
+        positionHistory={showProfile && canViewRecords ? (
+          <PositionHistory
+            key="position-history"
+            employeeId={id}
+            joinedOn={(employee.start_date as string | null) ?? null}
+            today={todayForBanner}
+            supervisorRecord={employee.employee_type === 'supervisor' || employee.employee_type === 'sa'}
+            canEdit={canEditHr}
+          />
+        ) : null}
         priorEmployment={priorEmployment}
         serviceAwards={serviceAwards}
         canEditHr={canEditHr}

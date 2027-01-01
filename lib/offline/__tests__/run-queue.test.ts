@@ -7,7 +7,7 @@ import {
   runQueueOnce, backoffMs, DRAIN_LOCK_NAME, LOCK_HELD_RECHECK_MS,
   _resetRunQueueMemoryForTests, _runQueueMemorySizeForTests,
 } from '@/lib/offline/run-queue'
-import { enqueue, listQueue, retryFailed, SENDING_LEASE_MS, type QueueItem, type PendingPhoto } from '@/lib/offline/queue'
+import { enqueue, listQueue, retryFailed, SENDING_LEASE_MS, STALE_MS, type QueueItem, type PendingPhoto } from '@/lib/offline/queue'
 import { registerQueueHandler, _clearHandlersForTests, type QueueHandler } from '@/lib/offline/queue-handlers'
 import { UNKNOWN_FORM_MESSAGE } from '@/lib/offline/retired-forms'
 import { idbClear, idbGet, idbPut, idbTransaction, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/idb'
@@ -139,6 +139,78 @@ describe('run-queue', () => {
     const rows = await listQueue()
     expect(rows.find((r) => r.id === 't')).toMatchObject({ status: 'pending', attempts: 1 })
     expect(rows.find((r) => r.id === 'p')).toMatchObject({ status: 'failed' })
+  })
+
+  // #724: with the login off, storage refuses the photo under row-level security. The plain upload text sent the guard
+  // looking for signal; the queue must name the login. movement-documents' policy also checks role and path: generic text.
+  it.each([
+    ['photos', 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.'],
+    ['videos', 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.'],
+    ['movement-documents', 'Photo upload failed — will retry.'],
+  ] as const)('a denied upload to %s stays queued with its reason, handler not called', async (bucket, reason) => {
+    const h: QueueHandler = vi.fn(async () => ({ ok: true as const }))
+    registerQueueHandler('f1', h)
+    const deniedUpload = vi.fn(async () => ({ ok: false as const, error: 'Upload failed (400).', denied: true as const }))
+    const photo: PendingPhoto = { field: 'photo_url', multiple: false, bucket, folder: 'uir', name: 'p.jpg', blob: new Blob(['x']) }
+    await enqueue(item({ id: 'a', pendingPhotos: [photo] }))
+    await runQueueOnce({ upload: deniedUpload })
+    expect(await listQueue()).toMatchObject([{ id: 'a', status: 'pending', lastError: reason }])
+    expect(h).not.toHaveBeenCalled()
+  })
+
+  // #759: a report the 14-day rule failed stays stored 'pending', so Retry answered 'lost' and did nothing; one stored
+  // 'failed' went back to 'pending' and was read as too old again, never sent.
+  it.each(['pending', 'failed'] as const)('Retry sends a report over 14 days old that was stored %s (#759)', async (status) => {
+    const h: QueueHandler = vi.fn(async () => ({ ok: true as const }))
+    registerQueueHandler('f1', h)
+    await idbPut('queue', { ...item({ id: 'a' }), v: 1, status, attempts: 1, savedAt: Date.now() - STALE_MS - 60_000 })
+    expect(await retryFailed('a')).toBe('applied')
+    await runQueueOnce({ upload: okUpload })
+    expect(h).toHaveBeenCalledOnce()
+    expect(await listQueue()).toEqual([])
+  })
+
+  // #760: with the login off, storage refuses a photo only after the whole body is sent, so a blocked row sent it again
+  // every minute on the guard's mobile data. A row refused before asks first.
+  const loginOffText = 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.'
+  const blockedPhoto: PendingPhoto = { field: 'photo_url', multiple: false, bucket: 'photos', folder: 'uir', name: 'p.jpg', blob: new Blob(['x']) }
+  const day = 24 * 60 * 60 * 1000
+
+  it.each([
+    ['stamped blockedAt', () => ({ blockedAt: Date.now() - 3_600_000 })],
+    // An older row says it only in lastError, which Retry rewrites: the refusal must survive the tap.
+    ['an older row, after Retry', () => ({ savedAt: Date.now() - 30 * day, lastAttemptAt: Date.now() - 15 * day })],
+  ])('%s with the login still off sends no photo and keeps the login sentence (#760)', async (name, over) => {
+    const h: QueueHandler = vi.fn(async () => ({ ok: true as const }))
+    registerQueueHandler('f1', h)
+    await idbPut('queue', { ...item({ id: 'a', pendingPhotos: [blockedPhoto] }), v: 1, status: 'pending', attempts: 1, savedAt: Date.now() - day, lastAttemptAt: Date.now() - 3_600_000, lastError: loginOffText, ...over() })
+    if (name === 'an older row, after Retry') expect(await retryFailed('a')).toBe('applied')
+    const checkLogin = vi.fn(async () => 'inactive' as const)
+    await runQueueOnce({ upload: okUpload, checkLogin })
+    expect(checkLogin).toHaveBeenCalledOnce()
+    expect(okUpload).not.toHaveBeenCalled()
+    expect(h).not.toHaveBeenCalled()
+    expect(await listQueue()).toMatchObject([{ id: 'a', status: 'pending', lastError: loginOffText }])
+  })
+
+  // The check must never strand a report: a login turned back on, or a check that got no answer, uploads as before.
+  it.each(['active', 'unknown'] as const)('a refused row uploads its photo when the login check says %s (#760)', async (answer) => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    await idbPut('queue', { ...item({ id: 'a', pendingPhotos: [blockedPhoto] }), v: 1, status: 'pending', attempts: 1, savedAt: Date.now() - day, blockedAt: Date.now() - 3_600_000 })
+    const checkLogin = vi.fn(async () => answer)
+    await runQueueOnce({ upload: okUpload, checkLogin })
+    expect(checkLogin).toHaveBeenCalledOnce()
+    expect(okUpload).toHaveBeenCalledOnce()
+    expect(await listQueue()).toEqual([])
+  })
+
+  it('a row never refused by an account gate makes no login check (#760)', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    await enqueue(item({ id: 'a', pendingPhotos: [blockedPhoto] }))
+    const checkLogin = vi.fn(async () => 'inactive' as const)
+    await runQueueOnce({ upload: okUpload, checkLogin })
+    expect(checkLogin).not.toHaveBeenCalled()
+    expect(okUpload).toHaveBeenCalledOnce()
   })
 
   it('an unknown formId fails with a plain-English message, without uploading', async () => {
@@ -1343,6 +1415,19 @@ describe('run-queue: draft clear is account-scoped (F13)', () => {
     expect(window.localStorage.getItem(draftKey('f1', 'B'))).toBeNull()
     expect(window.localStorage.getItem(draftKey('f1', 'B', 'rec1'))).toBeNull()
     expect(window.localStorage.getItem(draftKey('f2', 'B'))).not.toBeNull()
+  })
+
+  // #759: the report's own draft expired after 7 days, so a draft found when an old report is sent at last is a newer, unsent one.
+  it('a report saved over 14 days ago and sent after Retry leaves a draft written today (#759)', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    await idbPut('queue', { ...item({ id: 'old', userId: 'B' }), v: 1, status: 'failed', attempts: 1, savedAt: Date.now() - STALE_MS - 60_000 })
+    writeDraft(draftKey('f1', 'B'), { x: 'new' }, Date.now())
+    writeDraft(`${draftKey('f1', 'B')}:photos`, { urls: ['new'] }, Date.now())
+    expect(await retryFailed('old')).toBe('applied')
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(draftKey('f1', 'B'))).not.toBeNull()
+    expect(window.localStorage.getItem(`${draftKey('f1', 'B')}:photos`)).not.toBeNull()
   })
 })
 

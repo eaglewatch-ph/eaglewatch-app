@@ -48,9 +48,9 @@ create function pg_temp.closed(p_table text) returns text language sql immutable
   else 'client_email_bcc client_email_cc client_email_recipients dmc_portal_email dmc_portal_signatory_name' end $$;
 -- The two figures of ci_stats that say how many sites with an incident have nobody to e-mail.
 create function pg_temp.no_recipient_figures() returns text language sql volatile as $$
-  select concat_ws('/', s->'meta'->>'sites_without_recipient', s->'delivery'->>'sites_without_recipient')
+  select concat_ws('/', s->'meta'->>'sites_without_recipient', s->'data_quality'->>'sites_without_recipient')
     from (select public.ci_stats(jsonb_build_object('from', '2019-03-01', 'to', '2019-04-01', 'by', 'month', 'basis', 'incident',
-                                                    'keys', jsonb_build_array('meta', 'delivery'))) s) q $$;
+                                                    'keys', jsonb_build_array('meta', 'data_quality'))) s) q $$;
 
 insert into auth.users (id, email, aud, role)
 select pg_temp.u(i), 'pgtap-sit-' || i || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(1, 6) i;

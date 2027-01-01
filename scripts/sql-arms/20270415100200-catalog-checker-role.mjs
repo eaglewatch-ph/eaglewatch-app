@@ -159,6 +159,16 @@ export default {
       expect: 'pass',
     },
     {
+      // PUBLIC and the owner keep their own entries here: only the ones naming the role may be reported.
+      name: 'WEEKLY drift: the database by name, CONNECT that may be passed on and a plain TEMPORARY',
+      inject: `DO $t$ BEGIN
+          EXECUTE format('GRANT CONNECT ON DATABASE %I TO catalog_checker WITH GRANT OPTION', current_database());
+          EXECUTE format('GRANT TEMPORARY ON DATABASE %I TO catalog_checker', current_database());
+        END $t$;`,
+      check: reports(`'grant-option database CONNECT; other-grant database TEMPORARY'`),
+      expect: 'pass',
+    },
+    {
       name: 'WEEKLY drift: a table grant to the role by name',
       inject: `GRANT SELECT ON public.people TO catalog_checker;`,
       check: reports(`'relation-grant public.people'`),
@@ -215,6 +225,23 @@ export default {
       name: 'WEEKLY drift: USAGE on public may be passed on',
       inject: `GRANT USAGE ON SCHEMA public TO catalog_checker WITH GRANT OPTION;`,
       check: reports(`'grant-option schema public'`),
+      expect: 'pass',
+    },
+    {
+      name: 'WEEKLY drift: USAGE on a system schema may be passed on',
+      inject: `GRANT USAGE ON SCHEMA pg_catalog, information_schema TO catalog_checker WITH GRANT OPTION;`,
+      check: reports(`'grant-option schema information_schema; grant-option schema pg_catalog'`),
+      expect: 'pass',
+    },
+    {
+      // No other row reads pg_toast, and a grant there opens the table's long values.
+      name: 'WEEKLY drift: a by-name grant in pg_toast',
+      inject: `GRANT USAGE ON SCHEMA pg_toast TO catalog_checker;
+        DO $t$ BEGIN
+          EXECUTE (SELECT format('GRANT SELECT ON %s TO catalog_checker', reltoastrelid::regclass)
+                     FROM pg_class WHERE oid = 'public.people'::regclass);
+        END $t$;`,
+      check: reports(`'other-grant schema pg_toast; other-grant toast table ' || (SELECT reltoastrelid::regclass::text FROM pg_class WHERE oid = 'public.people'::regclass)`),
       expect: 'pass',
     },
     {

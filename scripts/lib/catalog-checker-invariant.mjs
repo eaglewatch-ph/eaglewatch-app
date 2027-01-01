@@ -10,7 +10,7 @@ const SETTINGS = ['default_transaction_read_only=on', 'statement_timeout=60s']
 
 const textArray = (items) => `ARRAY[${items.map((i) => `'${i}'`).join(', ')}]::text[]`
 
-// LOGIN is not judged: off in a replay, on in production. TEMP on the database is PUBLIC's by default and is not read.
+// LOGIN is not judged: off in a replay, on in production. CONNECT and TEMP through PUBLIC are stock and not judged.
 export function buildCatalogCheckerSql() {
   return `with r as (
   select oid, rolsuper, rolinherit, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolconnlimit
@@ -61,7 +61,7 @@ select kind, object from (
   from r join pg_catalog.pg_auth_members m on m.member = r.oid join pg_catalog.pg_roles g on g.oid = m.roleid
   union all
   -- pg_shdepend covers every kind of object, in this database and the others: 'o' = the role owns it, 'a' = its ACL names
-  -- the role. For 'a', this database's relations, functions, schemas and the database itself are left to the other branches.
+  -- the role. For 'a', what the other branches read (rel, fn, ns and this database) is left to them.
   select case d.deptype when 'o' then 'owns' else 'other-grant' end,
          case when d.dbid = 0 or d.dbid = (select oid from db)
               then pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid)
@@ -72,7 +72,9 @@ select kind, object from (
   where d.deptype = 'o'
      or (d.deptype = 'a'
        and not (d.dbid = (select oid from db)
-         and d.classid in ('pg_catalog.pg_class'::regclass, 'pg_catalog.pg_proc'::regclass, 'pg_catalog.pg_namespace'::regclass))
+         and ((d.classid = 'pg_catalog.pg_class'::regclass and d.objid in (select oid from rel))
+           or (d.classid = 'pg_catalog.pg_proc'::regclass and d.objid in (select oid from fn))
+           or (d.classid = 'pg_catalog.pg_namespace'::regclass and d.objid in (select oid from ns))))
        and not (d.classid = 'pg_catalog.pg_database'::regclass and d.objid = (select oid from db)))
   union all
   select 'schema-usage', n.nspname::text from ns n where n.reachable and n.nspname <> 'public'
@@ -80,6 +82,12 @@ select kind, object from (
   select 'schema-create', n.nspname::text from r, ns n where pg_catalog.has_schema_privilege(r.oid, n.oid, 'CREATE')
   union all
   select 'database-create', db.datname::text from r, db where pg_catalog.has_database_privilege(r.oid, db.oid, 'CREATE')
+  union all
+  -- An entry on this database that names the role, with or without grant option (CREATE is the row above).
+  select case when bool_or(a.is_grantable) then 'grant-option' else 'other-grant' end, 'database ' || a.privilege_type
+  from r, pg_catalog.pg_database x cross join lateral pg_catalog.aclexplode(x.datacl) a
+  where x.oid = (select oid from db) and a.grantee = r.oid and a.privilege_type <> 'CREATE'
+  group by a.privilege_type
   union all
   -- By name counts anywhere; PUBLIC's only in a schema the role can reach (a stock stack has such grants elsewhere).
   select 'relation-grant', format('%I.%I', c.nspname, c.relname)
@@ -101,8 +109,9 @@ select kind, object from (
       or (f.reachable and not f.from_extension and pg_catalog.has_function_privilege(r.oid, f.oid, 'EXECUTE')))
   union all
   -- What it may hold, it may not pass on.
-  select 'grant-option', 'schema public'
-  from r, ns n where n.nspname = 'public' and pg_catalog.has_schema_privilege(r.oid, n.oid, 'USAGE WITH GRANT OPTION')
+  select 'grant-option', 'schema ' || n.nspname
+  from r, ns n
+  where (n.nspname = 'public' or n.is_system) and pg_catalog.has_schema_privilege(r.oid, n.oid, 'USAGE WITH GRANT OPTION')
   union all
   select 'grant-option', format('public.%I()', f.proname)
   from r, fn f where f.allowed and pg_catalog.has_function_privilege(r.oid, f.oid, 'EXECUTE WITH GRANT OPTION')

@@ -27,8 +27,8 @@ export function sortOldestFirst(rows: AccountingWaitingRow[]): AccountingWaiting
     a.informedAt === b.informedAt ? a.entryId.localeCompare(b.entryId) : a.informedAt < b.informedAt ? -1 : 1)
 }
 
-/** `total` can exceed rows.length when the fetch was row-bounded; it is the number shown in the title. `tabRows` exceeds it
- *  when a line is stored in several parts. */
+/** `total` is the number shown in the title (never below rows.length). `tabRows` exceeds it when a line is stored in
+ *  several parts. */
 export function buildAccountingWaitingMessage(
   rows: AccountingWaitingRow[],
   today: string,

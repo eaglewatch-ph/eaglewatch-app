@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const h = vi.hoisted(() => ({
   reg: { data: null as unknown, error: null as unknown },
-  entries: { data: null as unknown, error: null as unknown, count: 0 as number | null },
+  entries: { data: null as unknown[] | null, error: null as unknown },
   notifyAdmins: vi.fn(),
   today: vi.fn(),
 }))
@@ -15,10 +15,10 @@ vi.mock('@/lib/cron-health/with-cron-health', () => ({
           const q = { select: () => q, eq: () => q, maybeSingle: async () => h.reg }
           return q
         }
-        // idof_entries: applyWaitingOnAccounting chains filters, then order/order/limit resolves.
+        // idof_entries: applyWaitingOnAccounting chains filters and order, then fetchAllRows reads it by range.
         const q: Record<string, unknown> = {}
         for (const m of ['select', 'is', 'not', 'lte', 'lt', 'eq', 'neq', 'or', 'in', 'gte', 'filter', 'order']) q[m] = () => q
-        q.limit = async () => h.entries
+        q.range = async (from: number, to: number) => ({ data: h.entries.data?.slice(from, to + 1) ?? null, error: h.entries.error })
         return q
       },
     }, req),
@@ -35,7 +35,6 @@ beforeEach(() => {
   h.entries = {
     data: [{ id: 'e1', accounting_informed_at: '2026-10-20', detachment: { name: 'Inoza Tower' } }],
     error: null,
-    count: 1,
   }
   h.today.mockReturnValue('2026-11-09')
   h.notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1' })
@@ -72,27 +71,30 @@ describe('idof-accounting-waiting route', () => {
     expect(h.notifyAdmins).not.toHaveBeenCalled()
   })
   it('entries read error throws', async () => {
-    h.entries = { data: null, error: { message: 'boom' }, count: null }
+    h.entries = { data: null, error: { message: 'boom' } }
     await expect(run()).rejects.toThrow(/idof_entries fetch failed/)
   })
   it('nothing waiting ⇒ skipped none_waiting', async () => {
-    h.entries = { data: [], error: null, count: 0 }
+    h.entries = { data: [], error: null }
     expect(await run()).toEqual({ skipped: true, reason: 'none_waiting' })
   })
-  // Catches (#809): a line whose hours changed counted and listed twice, or the total losing rows past the 200-row fetch bound.
-  it('counts a line stored in two parts once, also past the row bound, and says why the tab shows more', async () => {
-    const part = (id: string, start_date: string, end_date: string | null) => ({
+  // Catches (#809): a line whose hours changed counted twice when its parts sit across or past the 200th row.
+  it('counts a line stored in two parts once, also past 200 rows, and says why the tab shows more', async () => {
+    const part = (id: string, detachment_id: string, start_date: string, end_date: string | null) => ({
       id, start_date, end_date, accounting_informed_at: '2026-10-20', detachment: { name: 'Inoza Tower' },
-      detachment_id: 'd1', created_at: '2026-10-01T00:00:00+00:00', request_type: 'increase',
+      detachment_id, created_at: '2026-10-01T00:00:00+00:00', request_type: 'increase',
       post_assignment: 'General', idof_number: null, import_row_ref: null, augmentation_report_id: null,
     })
-    h.entries = { data: [part('e1', '2026-10-01', '2026-10-04'), part('e2', '2026-10-05', null)], error: null, count: 250 }
-    expect(await run()).toEqual({ fired: true, count: 249 })
+    const split = (id: string) => [part(`${id}a`, id, '2026-10-01', '2026-10-04'), part(`${id}b`, id, '2026-10-05', null)]
+    const singles = Array.from({ length: 199 }, (_, i) => part(`e${i}`, `d${i}`, '2026-10-01', null))
+    // Rows 200 and 201 are one line; rows 202 and 203 are another.
+    h.entries = { data: [...singles, ...split('across'), ...split('beyond')], error: null }
+    expect(await run()).toEqual({ fired: true, count: 201 })
     const notice = h.notifyAdmins.mock.calls[0][0]
-    expect(notice.payload).toEqual({ count: 249 })
-    expect(notice.title).toBe('249 IDOF lines waiting on Accounting')
-    expect(notice.body).toContain('Inoza Tower (20 days); +248 more.')
-    expect(notice.body).toContain('The tab shows 250 rows because a line whose hours changed is listed once per part.')
+    expect(notice.payload).toEqual({ count: 201 })
+    expect(notice.title).toBe('201 IDOF lines waiting on Accounting')
+    expect(notice.body).toContain('+196 more.')
+    expect(notice.body).toContain('The tab shows 203 rows because a line whose hours changed is listed once per part.')
   })
   it('fires and reports the count', async () => {
     expect(await run()).toEqual({ fired: true, count: 1 })

@@ -24,6 +24,7 @@ import {
 } from '@/lib/idof/accounting-waiting'
 import { groupSplitLines } from '@/lib/idof/split-lines'
 import { assertAdminNoticeDelivered } from '@/lib/notifications/notice-delivered'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -46,30 +47,26 @@ export const GET = withCronHealth(idofAccountingWaiting, async (sb) => {
 
   const today = todayPHT()
 
-  // Oldest-sent first (the longest-waiting lead the top-5) + a hard row bound
-  // (safety); `count: exact` keeps the title's total honest past the bound.
-  const base = sb
-    .from('idof_entries')
-    .select('id, accounting_informed_at, detachment_id, created_at, request_type, post_assignment, idof_number, start_date, end_date, import_row_ref, augmentation_report_id, detachment:detachments!detachment_id(name)', { count: 'exact' })
-  const { data, error, count } = await applyWaitingOnAccounting(base, today)
-    .order('accounting_informed_at', { ascending: true })
-    .order('id', { ascending: true })
-    .limit(200)
-  if (error) throw new Error(`idof_entries fetch failed: ${error.message}`)
+  // Oldest-sent first (the longest-waiting lead the top-5). Every waiting row is read, in pages: lines are counted after
+  // the parts are regrouped, so a bounded read would count a line twice when a part sits past the bound.
+  const data = await fetchAllRows<any>(() => applyWaitingOnAccounting(
+    sb.from('idof_entries')
+      .select('id, accounting_informed_at, detachment_id, created_at, request_type, post_assignment, idof_number, start_date, end_date, import_row_ref, augmentation_report_id, detachment:detachments!detachment_id(name)'),
+    today,
+  ).order('accounting_informed_at', { ascending: true }),
+  ).catch((e: Error) => { throw new Error(`idof_entries fetch failed: ${e.message}`, { cause: e }) })
 
-  const fetched = (data ?? []) as any[]
-  const rows: AccountingWaitingRow[] = groupSplitLines(fetched).map((parts) => ({
+  const rows: AccountingWaitingRow[] = groupSplitLines(data).map((parts) => ({
     entryId: parts[0].id,
     detachmentName: parts[0].detachment?.name ?? 'Unknown detachment',
     // The line has waited since its earliest-sent part.
     informedAt: parts.map((p) => p.accounting_informed_at as string).sort()[0],
   }))
-  const tabRows = Math.max(count ?? 0, fetched.length)
-  const total = tabRows - (fetched.length - rows.length)
+  const total = rows.length
 
   const decision = decideAccountingWaiting(rows)
   if (!decision.fire) return { skipped: true, reason: 'none_waiting' }
-  const { title, body } = buildAccountingWaitingMessage(rows, today, total, tabRows)
+  const { title, body } = buildAccountingWaitingMessage(rows, today, total, data.length)
   const res = await notifyAdmins({
     allFailed: 'queue',
     type: KIND, priority: 'low', title, body,

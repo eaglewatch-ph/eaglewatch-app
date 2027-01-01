@@ -73,6 +73,8 @@ const LIST_PATH = '/dashboard/reports/securityassistant/soundoff'
 // The edit page's hidden version (sa_soundoff_edit_version, read DB-side at load) is missing or no longer matches the row.
 const EDIT_PAGE_STALE = 'This page is out of date — reload it and try again.'
 const DUTY_CHANGED_MESSAGE = 'Your duty status changed — reload the page and try again.'
+// findOpenSaStart could not read, so nothing was saved; retryAfter keeps a replayed item queued (#816). The guard twin's SOUNDOFF_BUSY_RETRY text.
+const OPEN_START_RETRY = { error: 'The system was busy and your sound-off was not saved. Please try again.', retryAfter: 30 } as const
 
 // authz-ok: self-scoped — saId comes from findEmployeeIdForUser(supabase, user.id); all writes keyed to it.
 export async function submitSASoundoff(
@@ -145,7 +147,8 @@ export async function submitSASoundoff(
   // has no matching End. End requires an open Start. Day-off is blocked while
   // a duty is open (mirrors the guard-side day-off guard, #578).
   if (type === 'start' || type === 'end' || type === 'day_off') {
-    const { openStart, closingEnd } = await findOpenSaStart(supabase, sa.id)
+    const { openStart, closingEnd, readFailed } = await findOpenSaStart(supabase, sa.id)
+    if (readFailed) return { ...OPEN_START_RETRY }
     seenStartAt = openStart?.submitted_at ?? null
     if (type === 'start' && openStart) {
       return {
@@ -281,13 +284,15 @@ export async function submitSASoundoff(
       return { error: type === 'end' ? ownSettledEndMessage(guard.periodCode) : ownSettledPeriodMessage(guard.periodCode) }
     }
     if (guard?.kind === 'start_already_open') {
-      const { openStart: nowOpen } = await findOpenSaStart(supabase, sa.id)
+      const { openStart: nowOpen, readFailed } = await findOpenSaStart(supabase, sa.id)
+      if (readFailed) return { ...OPEN_START_RETRY }
       return nowOpen
         ? { open_session: { id: nowOpen.id, submitted_at: nowOpen.submitted_at, shift: nowOpen.shift } }
         : { error: DUTY_CHANGED_MESSAGE }
     }
     if (guard?.kind === 'day_off_open_start') {
-      const { openStart: nowOpen } = await findOpenSaStart(supabase, sa.id)
+      const { openStart: nowOpen, readFailed } = await findOpenSaStart(supabase, sa.id)
+      if (readFailed) return { ...OPEN_START_RETRY }
       if (!nowOpen) return { error: DUTY_CHANGED_MESSAGE }
       void logAuditEvent({
         action: AUDIT_ACTIONS.soundoff.day_off_blocked,
@@ -299,7 +304,8 @@ export async function submitSASoundoff(
     if (isEndStartChanged(error)) {
       // Counted only now: a benign duplicate of THIS submission returned above and is not a reviewer race. Constant text only (h14).
       console.error('[soundoff] SA End refused: its open Start changed')
-      const { closingEnd: nowClosedBy } = await findOpenSaStart(supabase, sa.id)
+      const { closingEnd: nowClosedBy, readFailed } = await findOpenSaStart(supabase, sa.id)
+      if (readFailed) return { ...OPEN_START_RETRY }
       // Compare instants, not strings: stored timestamps can carry different offsets (+00:00 / Z / +08:00).
       if (nowClosedBy && seenStartAt && Date.parse(nowClosedBy.submitted_at) > Date.parse(seenStartAt)) {
         return { already_ended: { id: nowClosedBy.id, submitted_at: nowClosedBy.submitted_at, shift: nowClosedBy.shift } }

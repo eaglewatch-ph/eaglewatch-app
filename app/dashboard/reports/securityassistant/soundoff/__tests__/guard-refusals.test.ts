@@ -42,7 +42,7 @@ function form(entry: 'start' | 'end' | 'day_off', csid?: string) {
   return fd
 }
 
-function setup(select: { data: unknown }[], insertErr: unknown) {
+function setup(select: { data: unknown; error?: unknown }[], insertErr: unknown) {
   fake = fakeSupabase({ tables: { sa_soundoffs: { select, insert: { error: insertErr } } } })
 }
 const createAudits = () => vi.mocked(logAuditEvent).mock.calls.filter((c) => (c[0] as { action: string }).action === 'create')
@@ -114,6 +114,14 @@ describe('submitSASoundoff — sa_start_already_open / sa_day_off_open_start', (
   it('start_already_open but the Start is gone on re-read: fixed reload copy', async () => {
     setup([{ data: null }, { data: null }, { data: null }], raise('sa_start_already_open'))
     expect(await submitSASoundoff({}, form('start'))).toEqual({ error: 'Your duty status changed — reload the page and try again.' })
+  })
+
+  it('start_already_open and then the re-read errors: retryable, so a queued Start is not dropped (#816)', async () => {
+    // open Start lookup (none), duplicate check, [insert refused], the re-read errors
+    setup([{ data: null }, { data: null }, { data: null, error: { message: 'fetch failed' } }], raise('sa_start_already_open'))
+    expect(await submitSASoundoff({}, form('start'))).toEqual({
+      error: 'The system was busy and your sound-off was not saved. Please try again.', retryAfter: 30,
+    })
   })
 
   it('a day-off refused while a Start is open (raced): the existing day_off_open_duty shape + the refusal audit', async () => {

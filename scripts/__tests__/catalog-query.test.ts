@@ -1,4 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { inspect } from 'node:util'
 import { extractDelimited, connectionFromArgv, pickDockerContainer, checkDockerContainer, assertDockerForWrites, beginStatement, queryJson, runScript, JSON_START, JSON_END } from '../lib/catalog-query.mjs'
 
 describe('extractDelimited', () => {
@@ -81,5 +85,40 @@ describe('write boundary on non-docker connections', () => {
     expect(beginStatement({ kind: 'json', target: 'f' }, 'CREATE POLICY …')).toBe('BEGIN READ ONLY;')
     // and a docker replay with an empty / blank setup stays read-only too
     expect(beginStatement({ kind: 'docker', target: 'c' }, '  \n')).toBe('BEGIN READ ONLY;')
+  })
+})
+
+// A failed read reports the exit code and the server's own words, never the command line it ran.
+describe('a failing read on a url connection reports the exit code and the server text only', () => {
+  const target = 'postgresql://checker:not-a-real-secret@db.invalid:5432/postgres'
+  /** Runs runScript against a stand-in `psql` (a shell script first on PATH) and returns everything a log would print. */
+  const failWith = (body: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'fake-psql-'))
+    writeFileSync(join(dir, 'psql'), `#!/bin/sh\ncat >/dev/null\n${body}\n`)
+    chmodSync(join(dir, 'psql'), 0o755)
+    const saved = process.env.PATH
+    process.env.PATH = `${dir}${delimiter}${saved}`
+    try {
+      runScript({ kind: 'url', target }, 'select 1')
+    } catch (e) {
+      return inspect(e, { depth: 5 })
+    } finally {
+      process.env.PATH = saved
+    }
+    throw new Error('the stand-in psql did not fail')
+  }
+
+  it('a silent failure (killed, out of memory) names the exit code only', () => {
+    const shown = failWith('exit 1')
+    expect(shown).toContain('psql failed (exit 1)')
+    expect(shown).not.toContain('not-a-real-secret')
+  })
+  it('a connection failure keeps the server FATAL line and drops what psql quoted from the string', () => {
+    const shown = failWith(`echo "psql: error: invalid token in $1" >&2\necho "FATAL:  password authentication failed" >&2\nexit 2`)
+    expect(shown).toContain('FATAL:  password authentication failed')
+    expect(shown).not.toContain('not-a-real-secret')
+  })
+  it('a failed script keeps the server error text', () => {
+    expect(failWith(`echo "psql:<stdin>:2: ERROR:  permission denied for table people" >&2\nexit 3`)).toContain('permission denied for table people')
   })
 })

@@ -39,9 +39,10 @@ vi.mock('@/lib/supabase/server', () => ({
 
 import { GET as overdue } from '../accessibility/overdue-export/route'
 import { GET as travelAddress } from '../accessibility/travel-address-export/route'
+import { GET as submissions } from '../accessibility/submissions-export/route'
 import { GET as arrivalSoundoffs } from '../arrival-soundoffs/export/route'
 
-const ROUTES = { overdue, travelAddress, arrivalSoundoffs } as const
+const ROUTES = { overdue, travelAddress, arrivalSoundoffs, submissions } as const
 const req = () => new NextRequest('http://localhost/export')
 
 beforeEach(() => {

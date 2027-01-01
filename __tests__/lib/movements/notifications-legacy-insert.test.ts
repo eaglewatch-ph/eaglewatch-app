@@ -1,7 +1,7 @@
 // The LEGACY (non-registry) branches of the two movement senders must insert the in-app `notifications` row through the
 // SERVICE-ROLE client: since 20261012100100 no session role may INSERT into `notifications`, so a cookie-client insert
 // fails with 42501 (logged only) and, in the filer sender, the email leg after it is skipped. Reads stay on the session
-// client. The recorded `sessionInserts` is the assertion that matters.
+// client, except the filer's e-mail address (service role). The recorded `sessionInserts` is the assertion that matters.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -49,7 +49,7 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/lib/supabase/admin', () => ({
   hasAdminClient: () => true,
   createAdminClient: () => ({
-    from: (table: string) => builder(table, () => ({ data: null }), (rows) => { state.adminInserts.push({ table, rows }); return { error: state.adminError } }),
+    from: (table: string) => builder(table, (t) => ({ data: t === 'profiles' ? state.profiles : null }), (rows) => { state.adminInserts.push({ table, rows }); return { error: state.adminError } }),
   }),
 }))
 vi.mock('@/lib/notifications/dispatch', () => ({ resolveDispatch: async () => ({ mode: 'legacy' }) }))

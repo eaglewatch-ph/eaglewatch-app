@@ -6,13 +6,15 @@ import { resolveUserNames } from './resolve-user-names'
 // This mirrors the pattern in lib/movements/links.test.ts.
 function stubClient(opts: {
   employees?: Array<{ user_id: string; full_name: string | null }>
-  profiles?: Array<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>
+  profiles?: Array<{ id: string; first_name: string | null; last_name: string | null; full_name?: string | null }>
 }) {
   let currentTable = ''
+  let columns: string[] = []
   const builder: any = {
     _inVals: [] as string[],
     from(table: string) { currentTable = table; return builder },
-    select() { return builder },
+    // Like PostgREST, a row answers only the columns that were selected.
+    select(list: string) { columns = list.split(',').map((c) => c.trim()); return builder },
     in(_col: string, vals: string[]) { builder._inVals = vals; return builder },
     then(resolve: any) {
       const ids = new Set(builder._inVals)
@@ -22,7 +24,8 @@ function stubClient(opts: {
       } else if (currentTable === 'profiles') {
         rows = (opts.profiles ?? []).filter((p) => ids.has(p.id))
       }
-      return Promise.resolve({ data: rows }).then(resolve)
+      const data = rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])))
+      return Promise.resolve({ data }).then(resolve)
     },
   }
   return builder
@@ -41,19 +44,20 @@ describe('resolveUserNames', () => {
   it('falls back to profiles composed name when employee has no full_name', async () => {
     const supabase = stubClient({
       employees: [{ user_id: 'u1', full_name: null }],
-      profiles: [{ id: 'u1', first_name: 'Maria', last_name: 'Santos', email: 'maria@example.com' }],
+      profiles: [{ id: 'u1', first_name: 'Maria', last_name: 'Santos' }],
     })
     const map = await resolveUserNames(supabase, ['u1'])
     expect(map.get('u1')).toBe('Maria Santos')
   })
 
-  it('falls back to email when profile first_name and last_name are blank', async () => {
+  // Catches: an account with no name parts showing as "(unnamed)" although it has a full_name.
+  it('falls back to the profile full_name when first_name and last_name are blank', async () => {
     const supabase = stubClient({
       employees: [],
-      profiles: [{ id: 'u2', first_name: null, last_name: null, email: 'guard@example.com' }],
+      profiles: [{ id: 'u2', first_name: null, last_name: null, full_name: 'Test Guard Two' }],
     })
     const map = await resolveUserNames(supabase, ['u2'])
-    expect(map.get('u2')).toBe('guard@example.com')
+    expect(map.get('u2')).toBe('Test Guard Two')
   })
 
   it('returns empty map for empty input', async () => {

@@ -125,6 +125,7 @@ export async function emailCiNudgeRecipients(
     }
     const people = await selectInChunks<{ id: string; email: string | null }>(
       recipientIds,
+      // pii-read: service-role — the nudge action passes createAdminClient() after its gate
       (chunk) => sb.from('profiles').select('id, email').in('id', chunk),
     )
     const prefs = await selectInChunks<{ user_id: string; channel_email: boolean }>(

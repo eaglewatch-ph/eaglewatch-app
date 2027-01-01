@@ -129,8 +129,9 @@ export default async function EmployeeProfilePage({
   const { id } = await params
   const sp = await searchParams
   const supabase = await createClient()
-  // Service-role client, used for the employee PII read below ONLY. Every other
-  // query on this page stays on the session client so RLS still applies to it.
+  // Service-role client, for the columns the server reads: the employee PII read and
+  // the account contact reads below. Every other query on this page stays on the
+  // session client so RLS still applies to it.
   const admin = createAdminClient()
   const authUser = await getAuthUser()
 
@@ -327,7 +328,7 @@ export default async function EmployeeProfilePage({
   ]))
   let linkedAccounts: LinkedAccount[] = []
   if (linkedUserIds.length > 0) {
-    const { data: linkedProfiles } = await supabase
+    const { data: linkedProfiles } = await admin
       .from('profiles')
       .select('id, email, status, roles')
       .in('id', linkedUserIds)
@@ -420,7 +421,7 @@ export default async function EmployeeProfilePage({
     : null
 
   if (empGuardCode && !empTerminal) {
-    const { data: claimers } = await supabase
+    const { data: claimers } = await admin
       .from('profiles')
       .select('id, email, status, guard_code_input, profile_form_submitted_at')
       .ilike('guard_code_input', empGuardCode)

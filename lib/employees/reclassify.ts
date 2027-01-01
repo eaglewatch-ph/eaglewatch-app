@@ -305,9 +305,14 @@ async function reclassifyCore(args: {
   // Emails for the result panel; best effort, the change (and its audit rows) already committed.
   const emailById = new Map<string, string | null>()
   if (candidateIds.length > 0) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: profs } = await (supabase as any).from('profiles').select('id, email').in('id', candidateIds)
-    for (const p of ((profs ?? []) as Array<{ id: string; email: string | null }>)) emailById.set(p.id, p.email)
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data: profs, error, status } = await (admin as any).from('profiles').select('id, email').in('id', candidateIds)
+      if (error || status === 0) console.error('[reclassify] account email read failed', { employeeId: args.employeeId, error })
+      for (const p of ((profs ?? []) as Array<{ id: string; email: string | null }>)) emailById.set(p.id, p.email)
+    } catch (error) {
+      console.error('[reclassify] account email read failed', { employeeId: args.employeeId, error })
+    }
   }
 
   const roles = rpc.roles ?? []

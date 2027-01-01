@@ -46,7 +46,6 @@
   "app/dashboard/admin/human-resources/employees/[id]/offenses/actions.ts": 3,
   "app/dashboard/admin/human-resources/employees/[id]/uniform-releases/actions.ts": 4,
   "app/dashboard/admin/human-resources/employees/[id]/work-experience/actions.ts": 3,
-  "app/dashboard/admin/human-resources/fit/settings/actions.ts": 1,
   "app/dashboard/admin/human-resources/placement-finder/actions.ts": 2,
   "app/dashboard/admin/manhour/archive/actions.ts": 3,
   "app/dashboard/admin/manhour/biometrics/[batch_id]/actions.ts": 4,

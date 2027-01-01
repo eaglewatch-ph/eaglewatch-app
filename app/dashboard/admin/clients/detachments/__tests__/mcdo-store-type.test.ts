@@ -88,6 +88,7 @@ vi.mock('@/lib/supabase/server', () => ({
 import { createDetachment, updateDetachment } from '../actions'
 import { resolveLocation } from '@/lib/detachments/resolve-location'
 import { logAuditEvent } from '@/lib/audit-log'
+import { readRequirementValues } from '@/lib/client-requirements/parse'
 
 // A first manhours line and one supervisor, which createDetachment requires for an active store.
 const SETUP: Record<string, string> = {
@@ -100,6 +101,7 @@ function form(over: Record<string, string | null> = {}) {
   const base: Record<string, string> = {
     name: 'Synthetic Post', city: 'Quezon City', area: 'NCR', status: 'single_post', reliever_ratio: '5:1', client_email_recipients: 'ops@example.com',
     client_id: MCDO, batch_id: '00000000-0000-4000-8000-0000000000b1', mcdo_store_type: 'franchise', mcdo_store_type_expected: '',
+    requirements_opened: JSON.stringify(readRequirementValues(() => null)),
   }
   for (const [k, v] of Object.entries({ ...base, ...over })) if (v !== null) fd.set(k, v)
   return fd
@@ -306,6 +308,19 @@ describe('createDetachment — first manhours line and supervisors', () => {
     m.rpc.mockResolvedValue({ error: { message: 'boom' } })
     await expect(create({ supervisor_start_dates: '2026-11-20' })).rejects.toThrow(`${PAGE}&nudge=supervisors,start_dates&tab=supervisors`)
     expect(m.upserts).toEqual([])
+  })
+
+  const DEADLOCK = { code: '40P01', message: 'deadlock detected' }
+  // Failure caught: a list the database ended as a deadlock (rolled back whole) is reported as not saved though a second try saves it.
+  it.each<[string, { code: string; message: string }[], number, string]>([
+    ['one deadlock: tried again, saved', [DEADLOCK], 2, PAGE],
+    ['a deadlock on every try: named as not saved', [DEADLOCK, DEADLOCK, DEADLOCK], 3, `${PAGE}&nudge=supervisors,start_dates&tab=supervisors`],
+    ['a refusal: not tried again', [{ code: 'EWT01', message: 'refused' }], 1, `${PAGE}&nudge=supervisors,start_dates&tab=supervisors`],
+  ])('the supervisor list, %s', async (_case, errors, tries, url) => {
+    const left = [...errors]
+    m.rpc.mockImplementation(async (...a: unknown[]) => ({ error: a[0] === 'sync_detachment_supervisors' ? left.shift() ?? null : null }))
+    await expect(create()).rejects.toThrow(new Error(url))
+    expect(m.rpc.mock.calls.filter((c) => c[0] === 'sync_detachment_supervisors')).toHaveLength(tries)
   })
 
   // Failure caught: with the comparison read failed, a cleared date looks unchanged and is reported as saved.

@@ -188,3 +188,17 @@ describe('buildImportPreview with client requirements', () => {
     expect(kind(followed(r, {}))).toBe('fill')
   })
 })
+
+// Failure caught: a sheet N/A on a follower being read as blank, so the site keeps inheriting what the sheet says it does not ask for.
+describe('explicit N/A', () => {
+  it('a follower gets an unticked offer of "none"; a detachment with nothing set gets none', () => {
+    const r = row({ specs: { none: ['ojt_days', 'height_req'] } })
+    const [p] = followed(r, { ojt_days: 3, height_req: "5'6" })
+    expect(p.changes.map((c) => [c.field, c.value, c.kind, c.app, c.client?.client_version])).toEqual([
+      ['ojt_days', 0, 'change', null, 1],
+      ['height_req', 'None', 'change', null, 1],
+    ])
+    expect(followed(r, {})).toEqual([])
+    expect(followed(r, { ojt_days: 0, height_req: 'none' })).toEqual([])
+  })
+})

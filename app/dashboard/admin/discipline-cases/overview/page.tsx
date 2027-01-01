@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { requireDisciplineViewer } from '@/lib/admin-rbac/access'
 import { createClient } from '@/lib/supabase/server'
+import { getAuthUser } from '@/lib/auth'
 import { getDoHomeScope } from '@/lib/dashboard/role-home/fetchers/discipline-officer/scope'
 import { RoleHomeHeader } from '@/components/dashboard/role-home/RoleHomeHeader'
 import { RoleHomeGrid } from '@/components/dashboard/role-home/RoleHomeGrid'
@@ -28,9 +29,9 @@ export default async function DisciplineDashboardPage() {
 
   // Resolve viewer display name + DO home data in parallel.
   // Employees table is tried first (mirrors the SA home pattern); admins who
-  // are not on the employee roster fall back to profiles.full_name, then email
-  // prefix, then a generic greeting target.
-  const [empRow, profileRow, scope] = await Promise.all([
+  // are not on the employee roster fall back to profiles.full_name, then the
+  // sign-in email's prefix, then a generic greeting target.
+  const [empRow, profileRow, user, scope] = await Promise.all([
     (supabase as any)
       .from('employees')
       .select('full_name')
@@ -38,16 +39,17 @@ export default async function DisciplineDashboardPage() {
       .maybeSingle(),
     (supabase as any)
       .from('profiles')
-      .select('full_name, email')
+      .select('full_name')
       .eq('id', access.userId)
       .maybeSingle(),
+    getAuthUser(),
     getDoHomeScope({ months: 12 }),
   ])
 
   const empName: string | null = empRow?.data?.full_name ?? null
-  const profData = profileRow?.data as { full_name?: string | null; email?: string | null } | null | undefined
+  const profData = profileRow?.data as { full_name?: string | null } | null | undefined
   const profName: string | null = profData?.full_name ?? null
-  const emailPrefix: string | null = profData?.email ? profData.email.split('@')[0] : null
+  const emailPrefix: string | null = user?.email ? user.email.split('@')[0] : null
   const viewerName = empName ?? profName ?? emailPrefix ?? 'Discipline'
 
   const { kpis } = scope

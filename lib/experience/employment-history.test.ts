@@ -1,6 +1,7 @@
 // lib/experience/employment-history.test.ts
 import { describe, it, expect } from 'vitest'
-import { buildEmploymentHistory, formatDaysYrMo, spanMonthsLabel } from './employment-history'
+import { buildEmploymentHistory, formatDaysYrMo, priorEmploymentNote, spanMonthsLabel } from './employment-history'
+import { fmtDate } from './format'
 import type { EmploymentEpisodeInput } from './employment-history'
 
 const TODAY = '2026-09-02'
@@ -91,5 +92,19 @@ describe('buildEmploymentHistory', () => {
       TODAY,
     )
     expect(h.employments.map(e => e.guardCode)).toEqual(['16115', '10304', '12000', '09000'])
+  })
+})
+
+describe('priorEmploymentNote', () => {
+  it('names a repeated earlier code once', () => {
+    const h = buildEmploymentHistory([open(), marker(), marker()], TODAY)
+    expect(priorEmploymentNote(h.employments)).toBe('+ earlier employment under 10304 — dates not yet on file')
+  })
+
+  it('one undated period does not hide the dated ones, and no partial total is shown', () => {
+    const h = buildEmploymentHistory([open(), closed(), marker(), marker({ guardCode: '09000' })], TODAY)
+    expect(priorEmploymentNote(h.employments)).toBe(
+      `+ earlier employment under 10304 (${fmtDate('2018-06-27')} – ${fmtDate('2023-12-28')}; other dates not yet on file), 09000 (dates not yet on file)`,
+    )
   })
 })

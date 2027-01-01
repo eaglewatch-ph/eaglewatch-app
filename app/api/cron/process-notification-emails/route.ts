@@ -150,6 +150,7 @@ export const GET = withCronHealth(processNotificationEmails, async (sbAny) => {
   const emailById = new Map<string, string | null>()
   if (recipientIds.length > 0) {
     const { data: profileRows, error: profErr } = await sbAny
+      // pii-read: service-role — cron route: withCronHealth checks the cron secret and passes the service-role client
       .from('profiles')
       .select('id, email')
       .in('id', recipientIds)

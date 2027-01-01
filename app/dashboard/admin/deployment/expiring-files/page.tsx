@@ -18,7 +18,7 @@ import OldScansPanel from '@/components/doc201/OldScansPanel'
 import HandedInPapersForm from '@/components/doc201/HandedInPapersForm'
 import SheetChecksPanel from '@/components/doc201/SheetChecksPanel'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
-import { loadSheetChecks } from '@/lib/doc201/sheet-checks-actions'
+import { loadSheetChecks, loadSheetChecksCount } from '@/lib/doc201/sheet-checks-actions'
 import { countPendingSubmissions } from './renewals/queries'
 import { resolveExpiringFilesTab } from './tabs'
 import { exportColumns, exportFilename } from './export-loader'
@@ -94,10 +94,15 @@ export default async function Page({
   const isOldScansTab = tab === 'old-scans'
   const isReceiveTab = tab === 'receive'
   const isToCheckTab = tab === 'to-check'
-  // The To check list (#596), read once per request: its tab awaits it; the tab label's count streams from it on every tab, so it never
-  // delays the first paint. A failed read is no badge (null), never a 0 or a failed page.
-  const sheetChecksPromise = loadSheetChecks()
-  const toCheckCount: Promise<number | null> = sheetChecksPromise.then((r) => ('ok' in r ? r.data.items.length : null), () => null)
+  // The To check list (#596) is read only on its own tab, which awaits it; every other tab has the database count its lines for the tab
+  // label (#667). The count streams either way, so it never delays the first paint. A failed read is no badge (null), never a 0 or a
+  // failed page.
+  const sheetChecksPromise = isToCheckTab ? loadSheetChecks() : null
+  const toCheckCount: Promise<number | null> = (
+    sheetChecksPromise
+      ? sheetChecksPromise.then((r) => ('ok' in r ? r.data.items.length : null))
+      : loadSheetChecksCount().then((r) => ('ok' in r ? r.data : null))
+  ).catch(() => null)
   // ?copy= (hard / soft copy status) is not a column of the records view: the cohort comes from the projection RPC and the matching view
   // rows are paged in memory (records-copy.ts); without it the DB pages as before.
   const copyFilter = resolveCopyParam(sp)
@@ -257,7 +262,7 @@ export default async function Page({
   }
 
   // Awaited only on its own tab, where a sign-in redirect must still go through.
-  const sheetChecks = isToCheckTab ? await sheetChecksPromise : null
+  const sheetChecks = sheetChecksPromise ? await sheetChecksPromise : null
 
   const detachmentLabel: string = detRes?.data?.name ?? ''
   const guardLabel: string = guardRes?.data?.full_name ?? ''

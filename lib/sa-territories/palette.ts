@@ -9,6 +9,30 @@ export const TBD_COLOR = '#8e86a8'
 /** Darker neutral for stores that need review (no single SA to colour by). */
 export const NEEDS_REVIEW_COLOR = '#4b5563'
 
+/**
+ * "Colour by unfilled posts" pins: the hex of the success-solid (green-700), warning-icon (amber-600) and danger-fg
+ * (red-700) tokens (the PNG canvas cannot read CSS variables), grey for unknown. The labels carry the meaning, so the
+ * legend never rests on colour alone.
+ */
+export const UNFILLED_LEGEND = [
+  { bucket: 'none', label: '0 unfilled posts', color: '#008236' },
+  { bucket: 'one', label: '1 unfilled post', color: '#e17100' },
+  { bucket: 'many', label: '2 or more unfilled posts', color: '#c10007' },
+  { bucket: 'unknown', label: 'Not available', color: UNASSIGNED_COLOR },
+] as const
+
+export type UnfilledBucket = (typeof UNFILLED_LEGEND)[number]['bucket']
+
+export function unfilledBucket(count: number | null): UnfilledBucket {
+  if (count === null) return 'unknown'
+  return count <= 0 ? 'none' : count === 1 ? 'one' : 'many'
+}
+
+export function unfilledColor(count: number | null): string {
+  const bucket = unfilledBucket(count)
+  return UNFILLED_LEGEND.find((e) => e.bucket === bucket)!.color
+}
+
 const BASE_HUES = 12
 // Stepping by 150 degrees visits 12 distinct 30-degree slots and keeps
 // neighbouring ids far apart on the wheel.

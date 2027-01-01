@@ -59,6 +59,9 @@ export const IMPORT_FIELDS: FieldDef[] = [
   { field: 'ojt_days', label: 'OJT days', sheet: (r) => nn(r.specs.ojtDays), equals: eqNum },
 ]
 
+/** What an explicit N/A means as a value: 0 for a number, the word "None" for text. */
+export const noneValue = (f: ImportField): FieldValue => (f === 'ojt_days' || f === 'min_years_experience' ? 0 : 'None')
+
 export const IMPORT_FIELD_KEYS: ImportField[] = IMPORT_FIELDS.map((f) => f.field)
 export const fieldDef = (f: ImportField): FieldDef => IMPORT_FIELDS.find((d) => d.field === f)!
 

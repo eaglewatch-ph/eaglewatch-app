@@ -24,8 +24,8 @@ vi.mock('@/lib/offline/session-cookie', async (importOriginal) => ({
   localSessionId: () => state.sessionId,
 }))
 const pending = vi.hoisted(() => ({ status: 'inactive' as string }))
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { status: pending.status } }) }) }) }),
   }),
 }))

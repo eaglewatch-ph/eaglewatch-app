@@ -63,6 +63,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/admin/clients/companies/groups',
   '/dashboard/admin/clients/companies/import',
   '/dashboard/admin/clients/companies/logos',
+  '/dashboard/admin/clients/companies/requirements',
   '/dashboard/admin/clients/detachments',
   '/dashboard/admin/clients/detachments/[id]',
   '/dashboard/admin/clients/detachments/[id]/ddo',

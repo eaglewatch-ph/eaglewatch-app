@@ -51,6 +51,7 @@ export const HUBS: Record<HubId, HubDef> = {
     tabs: [
       // companies/layout.tsx: view clients. Logo Manager's page also needs requireSectionEdit('clients').
       { id: 'companies', label: 'Companies', href: COMPANIES, crumb: 'Companies', requires: ['clients'] },
+      { id: 'client-requirements', label: 'Client requirements', href: `${COMPANIES}/requirements`, crumb: 'Client requirements', requires: ['clients'] },
       { id: 'client-groups', label: 'Client Groups', href: `${COMPANIES}/groups`, crumb: 'Client Groups', requires: ['clients'] },
       { id: 'logo-manager', label: 'Logo Manager', href: `${COMPANIES}/logos`, crumb: 'Logo Manager', requires: ['clients'], edit: 'clients' },
     ],

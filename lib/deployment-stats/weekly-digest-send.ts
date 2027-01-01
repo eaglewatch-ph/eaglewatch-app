@@ -563,6 +563,7 @@ async function readRecipientFacts(sb: Sb, ids: string[]): Promise<RecipientFacts
   const facts: RecipientFacts = { profiles: new Map(), prefs: new Map(), prefsUnreadable: new Set() }
   for (const chunk of chunkIds(ids)) {
     const [p, u] = await Promise.all([
+      // pii-read: service-role — the weekly cron passes the service-role client
       sb.from('profiles').select('id, email, status, manager_classifications').in('id', chunk),
       sb.from('user_notification_preferences').select('user_id, channel_email, prefs').in('user_id', chunk),
     ])

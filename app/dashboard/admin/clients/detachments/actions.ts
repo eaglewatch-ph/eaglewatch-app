@@ -27,9 +27,13 @@ import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { isValidPhPhone, normalizePhPhone } from '@/lib/detachments/phone'
 import { shouldNudgeMissingRecipients, MISSING_RECIPIENTS_NUDGE, detachmentEmailCollidesWithClient, EMAIL_COLLISION_WARNING } from '@/lib/detachments/remediation'
 import { diffFields } from '@/lib/detachments/diff-fields'
+import { REQUIREMENT_COLUMNS, REQUIREMENT_UNITS, changedRequirementUnits, type RequirementValues } from '@/lib/client-requirements/fields'
+import { parseRequirementValues, readOpenedRequirements, readRequirementValues } from '@/lib/client-requirements/parse'
+import { toRequirementValues } from '@/lib/client-requirements/resolve'
 import { shouldBlockDelete, withoutCascadeLedgers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
 import { duplicateBlockError, loadNameCandidates } from '@/lib/detachments/similar-names'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
+import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { parseEmailDayInput } from '@/lib/ddo/cadence'
 import { MCDO_CLIENT_ID } from '@/lib/mcdo-stores/constants'
@@ -46,7 +50,7 @@ const UPDATE_TRACKED_KEYS = [
   'shift_cutoff_time', 'start_date', 'end_date', 'map_embed_url', 'height_req',
   'education_req', 'uniform_type', 'iot_required', 'additional_req',
   'ppe_exposed', 'ojt_allowance', 'lady_guard_required', 'lg_height_req', 'final_interview_by',
-  'primary_contact', 'ojt_days', 'min_years_experience', 'final_interview_done', 'client_email_recipients',
+  'primary_contact', 'ojt_days', 'min_years_experience', 'client_email_recipients',
   'remarks', 'timekeeping_mode', 'md_bdo_pattern', 'dar_submit_deadline_minutes',
   'dtr_filing_start_date', 'dtr_filing_start_source',
   'dmc_signatory_name', 'dmc_signatory_title',
@@ -127,6 +131,7 @@ const VALID_TIMEKEEPING_MODES: TimekeepingMode[] = ['phone_soundoff', 'biometric
 const VALID_RELIEVER_RATIOS: RelieverRatio[] = ['4:1', '5:1', '6:1']
 
 const BATCH_REQUIRED_ERROR = 'Choose a payroll batch for this store. The DMC and payroll periods need it.'
+const OUT_OF_DATE_ERROR = 'This page is out of date. Reload it and save again.'
 
 function parseFormData(fd: FormData): ReturnType<typeof _parseFormDataInner> | { _error: string } {
   return _parseFormDataInner(fd)
@@ -233,22 +238,9 @@ function _parseFormDataInner(fd: FormData) {
     start_date: (fd.get('start_date') as string)?.trim() || null,
     end_date: (fd.get('end_date') as string)?.trim() || null,
     map_embed_url: (fd.get('map_embed_url') as string)?.trim() || null,
-    height_req: (fd.get('height_req') as string)?.trim() || null,
-    education_req: (fd.get('education_req') as string)?.trim() || null,
-    uniform_type: (fd.get('uniform_type') as string)?.trim() || null,
-    // An unticked box says "same as client" (NULL), never a deliberate No: the form cannot say one yet. updateDetachment keeps a stored No.
-    iot_required: fd.get('iot_required') === 'on' ? true : null,
-    additional_req: (fd.get('additional_req') as string)?.trim() || null,
-    // master sheet check fields: unset stays null (a checkbox cannot say "unknown"), LG height rides along hidden while the flag is off
-    ppe_exposed: fd.get('ppe_exposed') === 'true' ? true : fd.get('ppe_exposed') === 'false' ? false : null,
-    ojt_allowance: fd.get('ojt_allowance') === 'true' ? true : fd.get('ojt_allowance') === 'false' ? false : null,
-    lady_guard_required: fd.get('lady_guard_required') === 'on' ? true : null,
-    lg_height_req: (fd.get('lg_height_req') as string)?.trim() || null,
-    final_interview_by: (fd.get('final_interview_by') as string)?.trim() || null,
+    // The client-requirement columns, unchecked: parseRequirementValues judges the ones a save writes. NULL = same as the client.
+    ...readRequirementValues((column) => fd.get(column)),
     primary_contact: (fd.get('primary_contact') as string)?.trim() || null,
-    ojt_days: fd.get('ojt_days') ? Number(fd.get('ojt_days')) : null,
-    min_years_experience: fd.get('min_years_experience') ? Number(fd.get('min_years_experience')) : null,
-    final_interview_done: fd.get('final_interview_done') === 'on',
     client_email_recipients: (fd.get('client_email_recipients') as string || '')
       .split(',').map((s) => s.trim()).filter(Boolean),
     remarks: (fd.get('remarks') as string)?.trim() || null,
@@ -304,8 +296,9 @@ async function syncSupervisors(
   // employee_id so a repeated person can't fail the batch.
   // (Previously this was a DELETE followed by a SEPARATE, unchecked INSERT;
   // any insert error left every supervisor deleted while reporting success.)
+  // A deadlock (40P01) rolled the whole save back, so the one call is repeated.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { error } = await (supabase as any).rpc('sync_detachment_supervisors', {
+  const { error } = await withDeadlockRetry(async () => await (supabase as any).rpc('sync_detachment_supervisors', {
     p_detachment_id: detachmentId,
     p_rows: valid.map((a) => ({
       employee_id: a.employee_id,
@@ -313,7 +306,7 @@ async function syncSupervisors(
       shift: a.shift,
       promotion_order_label: a.promotion_order_label,
     })),
-  })
+  }), { label: 'detachment-first-supervisors', deadlockOnly: true })
   if (error) return { error: `Could not save supervisor assignments: ${error.message}`, cause: error }
   return { ok: true }
 }
@@ -483,10 +476,8 @@ export async function createDetachment(
   // Every store needs a payroll batch: the DMC and payroll periods resolve through it.
   if (!payload.batch_id) return { error: BATCH_REQUIRED_ERROR }
 
-  if (payload.min_years_experience != null &&
-      (!Number.isFinite(payload.min_years_experience) || payload.min_years_experience < 0)) {
-    return { error: 'Min. years experience must be a non-negative number.' }
-  }
+  const requirements = parseRequirementValues(formData)
+  if ('error' in requirements) return { error: requirements.error }
 
   // Runs BEFORE the geocode so a blocked submit doesn't spend a Google call.
   const dupError = await checkDuplicateName(supabase, formData, {
@@ -640,6 +631,10 @@ export async function updateDetachment(
   const preUploaded = (formData.get('photo_url') as string | null)?.trim()
   const photoUrl: string | undefined = preUploaded || undefined
 
+  // Before anything: without the values the form opened with, a blank field cannot be told from an untouched one.
+  const opened = readOpenedRequirements(formData)
+  if (!opened) return { error: OUT_OF_DATE_ERROR }
+
   const parsed = parseFormData(formData)
   if ('_error' in parsed) return { error: parsed._error }
   const payload = photoUrl ? { ...parsed, photo_url: photoUrl } : parsed
@@ -656,10 +651,12 @@ export async function updateDetachment(
   // endpoint. The detachments write trigger stores the canonical spelling.
   if (!payload.city) return { error: 'City is required.' }
 
-  if (payload.min_years_experience != null &&
-      (!Number.isFinite(payload.min_years_experience) || payload.min_years_experience < 0)) {
-    return { error: 'Min. years experience must be a non-negative number.' }
-  }
+  // Only the requirement units the editor changed are checked, written and audited: a stored value nobody touched (even an
+  // out-of-range one) is left alone, and a form opened before another editor's change cannot undo it.
+  const changedUnits = changedRequirementUnits(opened, readRequirementValues((column) => formData.get(column)))
+  const requirements = parseRequirementValues(formData, changedUnits)
+  if ('error' in requirements) return { error: requirements.error }
+  const untouched: string[] = REQUIREMENT_UNITS.filter((u) => !changedUnits.includes(u.id)).flatMap((u) => u.columns)
 
   // Map View: if the address/name changed, the existing coordinates are no
   // longer trustworthy. Auto re-geocode (Places-first) inline so the map
@@ -677,7 +674,7 @@ export async function updateDetachment(
     .select(preUpdateSelect)
     .eq('id', id)
     .single()
-  // Without the stored row there is no telling which unticked boxes to clear: stop before any decision or write.
+  // Without the stored row there is no telling what this save changes: stop before any decision or write.
   if (currentError || !currentData) {
     console.error('[updateDetachment] could not read the detachment before saving', { detachmentId: id, error: currentError })
     return { error: 'Could not read this detachment, so nothing was saved. Reload and try again.' }
@@ -698,12 +695,8 @@ export async function updateDetachment(
   const phoneError = validateDetachmentPhones(parsed, currentLoc)
   if (phoneError) return { error: phoneError }
 
-  // An unticked requirement box clears only a stored Yes. A stored No (or "same as client") stays: the column is left out of the write and,
-  // because diffFields reads a missing key as null, out of the audit diff too.
-  const unticked = (['iot_required', 'lady_guard_required'] as const).filter((k) => !parsed[k])
-  const unsaid: string[] = unticked.filter((k) => (currentData as Record<string, unknown> | null)?.[k] !== true)
-  const clearing = unticked.filter((k) => !unsaid.includes(k))
-  for (const k of unsaid) delete (payload as Record<string, unknown>)[k]
+  // A column left out of the write is left out of the audit diff too: diffFields reads a missing key as null.
+  for (const column of untouched) delete (payload as Record<string, unknown>)[column]
 
   // Only guard a rename (or a re-parent onto another client). A row that already
   // collides with a sibling must stay editable — otherwise the two existing
@@ -751,8 +744,11 @@ export async function updateDetachment(
   // every later step ran (they must not be skipped), appended to whatever else this save has to say.
   let storeTypeSaved: DetachmentFormState['storeType'] | null = null
   let storeTypeNote: string | null = null
+  // The requirement values the row stores, once any part of this save wrote it: the form's "opened with" moves to them.
+  let storedRequirements: RequirementValues | null = null
   const done = (r: DetachmentFormState): DetachmentFormState => {
     let out: DetachmentFormState = committed ? { ...r, lifecycle: committed } : r
+    if (storedRequirements) out = { ...out, requirements: storedRequirements }
     if (storeTypeSaved) out.storeType = storeTypeSaved
     if (storeTypeNote) {
       const { ok: _ok, warning: _w, ...rest } = out
@@ -790,6 +786,7 @@ export async function updateDetachment(
       const { error: linkError } = await supabase.from('detachments').update(after as never).eq('id', id)
       if (linkError) return { error: mapTerminationDbError(linkError) }
       linkSaved = true
+      storedRequirements = toRequirementValues(currentData as Record<string, unknown>)
       try {
         await logAuditEvent({
           action: AUDIT_ACTIONS.detachment.update,
@@ -812,9 +809,12 @@ export async function updateDetachment(
     })
     // A refusal after the link saved must say so: the link is committed even though the status and dates are not.
     const afterLink = (msg: string) => (linkSaved ? `The main/sub link was saved, but the status and dates were not: ${msg}` : msg)
-    if (!res.ok) return { error: afterLink(res.error) }
-    if (res.outcome === 'stale') return { error: afterLink(TERMINATION_COPY.stale) }
-    if (res.outcome === 'saved') committed = { status: lc.status, startDate: lc.startDate, endDate: lc.endDate }
+    if (!res.ok) return done({ error: afterLink(res.error) })
+    if (res.outcome === 'stale') return done({ error: afterLink(TERMINATION_COPY.stale) })
+    if (res.outcome === 'saved') {
+      committed = { status: lc.status, startDate: lc.startDate, endDate: lc.endDate }
+      storedRequirements = toRequirementValues(currentData as Record<string, unknown>)
+    }
   }
   // status / start_date / end_date were saved above (or are unchanged) — never write them here.
   // The link keys were saved by their own step above — never write them again here.
@@ -822,12 +822,9 @@ export async function updateDetachment(
   const { status: _s, start_date: _sd, end_date: _ed, parent_detachment_id: _pd, is_main_office: _mo, supervisor_day_off: _off, ...rest } = payload as Record<string, unknown>
   // A batchless save (stored batch was null, see above) leaves the column out: writing null could erase a batch another admin assigned since the read.
   if (!payload.batch_id) delete rest.batch_id
-  // A Yes is cleared only while it is still Yes: a No saved since the read (a sheet import) must survive. No row back = nothing written.
-  let write = supabase.from('detachments').update(rest as never).eq('id', id)
-  for (const k of clearing) write = write.eq(k, true)
-  const { data: written, error: writeError } = clearing.length ? await write.select('id') : await write
-  const stale = clearing.length > 0 && !written?.length ? { message: 'A requirement on this store was changed since — reload and try again.' } : null
-  const error = writeError ?? stale
+  // The row comes back as stored (the uniform trigger may re-spell a label).
+  const { data: written, error } = await supabase
+    .from('detachments').update(rest as never).eq('id', id).select(REQUIREMENT_COLUMNS.join(', '))
   if (error) {
     if (!committed && !linkSaved) return { error: retiredRefMessage(error) ?? error.message }
     // Partial save: name what committed. The lifecycle triple is handed back (done) so the form's hidden baseline moves
@@ -835,6 +832,9 @@ export async function updateDetachment(
     const parts = [linkSaved && 'main/sub link', committed && 'status and dates'].filter(Boolean) as string[]
     return done({ error: `The ${parts.join(' and ')} ${parts.length === 1 && parts[0] === 'main/sub link' ? 'was' : 'were'} saved, but the other changes were not: ${retiredRefMessage(error) ?? error.message}` })
   }
+
+  const row = (written as unknown as Record<string, unknown>[] | null)?.[0]
+  if (row) storedRequirements = toRequirementValues(row)
 
   // The McDo store type goes in right after the post write, before any best-effort step that can return early.
   if (storeType.change) {
@@ -857,7 +857,7 @@ export async function updateDetachment(
       const changes = diffFields(
         currentData as Record<string, unknown>,
         { ...(payload as Record<string, unknown>), ...lifecycleAfter },
-        FIELD_DIFF_KEYS.filter((k) => !unsaid.includes(k)),
+        FIELD_DIFF_KEYS.filter((k) => !untouched.includes(k)),
       )
       if (changes.length > 0) {
         await logAuditEvent({

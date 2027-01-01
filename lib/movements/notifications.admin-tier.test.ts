@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createFakeProfilesDb, sortedCopy, TIER_SORTED } from '@/lib/__tests__/helpers/fake-profiles-db'
 
 // The legacy movement-notification path notifies the admin pool. The pool is the
@@ -12,8 +12,12 @@ vi.mock('@/lib/notifications/dispatch', () => ({ resolveDispatch: vi.fn(async ()
 vi.mock('@/lib/notifications/email', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/notifications/email-log', () => ({ logEmailSend: vi.fn() }))
 vi.mock('@/lib/notifications/supervisor-notify', () => ({ notifySupervisors: vi.fn() }))
+vi.mock('@/lib/notifications/registry', () => ({ getNotificationMeta: vi.fn(async () => ({ enabled: true, channels: ['email'] })) }))
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { sendEmail } from '@/lib/notifications/email'
+import { logEmailSend } from '@/lib/notifications/email-log'
 import { resolveDispatch } from '@/lib/notifications/dispatch'
 import { fireMovementNotification, fireFilerMovementNotification } from './notifications'
 
@@ -115,5 +119,55 @@ describe('fireFilerMovementNotification filer self-notify (legacy path)', () => 
     notificationsFor('u-sup')
     await fireFilerMovementNotification('acknowledged', args)
     expect((db.inserts.notifications as { recipient_id: string }[]).map((r) => r.recipient_id)).toEqual(['u-sup'])
+  })
+})
+
+// Catches movement e-mails stopping: the filer's address is read by the server, and a read that did not answer is not "no address".
+describe('filer e-mail address', () => {
+  // Two different clients: the session one is refused the address column, only the service-role one answers it.
+  function arrange(addressRead: () => Promise<unknown>) {
+    db = createFakeProfilesDb(
+      [{ id: 'u-sup', roles: ['supervisor'], full_name: 'Sup' }, { id: 'u-actor', roles: ['admin'], full_name: 'Actor' }],
+      { guard_movement_reports: [{ submitted_by: 'u-sup', guard_id: 'g-1', detachment_id: null, movement_type: 'leave', reviewer_notes: null }] },
+    )
+    const refused = { in: async () => ({ data: null, error: { code: '42501' }, status: 403 }) }
+    const session = {
+      from: (t: string) => (t === 'profiles' ? { select: (cols: string) => (/\bemail\b/.test(cols) ? refused : db.client.from(t).select(cols)) } : db.client.from(t)),
+    }
+    const admin = { from: (t: string) => (t === 'profiles' ? { select: () => ({ in: addressRead }) } : db.client.from(t)) }
+    vi.mocked(createClient).mockResolvedValueOnce(session as never)
+    vi.mocked(createAdminClient).mockImplementation(() => admin as never)
+  }
+  const flag = () => fireFilerMovementNotification('flagged', { movementId: 'm-1', actorUserId: 'u-actor' })
+
+  beforeEach(() => {
+    vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true')
+    vi.mocked(sendEmail).mockReset().mockResolvedValue(undefined as never)
+    vi.mocked(logEmailSend).mockReset()
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+    vi.mocked(createAdminClient).mockImplementation(() => db.client as never)
+  })
+
+  it('mails the address the service-role client read', async () => {
+    arrange(async () => ({ data: [{ id: 'u-sup', email: 'filer+synthetic@example.invalid' }], error: null, status: 200 }))
+    await flag()
+    expect(vi.mocked(sendEmail).mock.calls.map((c) => c[0].to)).toEqual(['filer+synthetic@example.invalid'])
+    expect(logEmailSend).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an error', async () => ({ data: null, error: { code: '57014' }, status: 500 })],
+    ['no reply', async () => ({ data: null, error: null, status: 0 })],
+    ['a rejected read', async () => { throw new TypeError('fetch failed') }],
+  ] as Array<[string, () => Promise<unknown>]>)('%s is logged as an error, never as no_address', async (_name, read) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    arrange(read)
+    await flag()
+    expect(logged).toHaveBeenCalledWith('[movements/notifications] recipient address read failed', expect.objectContaining({ movementId: 'm-1' }))
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(logEmailSend).not.toHaveBeenCalled()
   })
 })

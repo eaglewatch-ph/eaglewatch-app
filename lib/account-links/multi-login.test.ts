@@ -6,6 +6,7 @@ import {
   countMultiLoginEmployees,
   diffLinkSets,
   suggestLoginToKeep,
+  replacedLoginCheck,
   type EmployeeLinks,
   type ResolvedAccount,
 } from './multi-login'
@@ -126,10 +127,41 @@ describe('suggestLoginToKeep', () => {
     expect(suggestLoginToKeep([inactive, pending], NOW).unusedIds).toEqual([])
   })
 
+  // Failure caught: a login the admin replaced at a link flagged "Remove?", so removing it also removes the way to undo the replacement.
+  it('never flags a replaced login as unused', () => {
+    const replaced = { ...acc('old', false, daysAgo(200)), accountStatus: 'inactive', replaced: true }
+    expect(suggestLoginToKeep([acc('p', true, daysAgo(1)), replaced, acc('stale', false, null)], NOW)).toEqual({ keepId: 'p', unusedIds: ['stale'] })
+  })
+
   // R2-B1: with no active login there is no keeper to recommend (no green Keep on a deactivated login).
   it('recommends no login to keep when none is active', () => {
     const inactive = { ...acc('p', true, daysAgo(3)), accountStatus: 'inactive' }
     const pending = { ...acc('b', false, daysAgo(200)), accountStatus: 'pending' }
     expect(suggestLoginToKeep([inactive, pending], NOW)).toEqual({ keepId: null, unusedIds: [] })
+  })
+})
+
+describe('replacedLoginCheck', () => {
+  const NOW = Date.parse('2026-06-30T00:00:00Z')
+  const logins: ResolvedAccount[] = ([
+    ['new', 'active', new Date(NOW).toISOString()],
+    ['off', 'inactive', null],
+    ['stale', 'active', null],
+  ] as const).map(([id, accountStatus, lastActivity]) => ({ id, accountStatus, lastActivity, lastSeen: null, isPrimary: id === 'new', email: null, fullName: null }))
+  const unused = (markers: Parameters<typeof replacedLoginCheck>[0]) => {
+    const isReplaced = replacedLoginCheck(markers)
+    return suggestLoginToKeep(logins.map((a) => ({ ...a, replaced: isReplaced('e1', a.id, a.accountStatus) })), NOW).unusedIds
+  }
+
+  // Failure caught: one failed marker read flags a login that was turned off on purpose "Remove?" (and lists it as back but still off).
+  it('unreadable markers: a login that is off is left alone, an unused active one is still flagged', () => {
+    expect(unused(null)).toEqual(['stale'])
+  })
+
+  // Failure caught: a marker for one employee or login silencing another's, so a really unused login is never flagged.
+  it('readable markers: only the marked pair is left alone', () => {
+    expect(unused([{ employee_id: 'e1', account_id: 'off' }])).toEqual(['stale'])
+    expect(unused([{ employee_id: 'e2', account_id: 'off' }, { employee_id: 'e1', account_id: 'other' }])).toEqual(['off', 'stale'])
+    expect(unused([])).toEqual(['off', 'stale'])
   })
 })

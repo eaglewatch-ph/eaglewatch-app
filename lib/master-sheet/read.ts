@@ -73,7 +73,7 @@ export async function loadLastChecks(sb: Client): Promise<{ latest: CheckRun | n
   return { latest: (a?.[0] ?? null) as CheckRun | null, lastOk: (b?.[0] ?? null) as CheckRun | null }
 }
 
-/** Open job-spec differences of ONE detachment (the note on its Requirements tab). A viewer without Clients access gets 0 (RLS). */
+/** Open job-spec differences of ONE detachment (the note on its Client requirements tab). A viewer without Clients access gets 0 (RLS). */
 export async function countOpenSpecDifferences(sb: Client, detachmentId: string): Promise<number> {
   const { count, error } = await sb.from('master_sheet_differences').select('id', { count: 'exact', head: true }).eq('detachment_id', detachmentId).eq('kind', 'spec').is('resolved_at', null)
   if (error) throw new Error('Could not count the sheet differences')

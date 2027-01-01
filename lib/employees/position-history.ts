@@ -3,6 +3,7 @@
 import 'server-only'
 import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks, selectInChunksStrict } from '@/lib/supabase/chunked-in'
+import { profileName } from '@/lib/profiles/profile-names'
 import type { PositionHistoryRow } from './supervisor-periods'
 
 export interface PersonHistory {
@@ -30,12 +31,12 @@ export async function loadPersonHistory(employeeId: string): Promise<PersonHisto
   ])
   if (employee.error) throw new Error('Could not load the employee record.')
   const userIds = [...new Set(periods.flatMap((p) => [p.created_by, p.closed_by]).filter((v): v is string => !!v))]
-  const users = await selectInChunksStrict<{ id: string; full_name: string | null; email: string | null }>(userIds, (chunk) =>
-    supabase.from('profiles').select('id, full_name, email').in('id', chunk))
+  const users = await selectInChunksStrict<{ id: string; full_name: string | null; first_name: string | null; last_name: string | null }>(userIds, (chunk) =>
+    supabase.from('profiles').select('id, full_name, first_name, last_name').in('id', chunk))
   return {
     periods,
     joinedOn: employee.data?.start_date ?? null,
     supervisorSince: profiles[0]?.start_date ?? null,
-    userNames: Object.fromEntries(users.map((u) => [u.id, u.full_name || u.email || 'Unknown user'])),
+    userNames: Object.fromEntries(users.map((u) => [u.id, profileName(u) ?? `(account ${u.id.slice(0, 8)})`])),
   }
 }

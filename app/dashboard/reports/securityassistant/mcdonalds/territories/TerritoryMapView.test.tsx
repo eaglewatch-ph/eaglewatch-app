@@ -43,6 +43,13 @@ describe('TerritoryMapView', () => {
     expect(container.querySelector('[data-testid="territory-moved-arrow"]')).toBeNull()
   })
 
+  it('keeps the home square 14 px wide beside a long SA name (a flex item in the 14 px icon box would shrink to a bar)', () => {
+    const home = { key: 'sa-1', name: 'E2E Terr SA With A Very Long Family Name', position: [15.1, 120.6] as [number, number], approximate: true, color: '#c11f1f', faded: false }
+    const { container } = render(<TerritoryMapView model={{ ...model, homes: [home] }} fitKey="all" focusKey={null} />)
+    const square = container.querySelector<HTMLElement>('[data-testid="territory-home"]')
+    expect(square?.style.flexShrink).toBe('0')
+  })
+
   describe('editor (onPinClick)', () => {
     const moved: TerritoryMapModel = { ...model, pins: [{ ...model.pins[0], moved: true, movedFrom: 'Ana Reyes' }] }
 

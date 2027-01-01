@@ -296,7 +296,7 @@ select ok((select count(distinct created_at) = 3 from public.employee_document_e
 set local role service_role;
 select pg_temp.setlic(32, '2026-01-01');
 reset role;
-select lives_ok(format($f$ select pg_temp.run('sr', %L::jsonb) $f$, pg_temp.w(32, '2027-01-01', pg_temp.pl('2026-01-01'))), '4as. runs for the privileged connection');
+select lives_ok(format($f$ select pg_temp.run('sr', %L::jsonb) $f$, pg_temp.w(32, current_date + 400, pg_temp.pl('2026-01-01'))), '4as. runs for the privileged connection');
 set local role service_role;
 select lives_ok(format($f$ select public.doc201_manual_license_write(%L::jsonb) $f$, pg_temp.w(33, '2027-01-01', pg_temp.pl(null))),
   '4at. runs as service_role (SECURITY DEFINER writes the employee row and the event)');

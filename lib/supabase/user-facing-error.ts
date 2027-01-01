@@ -49,6 +49,7 @@ export const REDACTED_CUSTOM_CODES: ReadonlySet<string> = new Set<string>([
   'EWR03', // guard_soundoffs_end_report (20270126110100, R1-B1/B2/B3): a self-filed End whose hours need a report carried no usable one (end_report_missing), or the report written with the End failed (end_report_failed) — submitGuardSoundoffImpl maps both to fixed sentences (isEndReportMissingViolation / isEndReportFailedViolation)
   'TS001', // timesheet_save_days (20270402100200): a save in a checked half month would raise a shift above its order — internal sentinel, raised without text and caught in the same function to take its writes back; the caller gets {status:'refused', why:'over_order'}
   'EWH01', // supervisor tab writes (20270328110100): a refusal raised to undo a partly written save — caught in the same function and returned as its {result} word; it never reaches a client
+  'EWK01', // training_switch_retro_hard (20270414100000): a refusal raised to roll back the seeded settings — caught in the same function, which returns false; it never reaches a client
 ])
 
 // Custom SQLSTATEs with their OWN fixed-text mapper (the exception text is developer-facing): the storage retirement protocol's

@@ -36,8 +36,14 @@ vi.mock('server-only', () => ({}))
 vi.mock('react', async (orig) => ({ ...(await orig<typeof import('react')>()), cache: <T,>(fn: T) => fn }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
+    from: () => reportsChain(),
+  }),
+}))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    auth: { admin: { getUserById } },
     // fetchAllRows pages with .order().range(): serve a 1,000-row cap like PostgREST does.
-    from: (table: string) => table === 'accessibility_reports' ? reportsChain() : ({
+    from: () => ({
       select: () => ({
         eq: () => ({
           order: () => ({
@@ -49,9 +55,6 @@ vi.mock('@/lib/supabase/server', () => ({
       }),
     }),
   }),
-}))
-vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({ auth: { admin: { getUserById } } }),
   hasAdminClient: () => adminOn,
 }))
 vi.mock('@/lib/supabase/chunked-in', () => ({ selectInChunks: async () => [], selectInChunksStrict: async () => [], selectAllInChunks: async () => [] }))

@@ -49,6 +49,9 @@ describe('saveDutyShift — revalidate option', () => {
     expect(m.revalidatePath).toHaveBeenCalledWith('/dashboard/admin/clients/detachments/det-1')
     // The posts page shows the same hours: without this it keeps the old ones after a save.
     expect(m.revalidatePath).toHaveBeenCalledWith('/dashboard/admin/clients/detachments/det-1/posts')
+    // Territories shows the same hours, for both clients: without these, Back keeps the old ones.
+    expect(m.revalidatePath).toHaveBeenCalledWith('/dashboard/reports/securityassistant/mcdonalds/territories')
+    expect(m.revalidatePath).toHaveBeenCalledWith('/dashboard/reports/securityassistant/planet-sports/territories')
   })
 
   it('admin path, { revalidate: true }: same as the default', async () => {

@@ -10,7 +10,7 @@ import { promotionOrderPaths } from '@/lib/promotion-order/paths'
 import { loadOrdersPage } from '@/lib/promotion-order/records'
 import type { OrderState } from '@/lib/promotion-order/types'
 import { createClient } from '@/lib/supabase/server'
-import { buildHref } from '@/lib/ui/build-href'
+import { buildHrefWithParams } from '@/lib/ui/build-href'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { cn } from '@/lib/utils'
 import AllOrders from './_list/AllOrders'
@@ -76,7 +76,7 @@ export default async function PromotionOrderPage({ searchParams }: { searchParam
         id: o.id, number: o.number, orderDate: o.orderDate, state: o.state, sites: o.sites.map((s) => s.name),
         signed: o.signatures.filter((g) => g.signedOn).length, signatures: o.signatures.length,
       }))
-      const pageHref = (n: number) => buildHref(kept, { [`${taxonomy.id}_page`]: String(n) })
+      const pageHref = (n: number) => buildHrefWithParams(promotionOrderPaths.list, kept, { [`${taxonomy.id}_page`]: String(n) })
       return {
         ...base, rows, totalRows: total,
         prevHref: page > 1 ? pageHref(page - 1) : null,

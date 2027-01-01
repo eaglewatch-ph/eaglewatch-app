@@ -209,7 +209,7 @@ export function SignedCopies({ order, mates, files, canEdit }: Props) {
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={promotionOrderPaths.file(order.id, f.fileId)} target="_blank" rel="noopener" aria-label={`Open ${label}`}
-                    className={cn(buttonVariants({ variant: 'outline' }), TAP_MD)}
+                    className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center')}
                   >
                     Open
                   </a>

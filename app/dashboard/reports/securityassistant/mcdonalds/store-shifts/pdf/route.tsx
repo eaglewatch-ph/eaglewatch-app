@@ -7,6 +7,8 @@ import { NextResponse } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { createClient } from '@/lib/supabase/server'
 import { requireSaOrAdmin } from '@/lib/auth'
+import { getAdminAccess } from '@/lib/admin-rbac/access'
+import { passesSectionView } from '@/lib/admin-rbac/require'
 import { loadShiftRollup } from '@/lib/store-shifts/load-shift-rollup'
 import { buildStoresPdfData } from '@/lib/store-shifts/pdf/build'
 import { MCDO_CONFIG } from '@/lib/store-shifts/clients'
@@ -21,6 +23,9 @@ export const runtime = 'nodejs' // @react-pdf/renderer needs fs (fonts/logo)
 
 async function handleGET(req: Request) {
   await requireSaOrAdmin() // same gate as the Stores tab page
+  // ...and the page's section decision, before anything is loaded (as app/api/export/ci-stats does).
+  const admin = await getAdminAccess()
+  if (admin && !passesSectionView(admin, 'reports-sa')) return new NextResponse('Forbidden', { status: 403 })
   const supabase = await createClient()
   const searchParams = new URL(req.url).searchParams
   // ?asof= — the Dashboard's "IDOF authorization as of" date. getAll + the page's normalizer: a repeated key falls back

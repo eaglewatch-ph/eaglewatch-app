@@ -15,6 +15,11 @@ const { loadShiftRollup, requireSaOrAdmin, getRequestTodayPHT, buildBrandMatrix,
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn().mockResolvedValue({ tag: 'client' }) }))
 vi.mock('@/lib/auth', () => ({ requireSaOrAdmin }))
+const { getAdminAccess } = vi.hoisted(() => ({ getAdminAccess: vi.fn() }))
+vi.mock('@/lib/admin-rbac/access', async () => ({
+  ...(await vi.importActual<typeof import('@/lib/admin-rbac/access')>('@/lib/admin-rbac/access')),
+  getAdminAccess,
+}))
 vi.mock('@/lib/store-shifts/load-shift-rollup', () => ({ loadShiftRollup }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT }))
 vi.mock('@/lib/store-shifts/brand-matrix', () => ({ buildBrandMatrix }))
@@ -23,6 +28,12 @@ vi.mock('@/lib/store-shifts/pdf/PsStoresSummaryPdf', () => ({ PsStoresSummaryPdf
 vi.mock('@react-pdf/renderer', () => ({ renderToBuffer }))
 
 const TODAY = '2026-10-06'
+// An admin whose classification may view the SA reports section; override per case.
+const viewer = (over: Record<string, unknown> = {}) => ({
+  isActive: true, userId: 'u1', roles: ['admin'], isAdmin: true, isSuperAdmin: false, isDepartmentManager: false,
+  classifications: ['operations'], managerClassifications: [], restrictions: new Set<string>(), ...over,
+})
+const NO_SECTION = { restrictions: new Set(['operations:reports-sa:read']) }
 // an auth-only store (closed since the as-of date): in the as-of cohort, absent from today's perStore
 const AUTH_ONLY = { id: 'closed-1', name: 'PS Closed Mall', closedOn: '2026-09-20' }
 const ROLL = { refDate: TODAY, perStore: [], auth: { stores: [AUTH_ONLY] } }
@@ -35,6 +46,7 @@ const call = async (qs: string) => {
 beforeEach(() => {
   vi.clearAllMocks()
   requireSaOrAdmin.mockResolvedValue(undefined)
+  getAdminAccess.mockResolvedValue(viewer())
   getRequestTodayPHT.mockReturnValue(TODAY)
   loadShiftRollup.mockResolvedValue(ROLL)
   buildBrandMatrix.mockReturnValue(MATRIX)
@@ -73,5 +85,27 @@ describe('GET planet-sports store-shifts pdf — Brand × Area matrix wiring', (
     // the matrix the cohort produced is the one the PDF data gets
     expect(buildPsStoresPdfData.mock.calls[0][1]).toBe(MATRIX)
     expect(buildPsStoresPdfData.mock.calls[0][0]).toBe(ROLL)
+  })
+})
+
+// The PDF uses the same access check as its page: refused viewers load nothing, everyone the page serves still gets the PDF.
+describe('GET planet-sports store-shifts pdf — section access', () => {
+  it('refuses an admin without the section, before anything is loaded', async () => {
+    getAdminAccess.mockResolvedValue(viewer(NO_SECTION))
+    const res = await call('')
+    expect(res.status).toBe(403)
+    expect(loadShiftRollup).not.toHaveBeenCalled()
+    expect(renderToBuffer).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an admin with the section', {}],
+    ['an admin who also holds the sa role, with no classification', { ...NO_SECTION, roles: ['admin', 'sa'], classifications: [] }],
+    ['a plain SA', { roles: ['sa'], isAdmin: false, classifications: [] }],
+  ])('serves %s', async (_who, over) => {
+    getAdminAccess.mockResolvedValue(viewer(over))
+    const res = await call('')
+    expect(res.status).toBe(200)
+    expect(loadShiftRollup).toHaveBeenCalledTimes(1)
   })
 })

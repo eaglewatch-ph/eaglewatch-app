@@ -460,3 +460,4 @@ full record.
 - 2027-01-01 · #846 · Detachment form refreshes company requirements; Roster Builder says when it could not load (#806, #814) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 914 runs (364 high)
 - 2027-01-01 · #847 · Placement Finder: no saving while a new search is loading (#834) · risk low · rounds 1 · arbiter 0 · merged · Codex 7d: 914 runs (364 high)
 - 2027-01-01 · #695 · Photos and videos: one stored form for their links · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 1) · awaiting-owner-merge · Codex 7d: 921 runs (366 high)
+- 2027-01-01 · #813 · First supervisor list and a role change no longer cancel each other · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 925 runs (367 high)

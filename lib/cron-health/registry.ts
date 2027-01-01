@@ -312,6 +312,13 @@ export const selfieRetention = defineHeartbeatCron({
   schedule: '30 17 * * *',
 })
 
+/** One stored form for photo and video links (Vercel cron, every 10 min 03:00-03:50 PHT; only reports until the owner switches one of its registry rows on). */
+export const convertMediaLinks = defineHeartbeatCron({
+  key: 'convert-media-links',
+  label: 'Photo and video link conversion',
+  schedule: '*/10 19 * * *',
+})
+
 /** Renewal orphan-scan sweep (Vercel cron, daily 01:10 PHT). */
 export const renewalScanSweep = defineHeartbeatCron({
   key: 'renewal-scan-sweep',
@@ -996,6 +1003,7 @@ export const MONITORED_CRONS: MonitoredCron[] = [
   coverageHealthRefresh,
   cleanupOrphanStorage,
   selfieRetention,
+  convertMediaLinks,
   renewalScanSweep,
   shareTokenPurge,
   emailDeliveryPurge,

@@ -12,6 +12,10 @@
       "schedule": "30 17 * * *"
     },
     {
+      "path": "/api/cron/convert-media-links",
+      "schedule": "*/10 19 * * *"
+    },
+    {
       "path": "/api/cron/renewal-scan-sweep",
       "schedule": "10 17 * * *"
     },

@@ -61,6 +61,7 @@ const ROUTES: Record<string, RouteSpec> = {
   'ai-grammar-batch-submit':         { family: 'wrapped', load: () => import('../ai-grammar-batch-submit/route') },
   'ci-ops-digest':                   { family: 'wrapped', load: () => import('../ci-ops-digest/route') },
   'cleanup-orphan-storage':          { family: 'wrapped', load: () => import('../cleanup-orphan-storage/route') },
+  'convert-media-links':             { family: 'wrapped', load: () => import('../convert-media-links/route') },
   'coverage-health-refresh':         { family: 'wrapped', load: () => import('../coverage-health-refresh/route') },
   'cron-health':                     { family: 'direct',  load: () => import('../cron-health/route') },
   'cron-health-digest':              { family: 'wrapped', load: () => import('../cron-health-digest/route') },

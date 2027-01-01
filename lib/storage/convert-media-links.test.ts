@@ -1,0 +1,247 @@
+// The link conversion rewrites rows, so these tests pin WHEN it may write: each case names the production failure it catches.
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+vi.mock('server-only', () => ({}))
+
+import { runMediaLinkJob, RUN_CLAIM_KEY } from './convert-media-links'
+
+const NOW = Date.parse('2027-03-01T19:00:00Z')
+const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString()
+const WRITES = ['media_link_cleanup_snapshot', 'media_link_cleanup_lists_clear', 'media_links_convert_batch', 'media_links_restore_batch']
+const SCOPE = [
+  { ord: 2, table_name: 'guard_soundoffs', column_name: 'photo_url', is_array: false, bucket: 'photos' },
+  { ord: 1, table_name: 'detachments', column_name: 'photo_url', is_array: false, bucket: 'photos' },
+]
+const counts = { app_form: 0, old_form: 0, unreadable: 0, drops_name: 0, no_file: 0, in_ledger: 0 }
+const report = (over: Record<string, unknown> = {}) => ({
+  columns: [{ ord: 1, table: 'detachments', column: 'photo_url', in_scope: true, ...counts, hosts: {} }],
+  totals: counts,
+  out_of_scope_old_form: 0,
+  backup_rows: 0,
+  lists: { before: null, after: null },
+  ...over,
+})
+const page = (over: Record<string, unknown> = {}) => ({
+  converted: 0, restored: 0, skipped_locked: 0, left_unreadable: 0, edited_since: 0, last_id: null, more: false, ...over,
+})
+
+interface World {
+  conversion?: boolean
+  restore?: boolean
+  /** The clean-up's switch row; null = no row. Default: off for an hour. */
+  cleanup?: { enabled: boolean; updated_at: string } | null
+  cleanupError?: boolean
+  report?: unknown
+  /** Answer of each batch call, in call order; the last one repeats. */
+  pages?: Array<Record<string, unknown> | 'error'>
+  /** Milliseconds the clock moves during each batch call, in call order (default 0). */
+  batchMs?: number[]
+  claimHeld?: boolean
+}
+
+function world(w: World = {}) {
+  const clock = { t: NOW }
+  const rpc: Array<{ fn: string; args: Record<string, unknown> }> = []
+  const settings = new Map<string, string>()
+  if (w.claimHeld) settings.set(RUN_CLAIM_KEY, `${new Date().toISOString()} other-run`)
+  let claimWrites = 0
+  let batches = 0
+  const switches: Record<string, unknown> = {
+    'storage.media_link_conversion': { enabled: w.conversion === true },
+    'storage.media_link_restore': { enabled: w.restore === true },
+    'storage.orphan_cleanup': w.cleanup === undefined ? { enabled: false, updated_at: minutesAgo(60) } : w.cleanup,
+  }
+  const sb = {
+    from: (table: string) => {
+      const filters: Record<string, string> = {}
+      let patch: string | null = null
+      const chain = {
+        select: () => {
+          if (patch === null) return chain
+          const hit = settings.get(filters.key) === filters.value
+          if (hit) settings.set(filters.key, patch)
+          return Promise.resolve({ data: hit ? [{ key: filters.key }] : [], error: null })
+        },
+        eq: (col: string, value: string) => { filters[col] = value; return chain },
+        update: (row: { value: string }) => { claimWrites++; patch = row.value; return chain },
+        upsert: async (row: { key: string; value: string }) => {
+          claimWrites++
+          if (!settings.has(row.key)) settings.set(row.key, row.value)
+          return { error: null }
+        },
+        maybeSingle: async () => {
+          if (table === 'app_settings') return { data: { value: settings.get(filters.key) }, error: null }
+          if (filters.key === 'storage.orphan_cleanup' && w.cleanupError) return { data: null, error: { message: 'x' } }
+          return { data: switches[filters.key], error: null }
+        },
+      }
+      return chain
+    },
+    rpc: async (fn: string, args: Record<string, unknown> = {}) => {
+      rpc.push({ fn, args })
+      if (fn === 'media_links_conversion_report') return { data: w.report ?? report(), error: null }
+      if (fn === 'media_link_conversion_scope') return { data: SCOPE, error: null }
+      if (fn === 'media_link_cleanup_snapshot' || fn === 'media_link_cleanup_lists_clear') return { data: 3, error: null }
+      const i = batches++
+      clock.t += w.batchMs?.[i] ?? 0
+      const answer = w.pages?.[Math.min(i, w.pages.length - 1)] ?? page()
+      return answer === 'error' ? { data: null, error: { code: '57014', message: 'x' } } : { data: answer, error: null }
+    },
+  }
+  const sleep = vi.fn(async () => {})
+  return {
+    run: () => runMediaLinkJob(sb, { now: () => clock.t, sleep, runId: 'run-1' }),
+    sleep,
+    writes: () => rpc.filter((c) => WRITES.includes(c.fn)),
+    batches: () => rpc.filter((c) => c.fn.endsWith('_batch')).map((c) => c.args),
+    lists: () => rpc.filter((c) => c.fn === 'media_link_cleanup_snapshot').map((c) => c.args.p_label),
+    names: () => rpc.map((c) => c.fn),
+    claimWrites: () => claimWrites,
+    claim: () => settings.get(RUN_CLAIM_KEY),
+  }
+}
+
+beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}) })
+
+describe('media link job: when nothing may be written', () => {
+  // Failure: a job nobody switched on rewrites rows.
+  it('both switches off: only the report is read, a healthy skip', async () => {
+    const w = world()
+    const out = await w.run()
+    expect(out).toMatchObject({ skipped: true, mode: 'report' })
+    expect(out.degraded).toBeUndefined()
+    expect(w.names()).toEqual(['media_links_conversion_report'])
+    expect(w.claimWrites()).toBe(0)
+  })
+
+  // Failure: a conversion and its way back run against each other.
+  it('both switches on: nothing is done and the run says why', async () => {
+    const w = world({ conversion: true, restore: true })
+    expect(await w.run()).toMatchObject({ skipped: true, degraded: true, reason: expect.stringContaining('both on') })
+    expect(w.writes()).toEqual([])
+    expect(w.claimWrites()).toBe(0)
+  })
+
+  // Failure: files are deleted for good while (or just after) the clean-up could still be running against rows being rewritten.
+  it.each([
+    ['still on', { enabled: true, updated_at: minutesAgo(60) }, 'still on', true],
+    ['switch row gone', null, 'missing', true],
+    ['off for 9 minutes only', { enabled: false, updated_at: minutesAgo(9) }, 'less than 10 minutes', undefined],
+  ])('clean-up %s: neither mode writes anything', async (_name, cleanup, why, degraded) => {
+    for (const mode of [{ conversion: true }, { restore: true }]) {
+      const w = world({ ...mode, cleanup })
+      const out = await w.run()
+      expect(out).toMatchObject({ skipped: true, reason: expect.stringContaining(why) })
+      expect(out.degraded).toBe(degraded)
+      expect(w.writes()).toEqual([])
+      expect(w.claimWrites()).toBe(0)
+    }
+  })
+
+  // Failure: a switch that could not be read is taken for "off".
+  it('a clean-up switch that cannot be read fails the run, nothing written', async () => {
+    const w = world({ conversion: true, cleanupError: true })
+    await expect(w.run()).rejects.toThrow('could not be read')
+    expect(w.writes()).toEqual([])
+  })
+
+  // Failure: the job reports a finished conversion while a column it never touches still holds the old form.
+  it('an old form outside the covered columns: nothing written, and the claim is given back', async () => {
+    const w = world({ conversion: true, report: report({ out_of_scope_old_form: 2 }) })
+    expect(await w.run()).toMatchObject({ skipped: true, degraded: true, reason: expect.stringContaining('does not cover') })
+    expect(w.writes()).toEqual([])
+    expect(w.claim()).toBe('')
+  })
+
+  // Failure: two overlapping runs both take the same file list, and one of them fails every time.
+  it('another run holds the claim: nothing written', async () => {
+    const w = world({ conversion: true, claimHeld: true })
+    expect(await w.run()).toMatchObject({ skipped: true, reason: expect.stringContaining('Another run') })
+    expect(w.writes()).toEqual([])
+  })
+
+  // Failure: a renamed field reads as "not taken" or as "0 converted", so the 'after' list is taken with nothing converted.
+  it('an answer in an unexpected shape fails the run', async () => {
+    const noLists = world({ conversion: true, report: report({ lists: {} }) })
+    await expect(noLists.run()).rejects.toThrow('shape')
+    expect(noLists.writes()).toEqual([])
+    const renamed = world({ conversion: true, pages: [{ done: 500, skipped_locked: 0, last_id: null, more: false }] })
+    await expect(renamed.run()).rejects.toThrow('shape')
+    expect(renamed.lists()).toEqual(['before'])
+  })
+})
+
+describe('media link job: conversion', () => {
+  // Failure: rows are rewritten before the "before" list exists, or the big table runs before the small canaries.
+  it("takes the 'before' list first, then converts in scope order, page by page, with no 'after' list yet", async () => {
+    const w = world({ conversion: true, pages: [page({ converted: 500, last_id: 'id-500', more: true }), page({ converted: 7 }), page({ converted: 1 })] })
+    expect(await w.run()).toMatchObject({ converted: 508, before_list: 3, after_list: null, truncated: false })
+    expect(w.names().indexOf('media_link_cleanup_snapshot')).toBeLessThan(w.names().indexOf('media_links_convert_batch'))
+    expect(w.batches().map((a) => [a.p_table, a.p_after, a.p_limit, a.p_run_id])).toEqual([
+      ['detachments', '00000000-0000-0000-0000-000000000000', 500, 'run-1'],
+      ['detachments', 'id-500', 500, 'run-1'],
+      ['guard_soundoffs', '00000000-0000-0000-0000-000000000000', 500, 'run-1'],
+    ])
+    expect(w.sleep.mock.calls).toEqual([[250], [250]])
+    expect(w.lists()).toEqual(['before'])
+  })
+
+  // Failure: a second 'before' is refused by the database, so every run after the first one fails.
+  it("a pass that converts 0 and skips 0 takes the 'after' list, without retaking 'before'", async () => {
+    const w = world({ conversion: true, report: report({ lists: { before: 9, after: null } }) })
+    expect(await w.run()).toMatchObject({ converted: 0, before_list: null, after_list: 3 })
+    expect(w.lists()).toEqual(['after'])
+  })
+
+  // Failure: the 'after' list (the proof that the job is done) is taken while rows are still unconverted.
+  it("no 'after' list when a row was locked or the time budget ended the pass", async () => {
+    const taken = report({ lists: { before: 9, after: null } })
+    const locked = world({ conversion: true, report: taken, pages: [page({ skipped_locked: 1 }), page()] })
+    expect(await locked.run()).toMatchObject({ skipped_locked: 1, after_list: null })
+    expect(locked.lists()).toEqual([])
+    const slow = world({ conversion: true, report: taken, batchMs: [240_000] })
+    expect(await slow.run()).toMatchObject({ truncated: true, after_list: null })
+    expect(slow.batches()).toHaveLength(1)
+    expect(slow.lists()).toEqual([])
+  })
+
+  // Failure: the job goes on rewriting (or fails on a taken list) after the two lists that are compared were both taken.
+  it("once the 'after' list is taken it only reports", async () => {
+    const w = world({ conversion: true, report: report({ lists: { before: 9, after: 9 } }) })
+    expect(await w.run()).toMatchObject({ skipped: true, reason: expect.stringContaining('finished') })
+    expect(w.writes()).toEqual([])
+  })
+
+  // Failure: a heavy table keeps running into the database's 8 s limit at full batch size.
+  it('halves the batch after each slow one, never below 50', async () => {
+    const more = (n: number) => page({ converted: 1, last_id: `id-${n}`, more: true })
+    const w = world({ conversion: true, pages: [more(1), more(2), more(3), more(4), more(5), page()], batchMs: [2001, 2001, 2001, 2001, 2001] })
+    await w.run()
+    expect(w.batches().map((a) => a.p_limit)).toEqual([500, 250, 125, 62, 50, 50, 50])
+  })
+
+  // Failure: a refused batch is passed over, the run counts as good and later batches keep writing.
+  it('the first failed batch stops the run, which fails and says what was already done', async () => {
+    const w = world({ conversion: true, pages: [page({ converted: 40 }), 'error'] })
+    await expect(w.run()).rejects.toThrow('Stopped at guard_soundoffs.photo_url after 40 row(s) converted')
+    expect(w.batches()).toHaveLength(2)
+    expect(w.lists()).toEqual(['before'])
+    expect(w.claim()).toBe('')
+  })
+})
+
+describe('media link job: the way back', () => {
+  // Failure: the file lists are thrown away while rows are still waiting to be restored.
+  it('clears the lists only after a full pass that restores 0 and skips 0', async () => {
+    const taken = report({ lists: { before: 9, after: 9 } })
+    for (const pages of [[page({ restored: 2 }), page()], [page({ skipped_locked: 1 }), page()]]) {
+      const w = world({ restore: true, report: taken, pages })
+      expect(await w.run()).toMatchObject({ mode: 'restore', lists_cleared: null })
+      expect(w.names()).not.toContain('media_link_cleanup_lists_clear')
+    }
+    const done = world({ restore: true, report: taken, pages: [page({ edited_since: 1 }), page()] })
+    expect(await done.run()).toMatchObject({ mode: 'restore', restored: 0, edited_since: 1, lists_cleared: 3 })
+    expect(done.batches().map((a) => 'p_run_id' in a)).toEqual([false, false])
+    expect(done.lists()).toEqual([])
+  })
+})

@@ -17,6 +17,12 @@ import { StatusChip } from '@/components/ui/status-chip'
 
 function keyOf(s: DriftingStore): string { return `${s.detachmentId}:${s.shift}` }
 
+// Distinct signed records whose hours an "update IDOFs" run changes. Same comparison as matchIdofHours: a row already at the window hours
+// is not rewritten. A Set, as one row can serve both shifts.
+function changedRecordCount(shifts: DriftingStore[]): number {
+  return new Set(shifts.flatMap((s) => s.idofRows.filter((r) => Number(r.currentHours) !== s.windowHours).map((r) => r.id))).size
+}
+
 // Toast shown when an Undo call rejects (network drop / deploy): some shifts may already be restored.
 // The "list has been refreshed" sentence is added only when the probed refresh actually ran.
 const UNDO_CONNECTION_ERROR = 'Undo failed — check your connection and try again. Some shifts may already be restored.'
@@ -61,8 +67,7 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
 
   const selected = stores.filter((s) => checked[keyOf(s)] && (direction === 'idof' || s.canReshapeWindow))
   const done = !!result && !result.error && result.failed === 0
-  // Same comparison as matchIdofHours: a row already at the window hours is not rewritten. A Set, as one row can serve both shifts.
-  const signedCount = new Set(selected.flatMap((s) => s.idofRows.filter((r) => Number(r.currentHours) !== s.windowHours).map((r) => r.id))).size
+  const signedCount = changedRecordCount(selected)
   const mixedCount = stores.filter((s) => !s.canReshapeWindow).length
 
   // Restore the prior duty windows for a window-direction resolve (Undo from the
@@ -124,9 +129,9 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
       if (repaint) void safeRefresh()
     }
   }
-  const confirmAndUndoIdof = (items: UndoIdofItem[]) => {
-    const totalRows = items.reduce((n, i) => n + i.rows.length, 0)
-    toast.warning(`Undo — restore ${totalRows} signed IDOF record${totalRows === 1 ? '' : 's'}?`, {
+  // `count`: the records the run really rewrote. `items` also carries unchanged and shared rows, which the restore skips.
+  const confirmAndUndoIdof = (items: UndoIdofItem[], count: number) => {
+    toast.warning(`Undo — restore ${count} signed IDOF record${count === 1 ? '' : 's'}?`, {
       description: 'This rewrites billing & deviation back and is written to the audit log.',
       duration: Infinity,
       action: { label: 'Restore', onClick: () => { void doUndoIdof(items) } },
@@ -180,8 +185,9 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
           // Signed-record rewrite: refresh immediately (like window), but offer a
           // DELIBERATE, confirm-gated Undo on the toast. Capture each row's
           // pre-resolve hours so the restore can put them back exactly.
-          const undoItems: UndoIdofItem[] = selected
-            .filter((s) => !failedSet.has(keyOf(s)))
+          const written = selected.filter((s) => !failedSet.has(keyOf(s)))
+          const writtenCount = changedRecordCount(written)
+          const undoItems: UndoIdofItem[] = written
             .map((s) => ({
               detachmentId: s.detachmentId, shift: s.shift,
               rows: s.idofRows.map((r) => ({ idofId: r.id, priorHours: r.currentHours })),
@@ -190,7 +196,7 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
             `Updated IDOF records for ${updated} shift${updated === 1 ? '' : 's'}`,
             undoItems.length > 0
               // 12s (vs window's 10s) — a touch longer to read + act on the two-step undo.
-              ? { duration: 12000, action: { label: 'Undo…', onClick: () => { confirmAndUndoIdof(undoItems) } } }
+              ? { duration: 12000, action: { label: 'Undo…', onClick: () => { confirmAndUndoIdof(undoItems, writtenCount) } } }
               : undefined,
           )
         }

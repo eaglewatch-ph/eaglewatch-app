@@ -472,3 +472,4 @@ full record.
 - 2027-01-01 · #857 · Leave form help names the proof that is enough; Territories "No group" counts every listed store (#843, #837) · risk low · rounds 1 · arbiter 0 · merged · Codex 7d: 935 runs (371 high)
 - 2027-01-01 · #695 · Photos and videos: one stored form for their links · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 1) · merged · Codex 7d: 937 runs (371 high)
 - 2027-01-01 · #819 · Names show when only first and last name are saved; placement says when the sites did not load (#794, #801) · risk medium · rounds 5 · arbiter 0 · merged · Codex 7d: 937 runs (371 high)
+- 2027-01-01 · #839 · Weekly check that the checker login can do no more than it should (#812) · risk high · rounds 3 · arbiter 3 · merged — prod smoke pending · Codex 7d: 938 runs (371 high)

@@ -15,6 +15,12 @@ const actions = vi.hoisted(() => ({ openStore: vi.fn(), openDay: vi.fn(), loadOn
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions', () => ({
   openStore: actions.openStore, openDay: actions.openDay, loadOneDay: actions.loadOneDay,
 }))
+// The write actions and the picker are not under test here; their server modules must not load.
+vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions', () => ({
+  saveDays: vi.fn(), undoBatch: vi.fn(), setEmptyPosts: vi.fn(), setNoOrder: vi.fn(), addGuard: vi.fn(), ask: vi.fn(), answer: vi.fn(),
+  takeBack: vi.fn(),
+}))
+vi.mock('@/components/pickers/EmployeePicker', () => ({ default: () => null }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => '/' }))
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 vi.mock('@/lib/dtr-actions', () => ({ confirmDtrEntry: vi.fn(), unconfirmDtrEntry: vi.fn(), deleteDtrEntry: vi.fn() }))

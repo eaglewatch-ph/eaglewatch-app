@@ -17,6 +17,7 @@ import { actionFailureText } from '@/lib/ui/failure-text'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import DayPanel from './DayPanel'
+import type { Paint } from './press'
 import StoreGrid from './StoreGrid'
 import StorePhone from './StorePhone'
 import ToSettle from './ToSettle'
@@ -25,6 +26,8 @@ export type StoreListProps = {
   half: string
   openId: string | null
   onOpen: (id: string | null) => void
+  /** By store id, the guards whose own line waits for somebody else. */
+  ownLines?: Record<string, string[]>
 }
 
 const TONES: Record<StoreSummary['status'], StatusTone> = {
@@ -64,7 +67,7 @@ function facts({ counts, counted, ordered }: StoreSummary): string {
 type Picked = { guardId: string; date: string; anchor: HTMLElement }
 
 /** An opened store: the grid (the phone's list on a phone), what is still open, and the opened day. */
-function StoreDays({ id, half, name }: { id: string; half: string; name: string }) {
+function StoreDays({ id, half, name, ownLines }: { id: string; half: string; name: string; ownLines?: string[] }) {
   const [view, setView] = useState<StoreView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -93,12 +96,26 @@ function StoreDays({ id, half, name }: { id: string; half: string; name: string 
     setAttempt((n) => n + 1)
   }, [])
 
+  /** From the action's own answer; with no store in it, read again. */
+  const paint: Paint = (store) => (store ? setView(store) : retry())
+
   if (error) return <LoadFailedAlert what="this store" error={error} onRetry={retry} />
   if (!view) return <p role="status" className="text-sm text-muted-foreground">Loading the guards…</p>
   const noGuard = !view.lines.length && <p className="text-sm text-muted-foreground">No guard on this store in this half month.</p>
   // A covering SA has no shifts to show. Anybody else still sees the order and what is open.
   if (noGuard && view.level === 'cover') return noGuard
   const onOpen = (guardId: string, date: string, anchor: HTMLElement) => setPicked({ guardId, date, anchor })
+  // The days still to settle, in To settle's order; Next goes round them.
+  const open = view.level === 'cover' ? [] : view.items.flatMap((i) => (i.guardId && i.date ? [{ guardId: i.guardId, date: i.date }] : []))
+  const at = open.findIndex((i) => i.guardId === picked?.guardId && i.date === picked.date)
+  const next = picked ? open[(at + 1) % (open.length || 1)] : undefined
+  const onNext = next && (next.guardId !== picked?.guardId || next.date !== picked.date)
+    ? () => {
+        const label = `${view.names[next.guardId] ?? 'Name not on file'}, ${formatShortDatePHT(next.date)}:`
+        const cell = [...document.querySelectorAll<HTMLElement>('button[aria-label]')].find((b) => b.getAttribute('aria-label')!.startsWith(label))
+        setPicked({ ...next, anchor: cell ?? picked!.anchor })
+      }
+    : undefined
   return (
     <div className="space-y-3">
       {view.level === 'cover' && view.period?.status === 'checked' && view.period.at && (
@@ -106,7 +123,7 @@ function StoreDays({ id, half, name }: { id: string; half: string; name: string 
       )}
       {noGuard}
       {phone ? <StorePhone view={view} onOpen={onOpen} /> : <StoreGrid view={view} storeName={name} onOpen={onOpen} />}
-      {view.level !== 'cover' && <ToSettle view={view} />}
+      {view.level !== 'cover' && <ToSettle view={view} onStore={paint} ownLines={ownLines} />}
       {picked && (
         <DayPanel
           key={`${picked.guardId}:${picked.date}`}
@@ -115,13 +132,15 @@ function StoreDays({ id, half, name }: { id: string; half: string; name: string 
           {...picked}
           phone={phone}
           onClose={() => setPicked(null)}
+          onStore={paint}
+          onNext={onNext}
         />
       )}
     </div>
   )
 }
 
-function StoreRowCard({ store, half, openId, onOpen }: StoreListProps & { store: ListStore }) {
+function StoreRowCard({ store, half, openId, onOpen, ownLines }: StoreListProps & { store: ListStore }) {
   const { summary } = store
   const open = openId === store.id
   const work = needsWork(store)
@@ -151,7 +170,7 @@ function StoreRowCard({ store, half, openId, onOpen }: StoreListProps & { store:
       {summary?.checkedAt && (
         <p className="text-xs text-muted-foreground">Checked <PhtDate instant={summary.checkedAt} month="short" /></p>
       )}
-      {open && <StoreDays key={`${half}:${store.id}`} id={store.id} half={half} name={store.name} />}
+      {open && <StoreDays key={`${half}:${store.id}`} id={store.id} half={half} name={store.name} ownLines={ownLines?.[store.id]} />}
     </li>
   )
 }

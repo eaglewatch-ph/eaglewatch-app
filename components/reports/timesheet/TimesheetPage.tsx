@@ -38,7 +38,7 @@ export type TimesheetPageProps = {
   waiting: WaitingItem[]
 }
 
-function WaitingList({ items }: { items: WaitingItem[] }) {
+function WaitingList({ items, onOpen }: { items: WaitingItem[]; onOpen: (storeId: string) => void }) {
   return (
     <Panel title={`Waiting for an answer (${items.length})`}>
       <ul className="divide-y">
@@ -54,6 +54,9 @@ function WaitingList({ items }: { items: WaitingItem[] }) {
             <p className="text-muted-foreground">
               {!item.what ? 'Waiting for an answer' : item.what === 'own_line' ? "An SA's own hours" : WAITING_WHAT[item.what]}. {WAITING_WHO[item.by]}
             </p>
+            <Button type="button" variant="outline" className={TAP_MD} onClick={() => onOpen(item.storeId)}>
+              {item.what === 'own_line' ? 'Review this line' : 'Open the store'}
+            </Button>
           </li>
         ))}
       </ul>
@@ -82,7 +85,12 @@ export default function TimesheetPage({
 
   const stores = groups.flatMap((g) => g.stores)
   const matching = stores.filter((s) => matchesAll(s, filters))
-  const list = { half, openId: filters.store, onOpen: (store: string | null) => show({ store }) }
+  const ownLines: Record<string, string[]> = {}
+  for (const item of waiting) {
+    // An own line's key is `own|store|guard` (lib/timesheet/list.ts).
+    if (item.what === 'own_line') (ownLines[item.storeId] ??= []).push(item.key.split('|')[2])
+  }
+  const list = { half, openId: filters.store, onOpen: (store: string | null) => show({ store }), ownLines }
   const day = filters.day && halfDates(half).includes(filters.day) ? filters.day : defaultDay
   const year = half.slice(0, 4) === currentHalf.slice(0, 4) ? '' : `, ${half.slice(0, 4)}`
 
@@ -140,7 +148,7 @@ export default function TimesheetPage({
             onShow={show}
             onGo={go}
           />
-          {waiting.length > 0 && <WaitingList items={waiting} />}
+          {waiting.length > 0 && <WaitingList items={waiting} onOpen={(store) => show({ store, view: 'store' })} />}
           {!matching.length ? (
             stores.length ? (
               <EmptyState

@@ -1,0 +1,35 @@
+// Waiting for you: only somebody the server says may answer gets answer buttons.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import type { FullView, ViewRequest } from '@/lib/timesheet/view'
+import WaitingForYou from '../WaitingForYou'
+
+vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions', () => ({ openStore: vi.fn() }))
+vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions', () => ({
+  answer: vi.fn(), saveDays: vi.fn(), takeBack: vi.fn(),
+}))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
+
+const request: ViewRequest = {
+  id: 'q1', kind: 'over_order', date: '2026-12-01', shift: 'DS', guardId: null, status: 'open', reason: null, note: null,
+  askedAt: '2026-12-01T20:00:00+08:00', by: 'office', mayAnswer: false, takeBack: false,
+}
+const view = (q: ViewRequest) =>
+  ({
+    id: 's1', halfStart: '2026-12-01', level: 'head_sa', canWrite: true, dates: ['2026-12-01'], lines: [], names: {}, shifts: [],
+    period: null, usualShift: {}, print: 'print-0001', requests: [q],
+  }) as unknown as FullView
+
+afterEach(cleanup)
+
+describe('an item the viewer may not answer', () => {
+  it('has no answer button and names who can', () => {
+    const { rerender } = render(<WaitingForYou view={view(request)} onStore={vi.fn()} />)
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByText(/Head office answers/)).toBeInTheDocument()
+
+    rerender(<WaitingForYou view={view({ ...request, mayAnswer: true })} onStore={vi.fn()} />)
+    expect(screen.getByRole('button', { name: /^Approve/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Not sure yet, hold' })).toBeInTheDocument()
+  })
+})

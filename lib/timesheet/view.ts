@@ -39,6 +39,8 @@ export type ViewRequest = {
   takeBack: boolean
   /** Two stores only. `id` and `store` are null where the viewer may not be told which: then only that there is one. */
   other?: { id: string | null; store: string | null; hours: number | null }
+  /** Two stores only: this store asked, so 'here' means this store. */
+  asked?: boolean
   /** Two stores only: no worked claim is left at another store, so the question can be closed ('gone'). */
   claimGone?: boolean
 }
@@ -163,7 +165,7 @@ function differences(read: StoreRead, onLines: Set<string>): Difference[] {
 }
 
 /** The other side of a two-store question, as far as the read let the viewer see it. */
-function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<ViewRequest, 'other' | 'claimGone'> {
+function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<ViewRequest, 'other' | 'asked' | 'claimGone'> {
   const { facts } = read
   const asked = q.detachment_id === read.detachment_id
   const otherId = asked ? q.other_detachment_id : q.detachment_id
@@ -178,6 +180,7 @@ function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<View
   const claimedHere = own ? own.kind === 'worked' : facts.records.find(here)?.status === 'present'
   return {
     other: { id, store, hours: hours == null ? null : Number(hours) },
+    asked,
     claimGone: asked
       ? !claims.length
       : !!q.detachment_id && !claimedHere && !claims.some((e) => e.detachment_id !== q.detachment_id),

@@ -1,12 +1,13 @@
 'use client'
 
-// One opened day, read only: what it says, the record beside the clock and the order, who set it, and the sound-off. A sheet from the
+// One opened day: what it says, the buttons that settle it, the record beside the clock and the order, who set it, and the sound-off. A sheet from the
 // bottom on a phone, a box beside the cell on a laptop. The sound-off card is a window of its own, so the panel steps aside for it.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { openDay } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions'
+import { openDay, openStore } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { PhtTime } from '@/components/datetime/PhtTime'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import SoundoffCellCard from '@/components/reports/dmc/SoundoffCellCard'
 import { Button } from '@/components/ui/button'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
@@ -15,11 +16,14 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { formatShortDatePHT } from '@/lib/datetime/pht'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { KNOWN_BY_LABELS, REASON_LABELS } from '@/lib/timesheet/config'
+import { halfOf } from '@/lib/timesheet/half-month'
 import type { How } from '@/lib/timesheet/types'
-import type { DayDetail, DayHistory, DayReply, RecordTime, StoreView } from '@/lib/timesheet/view'
+import type { DayDetail, DayHistory, DayReply, FullView, OneDayStore, RecordTime, StoreView } from '@/lib/timesheet/view'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import DayActions from './DayActions'
 import { dayLook, valueWords } from './DayCell'
+import type { Paint } from './press'
 import { requestWords, SHIFT_WORDS } from './ToSettle'
 
 const PATH = '/dashboard/reports/securityassistant/mcdonalds/daily-time-record'
@@ -117,7 +121,12 @@ function History({ rows }: { rows: DayHistory[] }) {
 }
 
 export type DayPanelProps = {
-  view: Pick<StoreView, 'id' | 'names'>
+  /** The opened store, or One day's slice of it: then the store is read here, for its buttons. */
+  view: StoreView | OneDayStore
+  /** A press on this day changed the store. */
+  onStore: Paint
+  /** Goes to the next day to settle; absent where there is none. */
+  onNext?: () => void
   storeName: string
   guardId: string
   date: string
@@ -127,13 +136,35 @@ export type DayPanelProps = {
   onClose: () => void
 }
 
-export default function DayPanel({ view, storeName, guardId, date, anchor, phone, onClose }: DayPanelProps) {
+export default function DayPanel({ view, storeName, guardId, date, anchor, phone, onClose, onStore, onNext }: DayPanelProps) {
   const [reply, setReply] = useState<DayReply | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [card, setCard] = useState(false)
   const cardOpen = useRef(false)
   const anchorRef = useRef(anchor)
+  const [read, setRead] = useState<FullView | null>(null)
+  const [said, setSaid] = useState<string | null>(null)
+  const tookBack = useRef(false)
+  const [typed, setTyped] = useState(false)
+  const [leaving, setLeaving] = useState<(() => void) | null>(null)
+  const full = 'canWrite' in view ? (view.level === 'cover' ? null : view) : read
+  const needsStore = !('canWrite' in view) && view.level !== 'cover'
+
+  useEffect(() => {
+    if (!needsStore) return
+    let dropped = false
+    void (async () => {
+      try {
+        const result = await openStore(view.id, halfOf(date))
+        if (!dropped && 'data' in result && result.data.level !== 'cover') setRead(result.data)
+      } catch {
+        // signed-out-ok: no button is offered without the store; the day's own read says what is wrong
+        addBreadcrumbLazy('action.rejected', 'timesheet:open-store')
+      }
+    })()
+    return () => { dropped = true }
+  }, [needsStore, view.id, date, attempt])
 
   useEffect(() => {
     anchorRef.current = anchor
@@ -147,7 +178,13 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
         const result = await openDay(view.id, guardId, date)
         if (dropped) return
         if ('error' in result) setError(result.error)
-        else setReply(result.data)
+        else {
+          setReply(result.data)
+          const back = result.data.day
+          // After Take it back: say which value came back.
+          if (tookBack.current && back.version != null) setSaid(`Back to ${dayLook(back).words.replace(/\.$/, '')}, as you saved before.`)
+          tookBack.current = false
+        }
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'timesheet:open-day')
         // signed-out-ok: nothing is read again here; the signed-out note replaces the retry wording
@@ -162,6 +199,21 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
     setReply(null)
     setAttempt((n) => n + 1)
   }, [])
+
+  const painted: Paint = (store) => {
+    if (store && store.level !== 'cover') setRead(store)
+    onStore(store)
+    // The day is read again; what is on screen stays until it arrives.
+    setAttempt((n) => n + 1)
+  }
+  const done = (words: string, back?: boolean) => {
+    tookBack.current = !!back
+    setSaid(words)
+    setTyped(false)
+  }
+  /** Closing with something typed and not saved asks first. */
+  const leave = (go: () => void) => (typed ? setLeaving(() => go) : go())
+  const close = () => leave(onClose)
 
   const day = reply?.day
   const name = view.names[guardId] ?? 'Name not on file'
@@ -189,6 +241,22 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
           )}
           {reply.unclear && <p>The app is not sure this guard is here.</p>}
           {reply.requests.map((q) => <p key={q.id}>{requestWords(q)}</p>)}
+          {said && <p role="status" className="font-semibold">{said}</p>}
+          {full && (
+            <DayActions
+              key={`${reply.day.value}|${reply.day.version}`}
+              view={full}
+              guardId={guardId}
+              date={date}
+              reply={reply}
+              onStore={painted}
+              onDone={done}
+              onTyped={setTyped}
+            />
+          )}
+          {onNext && (
+            <Button type="button" variant="outline" className={TAP_ALWAYS} onClick={() => leave(onNext)}>Next day to settle</Button>
+          )}
           <Facts detail={reply.detail} />
           {ids && (ids.start || ids.end || ids.dayOff) ? (
             <Button type="button" variant="outline" className={TAP_ALWAYS} onClick={() => setCard(true)}>
@@ -208,7 +276,7 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
   return (
     <>
       {phone ? (
-        <Sheet open={!card} onOpenChange={(open) => { if (!open) onClose() }}>
+        <Sheet open={!card} onOpenChange={(open) => { if (!open) close() }}>
           <SheetContent side="bottom" className="max-h-[85dvh] gap-0 overflow-y-auto" onCloseAutoFocus={returnFocus}>
             <SheetHeader className="pr-14">
               <SheetTitle className="break-words">{name}</SheetTitle>
@@ -218,7 +286,7 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
           </SheetContent>
         </Sheet>
       ) : (
-        <Popover open={!card} onOpenChange={(open) => { if (!open) onClose() }}>
+        <Popover open={!card} onOpenChange={(open) => { if (!open) close() }}>
           <PopoverAnchor virtualRef={anchorRef} />
           <PopoverContent
             side="right"
@@ -233,12 +301,26 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
                 <h3 className="break-words text-base font-semibold">{name}</h3>
                 <p className="break-words text-sm text-muted-foreground">{where}</p>
               </div>
-              <Button type="button" variant="outline" className={TAP_ALWAYS} onClick={onClose}>Close</Button>
+              <Button type="button" variant="outline" className={TAP_ALWAYS} onClick={close}>Close</Button>
             </div>
             {body}
           </PopoverContent>
         </Popover>
       )}
+      <ConfirmActionDialog
+        open={!!leaving}
+        onOpenChange={(open) => { if (!open) setLeaving(null) }}
+        title="Leave without saving?"
+        description="What you typed on this day is not saved."
+        confirmLabel="Leave"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          const go = leaving
+          setLeaving(null)
+          setTyped(false)
+          go?.()
+        }}
+      />
       {card && ids && (
         <SoundoffCellCard
           target={{

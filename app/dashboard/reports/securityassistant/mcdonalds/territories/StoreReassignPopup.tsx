@@ -43,6 +43,8 @@ export interface StoreReassignPopupProps {
   onClose: () => void
   /** The viewer may open the employee-create form, so the "not in the app yet" hint links to it. */
   canCreateEmployee?: boolean
+  /** The closest other stores and who covers each in the view shown. */
+  nearest?: readonly { id: string; name: string; km: number; saText: string }[]
 }
 
 const BTN = cn(TAP_ALWAYS, 'rounded border px-3 text-sm')
@@ -61,6 +63,7 @@ export default function StoreReassignPopup({
   onRevert,
   onClose,
   canCreateEmployee = false,
+  nearest = [],
 }: StoreReassignPopupProps) {
   const [employeeId, setEmployeeId] = useState('')
   const [labelMode, setLabelMode] = useState(false)
@@ -238,6 +241,18 @@ export default function StoreReassignPopup({
           </div>
         </form>
       )}
+      {nearest.length > 0 ? (
+        <div className="mt-2" data-testid="popup-nearest">
+          <h4 className="text-xs font-semibold">Nearest stores</h4>
+          <ul className="text-xs text-muted-foreground">
+            {nearest.map((n) => (
+              <li key={n.id}>
+                {n.name} · {n.km.toFixed(1)} km · {n.saText}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {error ? (
         <p role="alert" className="mt-2 text-sm text-red-700" data-testid="popup-error">
           {error}

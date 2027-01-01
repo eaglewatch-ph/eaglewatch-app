@@ -22,7 +22,7 @@ import { facetFilterToParam } from '@/lib/sa-territories/region'
 import type { PickableSa } from '@/lib/sa-territories/load-proposals'
 import { overlayProposal, statsDelta, type ProposalRow } from '@/lib/sa-territories/proposals'
 import { computeTerritoryStats } from '@/lib/sa-territories/stats'
-import { filterListStores, groupBySa, joinStores, NOT_IN_TERRITORIES_KEY, sortGroups, type SaGroup, type SaGroupSort, type TerritoryListStore } from '@/lib/sa-territories/store-list'
+import { filterListStores, groupBySa, joinStores, nearestStores, NOT_IN_TERRITORIES_KEY, sortGroups, type SaGroup, type SaGroupSort, type TerritoryListStore } from '@/lib/sa-territories/store-list'
 import { suggestBalance, type BalanceSuggestion } from '@/lib/sa-territories/suggest'
 import type { ClassifiedStore, ProposalSummary, StoreAssignee, TerritoryPageData, TerritoryRollup, TerritorySa } from '@/lib/sa-territories/types'
 import { buildTerritoryMapModel, NEEDS_REVIEW_KEY, UNASSIGNED_KEY } from '@/lib/sa-territories/view'
@@ -471,6 +471,20 @@ export default function TerritoryClient({
         }}
         onClose={() => closePopup(true)}
         canCreateEmployee={canCreateEmployee}
+        // From every store of the view shown, whatever the filters hide.
+        nearest={nearestStores(popupId, listAll).map((n) => ({
+          id: n.id,
+          name: n.name,
+          km: n.km,
+          saText:
+            n.assignee.kind === 'sa'
+              ? (saNames.get(n.assignee.employeeId) ?? 'Unknown SA')
+              : n.assignee.kind === 'label'
+                ? `${n.assignee.label} (not in the app yet)`
+                : n.assignee.kind === 'needs_review'
+                  ? 'Needs review'
+                  : 'No SA',
+        }))}
       />
     ) : null
 

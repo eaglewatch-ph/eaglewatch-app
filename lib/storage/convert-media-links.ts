@@ -33,12 +33,11 @@ export const BATCH_PAUSE_MS = 250
 export const RUN_BUDGET_MS = 240_000
 export const CLEANUP_OFF_MIN_MS = 10 * 60_000
 export const RUN_CLAIM_KEY = 'storage.media_link_conversion.claim'
-/** The answer of the latest run (counts only), so it can be read after the run: the route's own answer goes to the scheduler alone. */
+/** The latest run's answer (counts only), or for a run that threw a short failed note with the message it threw (table and column names,
+ *  counts, database codes), so it can be read after the run: the route's own answer goes to the scheduler alone. */
 export const LAST_RUN_KEY = 'storage.media_link_conversion.last_run'
 /** Longer than the route's maxDuration (a live run is never taken over), shorter than the 10-minute schedule. */
 const RUN_CLAIM_TTL_MS = 6 * 60_000
-/** p_after of the first page: below every generated id. */
-const FIRST_PAGE = '00000000-0000-0000-0000-000000000000'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Decisions (pure)
@@ -221,7 +220,7 @@ async function runPass(ctx: RunContext, mode: WriteMode, pairs: Pair[]) {
   let calls = 0
   const end = (complete: boolean, refusal: Refusal | null = null) => ({ ...total, complete, refusal })
   for (const { table, column } of pairs) {
-    let after = FIRST_PAGE
+    let after: string | null = null // from the start
     for (;;) {
       if (ctx.now() - ctx.startedAt >= RUN_BUDGET_MS) return end(false)
       if (calls++ > 0) await ctx.sleep(BATCH_PAUSE_MS)
@@ -319,17 +318,28 @@ interface RunOptions {
 
 /** The cron's whole run: returns its payload, throws on a failure. */
 export async function runMediaLinkJob(sb: AdminClient, opts: RunOptions = {}): Promise<Record<string, unknown>> {
-  const result = await decideAndRun(sb, opts)
-  // The work is done by now: a failed note must not turn the run into a failure.
+  let result: Record<string, unknown>
+  try {
+    result = await decideAndRun(sb, opts)
+  } catch (e) {
+    // Batches of this run may have committed, so an earlier run's note must not stay as the latest.
+    await saveLastRun(sb, { failed: true, reason: e instanceof Error ? e.message : 'unknown error' })
+    throw e
+  }
+  await saveLastRun(sb, result)
+  return result
+}
+
+/** Never throws: a note that cannot be saved must not turn a finished run into a failure, or hide why a run stopped. */
+async function saveLastRun(sb: AdminClient, note: Record<string, unknown>): Promise<void> {
   try {
     const at = new Date().toISOString()
     const { error } = await sb.from('app_settings')
-      .upsert({ key: LAST_RUN_KEY, value: JSON.stringify({ at, ...result }), updated_at: at }, { onConflict: 'key' })
+      .upsert({ key: LAST_RUN_KEY, value: JSON.stringify({ at, ...note }), updated_at: at }, { onConflict: 'key' })
     if (error) console.error('[media-links] the run result was not saved', { code: error.code ?? 'unknown', error })
   } catch (e) {
     console.error('[media-links] the run result was not saved', { error: e })
   }
-  return result
 }
 
 async function decideAndRun(sb: AdminClient, opts: RunOptions): Promise<Record<string, unknown>> {

@@ -1,11 +1,12 @@
 -- One stored form for photo and video links: one batch of the conversion of saved links.
 --
 -- media_links_convert_batch(table, column, after, limit, run) takes the next records (by id, after `after`) of a column in scope that hold
--- a link not in the app form /media/<bucket>/<key>, and rewrites the ones it can read.
+-- a link it can read that is not yet in the app form /media/<bucket>/<key>, and rewrites it.
 --   * A value starting /media/ is never rewritten, so it is skipped without a function call (the report counts an unreadable one).
 --   * The page is chosen without a lock, then locked FOR NO KEY UPDATE SKIP LOCKED and read again: a record somebody is saving is counted
 --     (skipped_locked), left out and found again on a later pass. No save waits behind the queue for a lock it had not taken first.
---   * A value that has no app form stays as it is and is counted (left_unreadable, per value); the readable values of its list are done.
+--   * A value that has no app form stays as it is. On its own it does not get its record chosen, so it takes no place in a page (the
+--     report counts it); left_unreadable counts, per value, only the ones beside a converted value.
 --   * Each stored value is checked against the one it replaces: same bucket and key, same list length and order, and every file name the
 --     old value could be read as is still one of the new value's names. Any failure raises, which rolls the whole batch back.
 --   * The old and new value are written to media_link_conversions in the same transaction.
@@ -49,7 +50,7 @@ BEGIN
        SELECT t.id FROM public.%I AS t
         WHERE ($1 IS NULL OR t.id > $1)
           AND EXISTS (SELECT 1 FROM unnest(%s) AS u(v)
-                       WHERE u.v <> %L AND NOT starts_with(u.v, %L) AND public.media_link_canonical(u.v, $3) IS DISTINCT FROM u.v)
+                       WHERE u.v <> %L AND NOT starts_with(u.v, %L) AND public.media_link_canonical(u.v, $3) <> u.v)
         ORDER BY t.id LIMIT $2) AS s',
     p_table, format(CASE WHEN v_array THEN 't.%I' ELSE 'ARRAY[t.%I]' END, p_column), '', '/media/')
     INTO v_ids USING p_after, p_limit, v_bucket;

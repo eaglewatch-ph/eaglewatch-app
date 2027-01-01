@@ -196,9 +196,9 @@ describe('media link job: conversion', () => {
     expect(await w.run()).toMatchObject({ converted: 508, before_list: 3, after_list: null, truncated: false })
     expect(w.names().indexOf('media_link_cleanup_snapshot')).toBeLessThan(w.names().indexOf('media_links_convert_batch'))
     expect(w.batches().map((a) => [a.p_table, a.p_after, a.p_limit, a.p_run_id])).toEqual([
-      ['detachments', '00000000-0000-0000-0000-000000000000', 500, 'run-1'],
+      ['detachments', null, 500, 'run-1'],
       ['detachments', 'id-500', 500, 'run-1'],
-      ['guard_soundoffs', '00000000-0000-0000-0000-000000000000', 500, 'run-1'],
+      ['guard_soundoffs', null, 500, 'run-1'],
     ])
     expect(w.sleep.mock.calls).toEqual([[250], [250]])
     expect(w.lists()).toEqual(['before'])
@@ -245,6 +245,16 @@ describe('media link job: conversion', () => {
     expect(w.batches()).toHaveLength(2)
     expect(w.lists()).toEqual(['before'])
     expect(w.claim()).toBe('')
+  })
+
+  // Failure: after a stopped run the saved note still shows an earlier run's counts, or a failed note hides why the run stopped.
+  it('a stopped run leaves a failed note and still fails with its own error', async () => {
+    const stopped = 'Stopped at guard_soundoffs.photo_url after 40 row(s) converted in this run: media_links_convert_batch failed (database code 57014).'
+    const w = world({ conversion: true, pages: [page({ converted: 40 }), 'error'] })
+    await expect(w.run()).rejects.toThrow(stopped)
+    expect(w.lastRun()).toEqual({ at: expect.any(String), failed: true, reason: stopped })
+    const unsaved = world({ conversion: true, lastRunError: true, pages: [page({ converted: 40 }), 'error'] })
+    await expect(unsaved.run()).rejects.toThrow(stopped)
   })
 })
 

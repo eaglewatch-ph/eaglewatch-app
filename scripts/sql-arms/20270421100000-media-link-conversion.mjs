@@ -215,16 +215,17 @@ const MIXED = [pub('mix/a.jpg'), 'https://example.test/x.jpg', null, '', `${HOST
 const MIXED_NEW = [app('mix/a.jpg'), 'https://example.test/x.jpg', null, '', app('mix/b.jpg'), 'data:image/png;base64,AAAA']
 const batch = (t, c, after = 'NULL', limit = 500) => `public.media_links_convert_batch('${t}', '${c}', ${after}, ${limit}, '${id(7)}')`
 const mixed = `
-${asSent(`INSERT INTO public.guard_uirs (id, photo_urls) VALUES ('${id(1)}', ${arr(MIXED)}), ('${id(2)}', ${arr([pub('mix/c.jpg')])}), ('${id(3)}', ${arr([pub('mix/d.jpg')])});`)}
+${asSent(`INSERT INTO public.guard_uirs (id, photo_urls) VALUES ('${id(1)}', ${arr(['https://example.test/y.jpg'])}), ('${id(2)}', ${arr(['data:image/png;base64,BBBB'])}),
+('${id(3)}', ${arr(MIXED)}), ('${id(4)}', ${arr([pub('mix/c.jpg')])}), ('${id(5)}', ${arr([pub('mix/d.jpg')])});`)}
 ${asService}
 INSERT INTO public.seen SELECT 'p1', ${batch('guard_uirs', 'photo_urls', 'NULL', 2)};
-INSERT INTO public.seen SELECT 'p2', ${batch('guard_uirs', 'photo_urls', `'${id(2)}'`, 2)};
+INSERT INTO public.seen SELECT 'p2', ${batch('guard_uirs', 'photo_urls', `'${id(4)}'`, 2)};
 INSERT INTO public.seen SELECT 'again', ${batch('guard_uirs', 'photo_urls')};
 ${asPostgres}
-${is("SELECT v FROM public.seen WHERE k = 'p1'", J({ converted: 2, skipped_locked: 0, left_unreadable: 2, last_id: id(2), more: true }), 'mixed: first page')}
-${is("SELECT v FROM public.seen WHERE k = 'p2'", J({ converted: 1, skipped_locked: 0, left_unreadable: 0, last_id: id(3), more: false }), 'mixed: second page')}
-${is("SELECT v FROM public.seen WHERE k = 'again'", J({ converted: 0, skipped_locked: 0, left_unreadable: 2, last_id: id(1), more: false }), 'mixed: a list with an unreadable value must not be converted twice')}
-${is(`SELECT photo_urls FROM public.guard_uirs WHERE id = '${id(1)}'`, arr(MIXED_NEW), 'mixed: order, NULL, empty and unreadable values must stay')}
+${is("SELECT v FROM public.seen WHERE k = 'p1'", J({ converted: 2, skipped_locked: 0, left_unreadable: 2, last_id: id(4), more: true }), 'mixed: records with nothing readable must not use up the first page')}
+${is("SELECT v FROM public.seen WHERE k = 'p2'", J({ converted: 1, skipped_locked: 0, left_unreadable: 0, last_id: id(5), more: false }), 'mixed: second page')}
+${is("SELECT v FROM public.seen WHERE k = 'again'", J({ converted: 0, skipped_locked: 0, left_unreadable: 0, last_id: null, more: false }), 'mixed: a record left with only unreadable values must not be chosen again')}
+${is(`SELECT photo_urls FROM public.guard_uirs WHERE id = '${id(3)}'`, arr(MIXED_NEW), 'mixed: order, NULL, empty and unreadable values must stay')}
 `
 
 // restore leaves a record edited or deleted since; the lists can be cleared only when nothing is left to restore
@@ -374,7 +375,7 @@ export default {
     { name: 'convert: every column in scope, only the link changes (IDOF updated_at aside), CCTV time kept, second pass converts 0', check: convertChecks, expect: 'pass' },
     { name: 'restore gives the original rows byte for byte, and a conversion can run again', check: roundTrip, expect: 'pass' },
     { name: 'a record whose file is in the ledger converts and restores, marker unchanged', check: ledger, expect: 'pass' },
-    { name: 'a list with unreadable values converts the readable ones; paging', check: mixed, expect: 'pass' },
+    { name: 'a list with unreadable values converts the readable ones; records with nothing readable use up no page; paging', check: mixed, expect: 'pass' },
     { name: 'restore leaves edited and deleted records; the lists clear only when nothing is left to restore', check: edited, expect: 'pass' },
     { name: 'a locked record is skipped and converted next pass', ...locked, expect: 'pass' },
     { name: 'a value that would name fewer files raises and the batch rolls back', check: bareVideo, expect: 'pass' },

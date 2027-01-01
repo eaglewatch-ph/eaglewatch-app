@@ -1259,6 +1259,7 @@ describe('the expired total counted after the save', () => {
     ['answers an error', () => ({ error: { code: '57014' } })],
     ['throws', () => { throw new TypeError('fetch failed') }],
     ['comes back without a number', () => ({})],
+    ['comes back as NaN', () => ({ count: Number.NaN })],
   ])('stores null, not 0, and still commits when the count %s', async (_, expiredCount) => {
     const { chains } = world({ batch: stuckBatch(basePlan({})), expiredCount })
     const res = await commitDoc201Import({ importId: 'b1' })

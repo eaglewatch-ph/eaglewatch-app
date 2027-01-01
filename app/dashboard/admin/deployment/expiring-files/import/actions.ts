@@ -1456,7 +1456,7 @@ async function countExpiredActiveScope(admin: Admin, today: string, typeIds: str
       console.error('[doc201 import] expired total count failed', { code: error.code })
       return null
     }
-    return typeof count === 'number' ? count : null
+    return Number.isFinite(count) ? count : null
   } catch (e) {
     console.error('[doc201 import] expired total count failed', e instanceof Error ? e : undefined)
     return null

@@ -146,4 +146,13 @@ describe('an import whose expired total could not be counted', () => {
     const older = batch({ id: 'x', fileDate: '2026-06-01', importedAt: '2026-06-01T02:00:00.000Z', stats: { totalExpiredActiveScope: null } })
     expect(renderToStaticMarkup(createElement(BatchTrendSection, { batches: [...counted, older] }))).toContain('Latest import: 4 renewed, 2 newly expired.')
   })
+
+  // Failure caught: "left out Jul 31" while a Jul 31 point is plotted, so nobody knows which import supplied the total.
+  it('names the left-out import by its import time when another batch has its file date', () => {
+    const earlier = batch({ id: 'b3', fileDate: '2026-07-31', importedAt: '2026-07-31T01:00:00.000Z' })
+    const later = batch({ id: 'b4', fileDate: '2026-07-31', importedAt: '2026-07-31T07:05:00.000Z', stats: { totalExpiredActiveScope: null } })
+    expect(uncountedNote([later, earlier, ...counted])).toBe(
+      'Left out: the import of Jul 31, 2026 (imported Jul 31, 2026, 3:05 PM). Its expired total could not be counted.',
+    )
+  })
 })

@@ -6,6 +6,7 @@ import { TrendSparkline } from '@/components/dashboard/TrendSparkline'
 import { projectBacklog, compareBacklogPoints, type BacklogPoint } from '@/lib/doc201/backlog-trend'
 import { fileDateLabel } from '@/lib/doc201/pdf/format'
 import { phtDateOf } from '@/lib/datetime/pht'
+import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import type { CommittedBatchLite } from './queries'
 
 /** A plotted point plus the batch it came from, so the card can find that
@@ -84,12 +85,18 @@ function uncountedBatches(batches: CommittedBatchLite[]): CommittedBatchLite[] {
   return batches.filter((b) => b.stats?.totalExpiredActiveScope === null)
 }
 
-/** Names the imports left off the line because their total could not be counted; null when none was. */
+/** Names the imports left off the line because their total could not be counted; null when none was. A file
+ *  date that another import shares does not say which one, so that one also carries its import time. */
 export function uncountedNote(batches: CommittedBatchLite[]): string | null {
+  const dateOf = (b: CommittedBatchLite) => b.fileDate ?? phtDateOf(b.importedAt)
   const dates = uncountedBatches(batches)
-    .map((b) => b.fileDate ?? phtDateOf(b.importedAt))
-    .sort()
-    .map((d) => fileDateLabel(d))
+    .sort((a, b) => dateOf(a).localeCompare(dateOf(b)) || Date.parse(a.importedAt) - Date.parse(b.importedAt))
+    .map((b) => {
+      const label = fileDateLabel(dateOf(b))
+      return batches.some((other) => other !== b && dateOf(other) === dateOf(b))
+        ? `${label} (imported ${formatPhtDateTime(b.importedAt, 'medium')})`
+        : label
+    })
   if (dates.length === 0) return null
   if (dates.length === 1) return `Left out: the import of ${dates[0]}. Its expired total could not be counted.`
   return `Left out: the imports of ${dates.slice(0, -1).join(', ')} and ${dates[dates.length - 1]}. Their expired totals could not be counted.`

@@ -90,8 +90,8 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry, ca
       try {
         // deleteIdof only revalidates the detachment page it's called from —
         // it never redirects — so the after-save notice reads idofSaved
-        // client-side rather than the server-tagged redirect the other three
-        // write paths use (lib/safe-redirect.ts's withQueryParam). That notice is the
+        // client-side rather than the server-tagged redirect the full-page saves
+        // use (lib/safe-redirect.ts's withQueryParam). That notice is the
         // success feedback, so no extra success toast. { deleted: false } (augmentation-owned,
         // already gone, or RLS-filtered) saved nothing: no flag, an info toast instead.
         const result = await deleteIdof(detachmentId, entry.id)
@@ -243,14 +243,20 @@ function ViewEditDialog({
   detachmentName: string
   entry: IdofEntry
 }) {
+  const { writeParams } = useUrlParams()
   const [state, formAction, isPending] = useActionState(async (prev: IdofSaveResult, formData: FormData) => {
-    try {
-      return await updateIdof(detachmentId, entry.id, prev, formData)
-    } catch (e) {
-      // A successful save ends in a redirect to this same page, so no state comes back: close here. Rethrown for Next.
-      if (isNextRedirect(e)) onOpenChange(false)
-      throw e
+    const result = await updateIdof(detachmentId, entry.id, prev, formData)
+    const saved = result?.saved
+    if (saved) {
+      // As after Delete: the action only revalidates, and the after-save notice is tagged here, so the tab and the store form stay.
+      writeParams(sp => {
+        sp.set('idofSaved', detachmentId)
+        if (saved.storeClosedOn) sp.set('idofStoreClosed', saved.storeClosedOn)
+      }, { shallow: true })
+      // Closed here, not in an effect on `state`: the last result stays "saved" and would close the window when opened again.
+      onOpenChange(false)
     }
+    return result
   }, {})
 
   return (

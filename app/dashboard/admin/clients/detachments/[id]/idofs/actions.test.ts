@@ -407,6 +407,29 @@ describe('updateIdof — the View window has no photo or paper-trail inputs', ()
   })
 })
 
+// A redirect from the View window would drop ?tab and remount the store form, losing what was typed there and not saved.
+describe('updateIdof — a save from the View window stays on the page', () => {
+  const PAGE = `/dashboard/admin/clients/detachments/${DETACHMENT_ID}`
+  const save = async (overrides: Record<string, string>, store: { storeStatus?: string; storeEndDate?: string } = {}) => {
+    const { client } = makeSupabaseStub({ idofRow: { augmentation_report_id: null }, ...store })
+    createClient.mockResolvedValue(client)
+    return updateIdof(DETACHMENT_ID, 'idof-1', {}, idofFormData(overrides))
+  }
+
+  it('revalidates the store page and answers saved instead of redirecting; the same save without the marker redirects', async () => {
+    expect(await save({ quick_edit: '1' })).toEqual({ saved: {} })
+    expect(revalidatePath).toHaveBeenCalledWith(PAGE)
+    expect(redirect).not.toHaveBeenCalled()
+    await save({})
+    expect(redirect).toHaveBeenCalledWith(`${PAGE}?idofSaved=${DETACHMENT_ID}`)
+  })
+
+  it('a store that had already closed: the answer carries its end date', async () => {
+    expect(await save({ quick_edit: '1' }, { storeStatus: 'terminated', storeEndDate: '2026-11-01' }))
+      .toEqual({ saved: { storeClosedOn: '2026-11-01' } })
+  })
+})
+
 describe('updateIdof — the line is compared again under the save lock', () => {
   it('saves through the checked RPC, expecting the values of the row it compared with loaded_line', async () => {
     const row = { augmentation_report_id: null, hours_per_day: 12, start_date: '2026-01-01', end_date: null }

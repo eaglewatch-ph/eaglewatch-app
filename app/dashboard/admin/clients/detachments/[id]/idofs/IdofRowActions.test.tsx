@@ -199,6 +199,26 @@ describe('IdofRowActions — the windows inside the store form', () => {
     expect(actions.changeIdofHoursFromDate.mock.calls[0][0]).toMatchObject({ line: { hours: 12 }, hoursBefore: 12 })
   })
 
+  it('a refused save keeps the View window open; a save closes it, tags the address and keeps the tab', async () => {
+    window.history.pushState({}, '', `${PATHNAME}?tab=manhours`)
+    nav.searchParams = new URLSearchParams('tab=manhours')
+    actions.updateIdof
+      .mockResolvedValueOnce({ error: 'Reload the page and try again.' })
+      .mockResolvedValueOnce({ saved: { storeClosedOn: '2026-02-28' } })
+    render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={entry} canEdit />)
+    openView()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    await screen.findByText('Reload the page and try again.')
+    expect(window.location.search).toBe('?tab=manhours')
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(Object.fromEntries(new URLSearchParams(window.location.search)))
+      .toEqual({ tab: 'manhours', idofSaved: 'site', idofStoreClosed: '2026-02-28' })
+    // The last result is still "saved": it must not close the window when it is opened again.
+    openView()
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+  })
+
   // The windows are portals, but React change events still bubble from them to a <form> around the row.
   it('typing in a window does not reach the surrounding form (which would mark the store as unsaved)', async () => {
     const changed = vi.fn()

@@ -8,7 +8,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 // Fixed text for a failed IDOF write: the raw DB message can carry constraint
 // names and column data, so it is logged (allowlisted ids + the Error), never returned.
 const IDOF_SAVE_FAILED = "Couldn't save this IDOF. Please try again."
-export type IdofSaveResult = { error?: string; field?: string; ask?: boolean }
+/** `saved`: only a save from the View window answers with it (every other successful save redirects). */
+export type IdofSaveResult = { error?: string; field?: string; ask?: boolean; saved?: { storeClosedOn?: string } }
 
 // The write goes through the service-role RPC save_idof_entry (migration 20261122100000; an edit passes `expectLine` and goes through its
 // wrapper save_idof_entry_if_unchanged, 20270415100300): it takes the detachment-row lock first, decides

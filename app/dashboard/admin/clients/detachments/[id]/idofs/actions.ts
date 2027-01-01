@@ -24,9 +24,14 @@ import { UUID_RE } from '@/lib/uuid'
 import { isRealDate } from '@/lib/detachments/termination'
 import { changeIdofHoursViaRpc, undoIdofHoursViaRpc, type IdofHoursLine, type IdofHoursUndo } from './idof-hours-change'
 
-/** The store closed itself (auto-close) before this save landed: the line is saved, and the admin is told once on the next page. */
+/** The store closed itself (auto-close) before this save landed: the line is saved, and the admin is told once. */
+function closedStoreDate(saved: RpcSaved): string | undefined {
+  return saved.storeStatus === 'terminated' && saved.storeEndDate ? saved.storeEndDate : undefined
+}
+
 function withClosedStoreNotice(url: string, saved: RpcSaved): string {
-  return saved.storeStatus === 'terminated' && saved.storeEndDate ? withQueryParam(url, 'idofStoreClosed', saved.storeEndDate) : url
+  const closedOn = closedStoreDate(saved)
+  return closedOn ? withQueryParam(url, 'idofStoreClosed', closedOn) : url
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -182,6 +187,11 @@ export async function updateIdof(
     }
   })
 
+  // The View window stays where it is: a redirect would drop ?tab and remount the store form (losing unsaved typing). It tags the URL itself.
+  if (formData.get('quick_edit') === '1') {
+    revalidatePath(`/dashboard/admin/clients/detachments/${detachmentId}`)
+    return { saved: { storeClosedOn: closedStoreDate(saved) } }
+  }
   redirectAfterSave(withClosedStoreNotice(withQueryParam(`/dashboard/admin/clients/detachments/${detachmentId}`, 'idofSaved', detachmentId), saved), formData)
 }
 

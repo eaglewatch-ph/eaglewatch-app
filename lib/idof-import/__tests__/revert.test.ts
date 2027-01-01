@@ -8,9 +8,11 @@ import { revertRun } from '../revert'
 
 type DbErr = { code?: string; message: string } | null
 let loadResult: { data: unknown; error: DbErr }
-// What reads after the first one return (null = the same as loadResult).
-let rereadResult: { data: unknown; error: DbErr } | null
+// What reads after the first one return, in order (the last one repeats; none = loadResult).
+let rereadResults: { data: unknown; error: DbErr }[]
 let reads: number
+// A delete or un-enrich of this row fails.
+let failOnId: string | null
 let deletedIds: string[]
 let clearedIds: string[]
 let deleteError: DbErr
@@ -23,15 +25,26 @@ const admin = {
   from: (table: string) => {
     if (table === 'idof_import_runs') {
       return {
-        select: () => ({ eq: () => ({ maybeSingle: async () => (reads++ && rereadResult) || loadResult }) }),
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => {
+              const n = reads++
+              return (n && rereadResults[Math.min(n - 1, rereadResults.length - 1)]) || loadResult
+            },
+          }),
+        }),
         update: () => ({
           eq: async () => statusResults[Math.min(statusCalls++, statusResults.length - 1)],
         }),
       }
     }
     return {
-      delete: () => ({ in: async (_col: string, ids: string[]) => { deletedIds.push(...ids); return { error: deleteError } } }),
-      update: () => ({ eq: async (_col: string, id: string) => { clearedIds.push(id); return { error: updateError } } }),
+      delete: () => ({
+        in: async (_col: string, ids: string[]) => { deletedIds.push(...ids); return { error: ids.includes(failOnId!) ? RAW : deleteError } },
+      }),
+      update: () => ({
+        eq: async (_col: string, id: string) => { clearedIds.push(id); return { error: id === failOnId ? RAW : updateError } },
+      }),
     }
   },
 } as never
@@ -47,8 +60,9 @@ beforeEach(() => {
   updateError = null
   statusResults = [{ error: null }]
   statusCalls = 0
-  rereadResult = null
+  rereadResults = []
   reads = 0
+  failOnId = null
   deletedIds = []
   clearedIds = []
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -107,16 +121,34 @@ describe('revertRun — a line split while it runs', () => {
   const grown = { data: { created_entry_ids: ['e1', 'e1-copy'], enriched: { e2: ['guard_count'], 'e2-copy': ['guard_count'] } }, error: null }
 
   it('reads the run again and takes the copies too, then marks it reverted', async () => {
-    rereadResult = grown
+    rereadResults = [grown]
     expect(await revertRun(admin, 'r1', 'u1')).toEqual({ ok: true, deleted: 2, cleared: 2 })
     expect(deletedIds).toEqual(['e1', 'e1-copy'])
     expect(clearedIds).toEqual(['e2', 'e2-copy'])
     expect(statusCalls).toBe(1)
   })
 
-  it('a failed second read leaves the run revertible: nothing is marked', async () => {
-    rereadResult = { data: null, error: RAW }
-    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: 'Could not undo the import on a row — the run was left revertible, try again.' })
+  // Rows are already cleared by now: "try again" would re-null fields filled since.
+  it('a second read that fails twice gives the partial result and does not mark the run', async () => {
+    rereadResults = [{ data: null, error: RAW }]
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: STATUS_FAILED_MSG, partial: { deleted: 1, cleared: 1 } })
+    expect(reads).toBe(3)
+    expect(statusCalls).toBe(0)
+  })
+
+  it('a second read that fails once and then works ends ok', async () => {
+    rereadResults = [{ data: null, error: RAW }, grown]
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ ok: true, deleted: 2, cleared: 2 })
+    expect(statusCalls).toBe(1)
+  })
+
+  it.each([
+    ['delete', 'e1-copy', { deleted: 1, cleared: 1 }],
+    ['un-enrich', 'e2-copy', { deleted: 2, cleared: 1 }],
+  ])('a failed %s on the second pass gives the partial result', async (_write, id, partial) => {
+    rereadResults = [grown]
+    failOnId = id
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: STATUS_FAILED_MSG, partial })
     expect(statusCalls).toBe(0)
   })
 })

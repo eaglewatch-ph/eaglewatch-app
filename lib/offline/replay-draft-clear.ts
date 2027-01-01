@@ -2,6 +2,7 @@
 // Which local drafts a SUCCESSFUL queue replay clears. Every form clears its whole draft family (the exact key plus its ':'-subkeys),
 // except the Beyond 12 supervisor report, whose drafts are one per detachment (`<form>:<user>:det:<id>`): replaying one detachment's
 // report must not wipe another detachment's unsent draft, and an EDIT has no draft at all (the form keeps none), so it clears nothing.
+// The same names say which drafts are copied onto the row when it is queued (#776): a replay then clears only the unchanged ones.
 // This matches the scoped online clear (lib/forms/flash-draft-clear.ts, `draft_scope`). Pure: the caller does the removing.
 
 import { draftKey } from '@/lib/forms/draft-storage'

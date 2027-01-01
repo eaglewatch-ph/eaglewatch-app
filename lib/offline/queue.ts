@@ -112,6 +112,7 @@ export interface QueueItem {
   retriedAt?: number            // when the user last tapped Retry (#759): the 14-day rule counts from here too (server-dated rows excepted, see applyStale)
   label: string                 // human summary for the pending/failed list
   note?: string                 // status 'noted' only: what the hub tells the user
+  draftCopy?: Record<string, string> // the form's draft data when queued, by storage key (#776): a good send clears a key only while it still holds this. Absent on older rows
 }
 
 // ── change reactivity ───────────────────────────────────────────────────────

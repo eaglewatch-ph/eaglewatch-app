@@ -109,6 +109,32 @@ export function clearDraftsByPrefix(prefix: string): void {
 }
 
 /**
+ * The data of each stored draft under these names, as one string per storage key: the `exact` keys plus every key that starts
+ * with one of `prefixes`. A key with no readable draft is left out. The envelope's `savedAt` is not part of the string, so two
+ * reads compare what was typed. Null when storage cannot be read: the caller must not take that for "no drafts".
+ */
+export function readDraftData(exact: string[], prefixes: string[]): Record<string, string> | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const keys = new Set(exact)
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i)
+      if (k && prefixes.some((p) => k.startsWith(p))) keys.add(k)
+    }
+    const out: Record<string, string> = {}
+    for (const k of keys) {
+      const raw = window.localStorage.getItem(k)
+      if (raw === null) continue
+      try {
+        const data = (JSON.parse(raw) as Partial<DraftEnvelope> | null)?.data
+        if (data) out[k] = JSON.stringify(data)
+      } catch { /* not a draft envelope: nothing to compare */ }
+    }
+    return out
+  } catch { return null }
+}
+
+/**
  * Removes the drafts of ONE record scope: keys `<prefix><userId>:<scope>` and their `:`-subkeys, for every user under `prefix` (a form's
  * `ew:draft:v1:<formId>:`). A user id never contains ':', so the first ':' after the prefix ends it and the rest must be the scope.
  * Used when the session cannot name the user: it clears the submitted record's draft without touching another record's.

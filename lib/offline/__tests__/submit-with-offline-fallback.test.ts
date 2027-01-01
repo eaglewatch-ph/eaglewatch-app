@@ -14,6 +14,7 @@ import { idbClear, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/
 import { showQueuedToast } from '@/lib/offline/queued-toast'
 import { SignedOutError } from '@/lib/offline/signed-out-error'
 import { SIGNED_OUT_BODY, SIGNED_OUT_DIGEST } from '@/lib/auth/signed-out'
+import { draftKey, writeDraft } from '@/lib/forms/draft-storage'
 
 function setOnLine(v: boolean) {
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: v })
@@ -33,6 +34,36 @@ describe('submitWithOfflineFallback', () => {
     _resetOfflineDBForTests(); await openOfflineDB(); await idbClear('queue')
     setOnLine(true); vi.clearAllMocks()
     _resetQueueRetryStreakForTests()
+  })
+
+  // #776: without the copy on the row, sending a report cannot tell its own draft from a newer half-typed one.
+  it('offline: the queued row keeps a copy of the form\'s draft and its sub-keys', async () => {
+    window.localStorage.clear(); setOnLine(false)
+    const main = draftKey('guard-uir', 'u1')
+    writeDraft(main, { who_text: 'x' }, Date.now())
+    writeDraft(`${main}:photos`, { urls: ['p'] }, Date.now())
+    writeDraft(draftKey('guard-uir', 'u2'), { who_text: 'not mine' }, Date.now())
+    await submitWithOfflineFallback({
+      formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', online: vi.fn(), buildQueueItem: buildItem,
+      hasPendingUpload: false, hasUploadError: false,
+    })
+    expect((await listQueue())[0].draftCopy).toEqual({ [main]: '{"who_text":"x"}', [`${main}:photos`]: '{"urls":["p"]}' })
+  })
+
+  // #776 / h11: blocked storage must cost the copy, never the report.
+  it('offline: a draft that cannot be read still queues the report, without the copy', async () => {
+    setOnLine(false)
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('denied', 'SecurityError') })
+    try {
+      const r = await submitWithOfflineFallback({
+        formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', online: vi.fn(), buildQueueItem: buildItem,
+        hasPendingUpload: false, hasUploadError: false,
+      })
+      expect(r).toEqual({ queued: true })
+    } finally { spy.mockRestore() }
+    const [row] = await listQueue()
+    expect(row.payload).toEqual([['a', 'b']])
+    expect(row.draftCopy).toBeUndefined()
   })
 
   it('online: runs the online submit and does not queue', async () => {

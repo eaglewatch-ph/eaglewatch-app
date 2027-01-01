@@ -40,6 +40,7 @@ import { mockLocalUser } from './helpers/local-user'
 import { setRowFailed } from './helpers/queue-rows'
 import { markSignedOutLatch, resetSignedOutLatchForTests } from '@/lib/offline/notices'
 import { draftKey, writeDraft } from '@/lib/forms/draft-storage'
+import { submitWithOfflineFallback } from '@/lib/offline/submit-with-offline-fallback'
 vi.mock('@/lib/offline/local-session', async () => (await import('./helpers/local-user')).localSessionModule())
 
 const okUpload = vi.fn(async () => ({ ok: true as const, url: 'https://x/p.jpg' }))
@@ -1403,6 +1404,7 @@ describe('run-queue: draft clear is account-scoped (F13)', () => {
     _resetOfflineDBForTests(); await openOfflineDB(); await idbClear('queue'); _clearHandlersForTests(); _resetRunQueueMemoryForTests()
   })
 
+  // Rows put straight into the queue carry no draft copy, like rows saved by the older app: they keep the whole-family clear.
   it("B's successful replay leaves A's draft for the same form", async () => {
     registerQueueHandler('f1', async () => ({ ok: true }))
     writeDraft(draftKey('f1', 'A'), { x: 'a' }, Date.now())
@@ -1428,6 +1430,46 @@ describe('run-queue: draft clear is account-scoped (F13)', () => {
     expect(await listQueue()).toEqual([])
     expect(window.localStorage.getItem(draftKey('f1', 'B'))).not.toBeNull()
     expect(window.localStorage.getItem(`${draftKey('f1', 'B')}:photos`)).not.toBeNull()
+  })
+
+  // Queued as an offline Submit does it, so the row holds whatever the app stores for a queued report.
+  async function queueFromForm(): Promise<void> {
+    const online = (value: boolean) => Object.defineProperty(navigator, 'onLine', { configurable: true, value })
+    online(false)
+    await submitWithOfflineFallback({
+      formId: 'f1', userId: 'B', clientSubmissionId: 'cs1', online: async () => {},
+      buildQueueItem: () => item({ userId: 'B' }), hasPendingUpload: false, hasUploadError: false,
+    })
+    online(true)
+  }
+
+  // #776: a guard saves a report with no signal and starts a second one; sending the first must not wipe the second.
+  it('a good send leaves a newer half-typed draft of the same form', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    writeDraft(draftKey('f1', 'B'), { who_text: 'first report' }, Date.now())
+    await queueFromForm()
+    writeDraft(draftKey('f1', 'B'), { who_text: 'second, half typed' }, Date.now())
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(draftKey('f1', 'B')) ?? '').toContain('second, half typed')
+  })
+
+  // The other side of #776: a sent report left as a draft gets filed twice; a photo added since must not go with it.
+  it('a good send clears the sent draft and photos, an autosave rewrite included, and keeps a sub-key changed or made since', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const main = draftKey('f1', 'B')
+    writeDraft(main, { who_text: 'first report' }, Date.now() - 60_000)
+    writeDraft(`${main}:photos`, { urls: ['sent'] }, Date.now())
+    writeDraft(`${main}:cctv`, { urls: ['sent-cctv'] }, Date.now())
+    await queueFromForm()
+    writeDraft(main, { who_text: 'first report' }, Date.now())
+    writeDraft(`${main}:cctv`, { urls: ['sent-cctv', 'added'] }, Date.now())
+    writeDraft(`${main}:videos`, { urls: ['new'] }, Date.now())
+    await runQueueOnce({ upload: okUpload })
+    expect(window.localStorage.getItem(main)).toBeNull()
+    expect(window.localStorage.getItem(`${main}:photos`)).toBeNull()
+    expect(window.localStorage.getItem(`${main}:cctv`)).not.toBeNull()
+    expect(window.localStorage.getItem(`${main}:videos`)).not.toBeNull()
   })
 })
 

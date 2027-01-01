@@ -20,6 +20,8 @@ import { isNextRedirect, isNetworkError } from './queue-handlers'
 import { isSignedOut } from '@/lib/auth/signed-out'
 import { SignedOutError } from './signed-out-error'
 import { showQueuedToast } from './queued-toast'
+import { draftClearTargets } from './replay-draft-clear'
+import { readDraftData } from '@/lib/forms/draft-storage'
 
 type BuiltItem = Omit<QueueItem, 'v' | 'status' | 'attempts' | 'savedAt' | 'id' | 'clientSubmissionId'>
 
@@ -58,8 +60,13 @@ export interface SubmitWithOfflineFallbackOpts {
 // text regardless.
 async function enqueueFrom(opts: SubmitWithOfflineFallbackOpts): Promise<void> {
   const built = opts.buildQueueItem()
+  // What the form's drafts hold right now, so a later send clears those and not a newer half-typed report (#776). Drafts are
+  // typed text and photo links (photo bytes ride pendingPhotos), so the data itself is kept. Unreadable storage: no copy.
+  const targets = draftClearTargets(built)
+  const draftCopy = readDraftData(targets.exact, targets.prefixes)
   await enqueue({
     ...built,
+    ...(draftCopy ? { draftCopy } : {}),
     id: crypto.randomUUID(),
     clientSubmissionId: opts.clientSubmissionId,
   })

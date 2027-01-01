@@ -1283,7 +1283,6 @@
   "lib/employee-status-pill.ts": 3,
   "lib/movements/labels.ts": 2,
   "lib/nav/admin-nav.ts": 1,
-  "lib/promotion-order/PromotionOrderPreview.tsx": 75,
   "lib/roles.ts": 2,
   "lib/sa-other/format.ts": 6,
   "lib/sa-payroll/source-style.ts": 4,

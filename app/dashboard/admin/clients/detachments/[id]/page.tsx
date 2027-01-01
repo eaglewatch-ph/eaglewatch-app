@@ -39,11 +39,12 @@ import CompletenessBadge from '../CompletenessBadge'
 import { getDetachmentScreeningRow, getClientScreeningCriteria } from '@/lib/screening/data'
 import { resolveScreeningCriteria } from '@/lib/screening/resolve'
 import { getPinnedDetachmentIds } from '@/lib/dashboard/actions/my-sites'
-import { getDcSiblingDetachments } from '@/lib/promotion-order/siblings'
+import { getCommanderSites } from '@/lib/promotion-order/commander'
 import { collectDriftingStores, expectedShiftWindows, driftForShift } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 import { BulkResolveDriftBanner } from '@/app/dashboard/admin/master-lists/stores/BulkResolveDrift'
 import { reconciledLabels } from '@/app/dashboard/admin/master-lists/stores/ReconciledChip'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
+import { passesSectionView } from '@/lib/admin-rbac/require'
 import { loadPostStoreType } from '@/lib/mcdo-stores/post-store-type'
 import { createNudgeText } from '../new/create-nudge'
 import type { Detachment, IdofEntry } from '@/types/master-lists'
@@ -144,7 +145,7 @@ export default async function EditDetachmentPage({
     detachmentScreening,
     dominantClientIds,
     sitePostsAndIdofs,
-    dcSiblings,
+    commanderSites,
     access,
     { data: openProposal },
     cityList,
@@ -211,7 +212,11 @@ export default async function EditDetachmentPage({
     // messages rather than throwing; this page has never surfaced them for
     // either of these two fields).
     loadSitePostsAndIdofs(id),
-    getDcSiblingDetachments(id),
+    // Only the header's print menu uses this: a read without an answer leaves the several-sites entry out.
+    getCommanderSites(id).catch((e: unknown) => {
+      console.error('[detachment page] could not read the commander sites', { detachmentId: id, error: e })
+      return null
+    }),
     getAdminAccess(),
     // Open post proposal for the DAR readiness strip — "open" = submitted AND
     // not a reusable template (template_name IS NULL). maybeSingle() rather
@@ -526,8 +531,9 @@ export default async function EditDetachmentPage({
         </Link>
         <PrintDocumentsMenu
           detachmentId={id}
-          siblingIds={dcSiblings.siblings.map((s) => s.id)}
-          dcName={dcSiblings.dcName ?? null}
+          siblingIds={commanderSites?.sites.map((s) => s.id) ?? []}
+          dcName={commanderSites && commanderSites.commander.kind !== 'none' ? commanderSites.commander.name : null}
+          materialsView={!!access && passesSectionView(access, 'materials')}
         />
         <PinDetachmentButton detachmentId={id} initialPinned={initialPinned} />
       </div>

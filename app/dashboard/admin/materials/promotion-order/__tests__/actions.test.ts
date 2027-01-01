@@ -99,6 +99,12 @@ describe('savePromotionOrders', () => {
     expect(m.audit).not.toHaveBeenCalled()
   })
 
+  // A half-typed year would be frozen on a numbered order.
+  it.each(['0202-01-02', '2027-02-30'])('writes nothing for the order date %s', async (orderDate) => {
+    const result = await savePromotionOrders({ requestKey: KEY, orderDate, orders: [{ siteIds: [SITE] }], fingerprint: 'seen' })
+    expect(result).toEqual({ error: 'Check the order date, then save again.' })
+  })
+
   it('stops at a placeholder before anything is written', async () => {
     answers({ find_promotion_orders: [{ result: 'none' }] })
     m.buildDrafts.mockResolvedValue(drafts('seen', [{ kind: 'placeholder', employeeId: ID, name: 'Test Guard', detachmentId: SITE }]))

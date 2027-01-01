@@ -58,6 +58,9 @@ import { listEmployeeOffenses } from './offenses/queries'
 import { getDisciplineSummary } from '@/lib/employee-profile/discipline-summary'
 import { getProfileFacts, EMPTY_PROFILE_FACTS } from '@/lib/employee-profile/profile-facts'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
+import { passesSectionView } from '@/lib/admin-rbac/require'
+import { canViewPromotionOrders } from '@/lib/promotion-order/access'
+import EmployeeOrders from '@/components/promotion-order/EmployeeOrders'
 import { listPriorEmployment } from './prior-employment/queries'
 import type { PriorEmploymentRow } from '@/lib/experience/prior'
 import { listServiceAwards } from './service-awards/queries'
@@ -495,7 +498,6 @@ export default async function EmployeeProfilePage({
     employee.employee_type === 'sa' ||
     employee.employee_type === 'guard'
   let supervisorProfile: SupervisorProfile | null = null
-  let supervisorDetachmentId: string | null = null
   let supervisorSites: AssignedSite[] = []
   let supervisorTrainings: TrainingEntry[] = []
   // Read-only issue date on the Supervisor Profile tab; unknown until the read below succeeds.
@@ -558,7 +560,6 @@ export default async function EmployeeProfilePage({
         position: null,
       }]
     }
-    supervisorDetachmentId = supervisorSites[0]?.detachment_id ?? null
     supervisorTrainings = trainingsReadFailed ? [] : ((trainingsRes.data ?? []) as TrainingEntry[])
 
     // Compliance stats — only meaningful when the employee has an auth
@@ -1057,7 +1058,6 @@ export default async function EmployeeProfilePage({
         headChip={headChip}
         supervisorProfile={supervisorProfile}
         supervisorLicenseRecord={supervisorLicenseRecord}
-        supervisorDetachmentId={supervisorDetachmentId}
         supervisorSites={supervisorSites}
         supervisorTrainings={supervisorTrainings}
         supervisorAuditTimeline={
@@ -1108,6 +1108,13 @@ export default async function EmployeeProfilePage({
             today={todayForBanner}
             supervisorRecord={employee.employee_type === 'supervisor' || employee.employee_type === 'sa'}
             canEdit={canEditHr}
+          />
+        ) : null}
+        promotionOrders={showProfile && canViewPromotionOrders(hrAccess) ? (
+          <EmployeeOrders
+            key="promotion-orders"
+            employeeId={id}
+            materialsView={!!hrAccess && passesSectionView(hrAccess, 'materials')}
           />
         ) : null}
         priorEmployment={priorEmployment}

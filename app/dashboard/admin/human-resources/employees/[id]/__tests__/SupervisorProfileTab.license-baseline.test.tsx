@@ -37,7 +37,7 @@ const C = '2032-06-01'
 function tab(licenseExpiryDate: string | null) {
   return (
     <SupervisorProfileTab
-      employeeId="emp-1" licenseExpiryDate={licenseExpiryDate} profile={null} detachmentId={null}
+      employeeId="emp-1" licenseExpiryDate={licenseExpiryDate} profile={null}
       showScreening={false} canEdit today="2026-11-05"
     />
   )

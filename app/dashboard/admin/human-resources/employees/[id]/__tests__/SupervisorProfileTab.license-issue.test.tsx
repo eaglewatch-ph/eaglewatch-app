@@ -14,7 +14,7 @@ function tab(licenseExpiryDate: string | null, licenseRecord?: LicenseRecordFact
   return (
     <SupervisorProfileTab
       employeeId="emp-1" licenseExpiryDate={licenseExpiryDate} licenseRecord={licenseRecord} profile={null}
-      detachmentId={null} showScreening={false} canEdit today="2026-11-05"
+      showScreening={false} canEdit today="2026-11-05"
     />
   )
 }
@@ -97,7 +97,7 @@ describe('mismatch hint', () => {
 describe('failed reads', () => {
   const failedTab = (extra: Partial<React.ComponentProps<typeof SupervisorProfileTab>>) => (
     <SupervisorProfileTab
-      employeeId="emp-1" licenseExpiryDate={null} profile={null} detachmentId={null}
+      employeeId="emp-1" licenseExpiryDate={null} profile={null}
       canEdit today="2026-11-05" {...extra}
     />
   )
@@ -145,11 +145,8 @@ describe('failed reads', () => {
   })
 
   // Catches: a failed assignments read claiming "assign this supervisor to a detachment first".
-  it('a failed sites read says so and keeps Promotion Order off with that reason', () => {
-    render(failedTab({ sitesFailed: true, detachmentId: 'd1' }))
+  it('a failed sites read says so', () => {
+    render(failedTab({ sitesFailed: true }))
     expect(screen.getByRole('alert').textContent).toContain("Couldn't load the assigned sites")
-    expect((screen.getByRole('button', { name: 'Promotion Order' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByText("Couldn't load the assigned sites")).toBeTruthy()
-    expect(screen.queryByText('Assign this supervisor to a detachment first')).toBeNull()
   })
 })

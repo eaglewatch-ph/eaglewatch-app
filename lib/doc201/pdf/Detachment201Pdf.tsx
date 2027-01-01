@@ -26,7 +26,7 @@
 // `?types=` parameter this route still honours. What changed is that the
 // PAPER stopped being organised by them.
 //
-// Layout mirrors lib/promotion-order/PromotionOrderPdf.tsx's letterhead block
+// Layout mirrors lib/promotion-order/pdf/PromotionOrderSheetV1.tsx's letterhead block
 // exactly (493×54 explicit-width banner — a percentage width collapses the
 // Image to zero height — + the contact-email line + doubleRule).
 

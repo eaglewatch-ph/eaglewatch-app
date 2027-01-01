@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import RowMenu, { type RowMenuItem } from '@/components/admin/list/RowMenu'
+import { promotionOrderPaths } from '@/lib/promotion-order/paths'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
 export interface ClusterDetachment {
@@ -80,13 +81,8 @@ export function SupervisorMenu({ employeeId, personName, personContact, cluster,
     }
   }
 
-  const detIds = cluster.map((d) => d.id).join(',')
-  const printHref = detIds
-    ? `/dashboard/admin/human-resources/employees/${employeeId}/promotion-order?dets=${detIds}&print=1`
-    : `/dashboard/admin/human-resources/employees/${employeeId}/promotion-order?print=1`
-
   const items: RowMenuItem[] = [
-    { key: 'print', label: 'Print promotion order', href: printHref, newTab: true },
+    { key: 'print', label: 'Promotion orders', href: promotionOrderPaths.employeeOrders(employeeId), newTab: true },
     { key: 'copy', label: 'Copy detachment details', onSelect: () => { void onCopy() } },
   ]
   return <RowMenu who={personName ?? fallback} items={items} />

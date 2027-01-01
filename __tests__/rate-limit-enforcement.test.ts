@@ -157,11 +157,6 @@ const ALLOWLIST: ReadonlySet<string> = new Set([
   'app/dashboard/admin/clients/detachments/[id]/dar-enrollment-action.ts',
   // admin-gated (getAdminContext) per-detachment feature toggle — same shape as dar-enrollment-action.
   'app/dashboard/admin/clients/detachments/[id]/arrival-soundoff-action.ts',
-  // Pre-existing gap from #658 (Promotion Order print buttons + per-detachment saved
-  // date + cluster print), unrelated to this PR — admin-gated, low-frequency masterlist
-  // maintenance (saved-date upsert + PDF print). Grandfathered like the peer [id]/ admin
-  // actions above; whittle down in a rate-limiting follow-up.
-  'app/dashboard/admin/clients/detachments/[id]/promotion-order/actions.ts',
   'app/dashboard/admin/manhour/dar/[detachment_id]/[date]/carry-over-action.ts',
   'app/dashboard/admin/manhour/dar/[detachment_id]/[date]/template-snapshot-action.ts',
   'app/dashboard/admin/manhour/biometrics/[batch_id]/escalate-action.ts',

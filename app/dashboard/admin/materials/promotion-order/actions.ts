@@ -7,6 +7,7 @@ import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { requireAdmin } from '@/lib/auth'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { requirePromotionOrderEdit } from '@/lib/promotion-order/access'
+import { isValidPromotionOrderDate } from '@/lib/promotion-order/format-pure'
 import { loadSiteStatus } from '@/lib/promotion-order/list'
 import {
   BAD_REQUEST_TEXT, NOTHING_TO_WAIVE_TEXT, PROMOTION_RETRY_TEXT, SCAN_TEXT, SHEET_LOAD_TEXT, promotionFailure,
@@ -58,6 +59,8 @@ export async function savePromotionOrders(input: SaveOrdersInput): Promise<SaveO
   const who = await gateEdit()
   if ('error' in who) return who
   if (!isUuid(input.requestKey) || !areOrders(input.orders) || !isDate(input.orderDate) || !input.fingerprint) return { error: BAD_REQUEST_TEXT }
+  // A half-typed year such as 0202 is a well-formed date, and a saved order keeps it.
+  if (!isValidPromotionOrderDate(input.orderDate)) return { error: 'Check the order date, then save again.' }
   return saveOrders(who.actorId, input)
 }
 

@@ -12,4 +12,6 @@ export const promotionOrderPaths = {
   batchPdf: (requestKey: string) => `${BASE}/batch/${requestKey}/pdf`,
   file: (orderId: string, fileId: string) => `${BASE}/${orderId}/files/${fileId}`,
   signatories: '/dashboard/admin/settings/promotion-order',
+  /** The orders that name one employee, on the Supervisor tab of the profile. */
+  employeeOrders: (employeeId: string) => `/dashboard/admin/human-resources/employees/${employeeId}?tab=supervisor-profile#promotion-orders`,
 }

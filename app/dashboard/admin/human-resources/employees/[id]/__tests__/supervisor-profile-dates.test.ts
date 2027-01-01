@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// The two dates of the profile form. A form left open while someone else changed one must not put the old value back.
+// The dates of the profile form. A form left open while someone else changed "Supervisor since" must not put the old value back.
 const db = vi.hoisted(() => ({ rpc: vi.fn(), upsert: vi.fn(), update: vi.fn(), filter: vi.fn(), moved: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => {} }))
@@ -34,7 +34,7 @@ const save = (fields: Record<string, string>) => {
   for (const [k, v] of Object.entries(all)) fd.append(k, v)
   return upsertSupervisorProfile('emp-1', {}, fd)
 }
-const opened = { start_date_original: '2025-01-06', promotion_order_date_original: '2025-02-03' }
+const opened = { start_date_original: '2025-01-06' }
 
 beforeEach(() => {
   db.rpc.mockReset().mockResolvedValue({ data: [{ employee_id: 'emp-1', result: 'saved' }], error: null })
@@ -45,35 +45,26 @@ beforeEach(() => {
 })
 
 describe('supervisor profile dates', () => {
-  it('writes neither date when the form did not change it', async () => {
-    await save({ ...opened, start_date: '2025-01-06', promotion_order_date: '2025-02-03' })
+  it('writes no date the form did not change', async () => {
+    await save({ ...opened, start_date: '2025-01-06' })
     expect(db.rpc).not.toHaveBeenCalled()
-    expect(Object.keys(db.upsert.mock.calls[0][0])).not.toEqual(expect.arrayContaining(['start_date']))
-    expect(Object.keys(db.upsert.mock.calls[0][0])).not.toEqual(expect.arrayContaining(['promotion_order_date']))
+    expect(db.upsert.mock.calls[0][0]).not.toHaveProperty('start_date')
   })
 
   it('sends a changed "Supervisor since" with the value the form was opened with, and stops when it moved', async () => {
     db.rpc.mockResolvedValue({ data: [{ employee_id: 'emp-1', result: 'stale' }], error: null })
-    const result = await save({ ...opened, start_date: '2025-03-03', promotion_order_date: '2025-02-03' })
+    const result = await save({ ...opened, start_date: '2025-03-03' })
     expect(db.rpc).toHaveBeenCalledWith('set_supervisor_since', { p_rows: [{ employee_id: 'emp-1', expected: '2025-01-06', date: '2025-03-03' }] })
     expect(result.error).toMatch(/changed since you opened/)
     expect(db.upsert).not.toHaveBeenCalled()
   })
 
-  // Caught: a second editor's promotion order date silently replacing the first one's.
-  it('writes a changed promotion order date only over the value the form was opened with', async () => {
-    const saved = await save({ ...opened, start_date: '2025-01-06', promotion_order_date: '2025-03-03' })
+  // Caught: a page left open from before writing the old promotion order date, which no screen shows any more.
+  it('does not write the old promotion order date, even when a form still posts it', async () => {
+    const saved = await save({ ...opened, start_date: '2025-01-06', promotion_order_date: '2025-03-03', promotion_order_date_original: '' })
+    expect(saved).toMatchObject({ ok: true })
     expect(db.upsert.mock.calls[0][0]).not.toHaveProperty('promotion_order_date')
-    expect(db.update).toHaveBeenCalledWith({ promotion_order_date: '2025-03-03' })
-    expect(db.filter.mock.calls).toEqual([['eq', 'employee_id', 'emp-1'], ['eq', 'promotion_order_date', '2025-02-03']])
-    expect(saved).toMatchObject({ ok: true, orderDateBaseline: '2025-03-03' })
-
-    db.filter.mockReset()
-    db.moved.mockResolvedValue({ data: null, error: null })
-    const moved = await save({ ...opened, promotion_order_date_original: '', start_date: '2025-01-06', promotion_order_date: '2025-03-03' })
-    expect(db.filter.mock.calls[1]).toEqual(['is', 'promotion_order_date', null])
-    expect(moved.error).toMatch(/changed elsewhere.*other fields were saved/)
-    expect(moved).not.toHaveProperty('orderDateBaseline')
+    expect(db.update).not.toHaveBeenCalled()
   })
 
   it('refuses a form that posts a date without saying what it was opened with', async () => {

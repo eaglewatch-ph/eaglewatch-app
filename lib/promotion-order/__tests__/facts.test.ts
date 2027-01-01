@@ -3,8 +3,9 @@ import type { IdofEntry } from '@/types/master-lists'
 
 const rates = vi.hoisted(() => ({ read: vi.fn() }))
 vi.mock('@/lib/allowance/support-rates-server', () => ({ readSupportRates: rates.read }))
+const tier = vi.hoisted(() => ({ threshold: 0, amount: 1000 }))
 vi.mock('@/lib/allowance/tiers', () => ({
-  loadActiveTiers: async () => [{ version: 1, effective_from: '2020-01-01', effective_to: null, threshold: 0, amount: 1000, per_guard_addl: 0 }],
+  loadActiveTiers: async () => [{ version: 1, effective_from: '2020-01-01', effective_to: null, per_guard_addl: 0, ...tier }],
 }))
 
 import { comparisonDay, loadOrderFacts } from '../facts'
@@ -49,6 +50,34 @@ describe('loadOrderFacts', () => {
   it('throws when the support rates do not answer', async () => {
     rates.read.mockResolvedValue(null)
     await expect(loadOrderFacts(client(tables), 'all', '2026-12-30')).rejects.toThrow('support role rates')
+  })
+})
+
+describe('loadOrderFacts, people and pools', () => {
+  // Someone who has left would be printed on a new order.
+  it('leaves off a person who is permanently out', async () => {
+    const gone = assigned('b', 'e4', 'Supervisor')
+    gone.employees.status = 'resigned'
+    const facts = await loadOrderFacts(client({ ...tables, detachment_supervisors: [...tables.detachment_supervisors, gone] }), ['b'], '2026-12-30')
+    expect(facts.sites[0].lines.map((l) => l.employeeId)).toEqual(['e3'])
+  })
+
+  // A sub's order would print the amount of its own few guards, not of the pool its supervisor is judged on.
+  it('gives a sub the standard of the whole pool', async () => {
+    Object.assign(tier, { threshold: 21, amount: 3000 })
+    const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+    const posts = (detachment_id: string, n: number) => ({
+      id: detachment_id, detachment_id, post_type: 'permanent', request_type: 'increase', start_date: '2024-01-01', end_date: null,
+      ...Object.fromEntries(days.flatMap((d) => [[`${d}_ds_count`, n], [`${d}_ns_count`, n]])),
+    })
+    const pool: Rows = {
+      detachments: [detachment('m'), { ...detachment('s'), parent_detachment_id: 'm' }, { ...detachment('t'), parent_detachment_id: 'm' }],
+      detachment_supervisors: ['m', 's', 't'].map((d) => assigned(d, 'dc', 'Detachment Commander')),
+      idof_entries: [posts('s', 8), posts('t', 5)],
+    }
+    const facts = await loadOrderFacts(client(pool), ['s'], '2026-12-30')
+    expect(facts.standardFor(['s'], 'dc', '2026-12-30')).toBe('3000.00')
+    Object.assign(tier, { threshold: 0, amount: 1000 })
   })
 })
 

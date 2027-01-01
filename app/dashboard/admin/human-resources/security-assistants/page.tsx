@@ -42,7 +42,6 @@ interface ProfileLite {
   license_type: string | null
   screening_start_date: string | null
   screening_date: string | null
-  promotion_order_date: string | null
 }
 
 /** Everything the roster and the heading show. Throws when any read does not come back: a partial roster would look complete. */
@@ -70,7 +69,7 @@ async function loadSaRoster(supabase: Awaited<ReturnType<typeof createClient>>, 
       .from('supervisor_profiles')
       .select(`
         employee_id, license_type,
-        screening_start_date, screening_date, promotion_order_date
+        screening_start_date, screening_date
       `), 1000, { tiebreak: 'employee_id' }),
     // Training entries are free-form — table column shows the count.
     fetchAllRows<{ employee_id: string }>(() => (supabase as any)
@@ -348,7 +347,6 @@ async function loadSaRoster(supabase: Awaited<ReturnType<typeof createClient>>, 
       licenseExpiry: text(r.license_expiry_date),
       screeningStart: text(profile?.screening_start_date),
       screeningDate: text(profile?.screening_date),
-      promotionOrder: text(profile?.promotion_order_date),
       trainings: trainingCountByEmpId.get(r.employee_id) ?? 0,
       allowance: {
         client: client ? formatAllowance(client) : null,

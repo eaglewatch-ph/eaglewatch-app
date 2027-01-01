@@ -4,7 +4,7 @@
 // certificate for a milestone nobody has actually issued (pending/prepared/
 // skipped) is exactly the failure mode to avoid, so that check happens
 // before any rendering, with a friendly JSON error (matches the existing
-// "not eligible" precedent in employees/[id]/promotion-order/download/route.tsx
+// "not eligible" precedent in the other PDF routes
 // — NextResponse.json({ error }, { status }) rather than the generic
 // pdfErrorResponse, which is reserved for genuinely unexpected exceptions).
 //

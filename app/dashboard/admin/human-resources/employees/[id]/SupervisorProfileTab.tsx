@@ -19,7 +19,6 @@ export interface SupervisorProfile {
   screening_start_date: string | null
   screening_date: string | null
   start_date: string | null
-  promotion_order_date: string | null
   screening_remarks: string | null
 }
 
@@ -53,8 +52,6 @@ interface Props {
   /** Security License record dates (read-only context under the expiry field). Absent/unknown = nothing is shown. */
   licenseRecord?: LicenseRecordFact
   profile: SupervisorProfile | null
-  /** Detachment ID for the Promotion Order button. NULL = no current assignment. */
-  detachmentId: string | null
   /** Pre-rendered audit timeline (server-rendered). */
   auditTimeline?: React.ReactNode
   /** All current detachment assignments for this employee. */
@@ -71,7 +68,7 @@ interface Props {
   /** The supervisor_profiles or employee_training_entries read failed. The form (and its Save) is NOT shown: Save would
    *  blank the real profile (a failed profile read) or wipe the real trainings (delete-then-insert on a failed training read). */
   readFailed?: boolean
-  /** The assigned-sites read failed: the Sites box says so and Promotion Order is off, instead of claiming there are no sites. */
+  /** The assigned-sites read failed: the Sites box says so, instead of claiming there are no sites. */
   sitesFailed?: boolean
   /** Whether the viewer may edit the human-resources section. Mirrors the
    *  requireSectionEdit('human-resources') gate on upsertSupervisorProfile —
@@ -136,7 +133,6 @@ function SupervisorProfileTabForm({
   licenseExpiryDate,
   licenseRecord = { known: false },
   profile,
-  detachmentId,
   auditTimeline,
   sites = [],
   showScreening = true,
@@ -170,15 +166,13 @@ function SupervisorProfileTabForm({
   // The last result was a read-only refresh (the licence moved elsewhere) and a different typed date was kept: the
   // original stayed frozen, so the notice must not claim the field shows the on-file value.
   const [typedKept, setTypedKept] = useState(false)
-  // The two dates as this form was opened, or as it last saved them: only a change from these is written.
+  // "Supervisor since" as this form was opened, or as it last saved it: only a change from this is written.
   const [sinceOriginal, setSinceOriginal] = useState(() => p?.start_date ?? '')
-  const [orderDateOriginal, setOrderDateOriginal] = useState(() => p?.promotion_order_date ?? '')
   const [seenState, setSeenState] = useState(state)
   if (state !== seenState) {
     setSeenState(state)
     setTypedKept(false)
     if (state?.sinceBaseline !== undefined) setSinceOriginal(state.sinceBaseline ?? '')
-    if (state?.orderDateBaseline !== undefined) setOrderDateOriginal(state.orderDateBaseline ?? '')
     if (state?.licenseBaseline !== undefined) {
       const adopted = licenseOriginalAfterResult(
         { touched: licenseTouched, value: licenseValue }, licenseOriginal, state.licenseBaseline, state.licenseChangedElsewhere,
@@ -213,12 +207,6 @@ function SupervisorProfileTabForm({
     const fd = new FormData(e.currentTarget)
     startTransition(() => { formAction(fd) })
   }
-
-  // The Promotion Order link needs a known assignment; a failed sites read says so instead of "assign first".
-  const promotionOrderHref = !sitesFailed && detachmentId
-    ? `/dashboard/admin/human-resources/employees/${employeeId}/promotion-order`
-    : null
-  const promotionOrderOffWhy = sitesFailed ? "Couldn't load the assigned sites" : 'Assign this supervisor to a detachment first'
 
   const sitesBox = sitesFailed ? (
     <LoadFailedAlert what="the assigned sites" />
@@ -375,25 +363,6 @@ function SupervisorProfileTabForm({
                 const t = formatTenure(p?.start_date, today)
                 return t ? <p className="mt-1 text-xs text-muted-foreground">Tenure: {t}</p> : null
               })()}
-            </div>
-            <div>
-              <label className={LABEL}>Promotion Order Creation Date</label>
-              <div className="flex gap-2">
-                <input type="hidden" name="promotion_order_date_original" value={orderDateOriginal} />
-                <input type="date" name="promotion_order_date"
-                  defaultValue={p?.promotion_order_date ?? ''}
-                  className={TEXT_INPUT} />
-                {promotionOrderHref ? (
-                  <Button asChild variant="outline" className={TAP_MD}>
-                    <a href={promotionOrderHref} target="_blank" rel="noreferrer" className={TAP_MD}>Promotion Order</a>
-                  </Button>
-                ) : (
-                  <Button type="button" variant="outline" disabled className={TAP_MD}>Promotion Order</Button>
-                )}
-              </div>
-              {!promotionOrderHref && (
-                <p className="mt-1 text-xs text-muted-foreground">{promotionOrderOffWhy}</p>
-              )}
             </div>
             <div className="sm:col-span-2">
               <label className={LABEL}>Remarks</label>

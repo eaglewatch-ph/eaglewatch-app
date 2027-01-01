@@ -160,9 +160,14 @@ select is((select string_agg(r.role || ' ' || p.proname, ', ' order by p.proname
               and p.proname in ('create_promotion_orders', 'find_promotion_orders', 'cancel_promotion_order', 'waive_promotion_change',
                                 'can_view_supervisor_records_for', 'can_edit_supervisor_orders_for', 'promotion_order_check_object', 'promotion_order_lock_request',
                                 'promotion_order_request_orders', 'promotion_order_lock_sites', 'promotion_order_lock_orders', 'promotion_order_newest',
-                                'promotion_order_recompute', 'promotion_order_lock_people')),
-          'service_role cancel_promotion_order, service_role create_promotion_orders, service_role find_promotion_orders, service_role waive_promotion_change',
-          'only the server runs the four functions, and nothing runs the helpers');
+                                'promotion_order_recompute', 'promotion_order_lock_people', 'save_promotion_signatures', 'add_promotion_file', 'attach_promotion_file',
+                                'mark_promotion_file_unreadable', 'discard_promotion_file', 'save_paper_promotion_order', 'set_paper_fully_signed',
+                                'promotion_order_lock_files', 'promotion_order_file_orders', 'promotion_order_claim_file')),
+          'service_role add_promotion_file, service_role attach_promotion_file, service_role cancel_promotion_order, service_role create_promotion_orders, '
+          || 'service_role discard_promotion_file, service_role find_promotion_orders, service_role mark_promotion_file_unreadable, '
+          || 'service_role save_paper_promotion_order, service_role save_promotion_signatures, service_role set_paper_fully_signed, '
+          || 'service_role waive_promotion_change',
+          'only the server runs the eleven functions, and nothing runs the helpers');
 
 -- user 11: a super admin whose account is switched off. Sites 211-214 are for the accounts that may.
 insert into auth.users (id, email, aud, role) values (pg_temp.u(11), 'pgtap-po-11@pgtap.invalid', 'authenticated', 'authenticated');
@@ -209,6 +214,54 @@ select is((select concat_ws(' ', (select count(*) from public.promotion_orders),
 select is((select string_agg(pg_temp.four(pg_temp.u(n), 320 + n, 210 + n, null), '; ' order by n) from generate_series(1, 4) n),
           rtrim(repeat('none saved saved cancelled; ', 4), '; '),
           'a super admin, a department manager and admins with Materials and one of the two views are served');
+
+-- the seven functions of 20270416100200 as the server calls them for one account: upload n, a paper with key 340 + n and its file, then a tick on p_order.
+-- p_file NULL: the file this account has just uploaded
+create function pg_temp.seven(p_actor uuid, n int, p_order uuid, p_file uuid) returns text language plpgsql as $$
+declare
+  r text;
+  paper uuid;
+begin
+  r := pg_temp.run(0, format($q$select public.add_promotion_file(%L, %L, %L, %L, 'application/pdf', 1) ->> 'result'$q$, p_actor, pg_temp.u(600 + n), 'pgtap/up-' || n,
+                             lpad(n::text, 64, '0')));
+  p_file := coalesce(p_file, (select id from public.promotion_order_files where submission_id = pg_temp.u(600 + n)));
+  r := r || ' ' || pg_temp.run(0, format($q$select public.save_paper_promotion_order(%L, %L, %L::jsonb, '{}') ->> 'result'$q$, p_actor, pg_temp.u(340 + n),
+    jsonb_build_object('order_date', '1999-01-01', 'people_listed', false,
+      'sites', jsonb_build_array(jsonb_build_object('detachment_id', pg_temp.u(214), 'detachment_name', 'pgTAP orders site', 'lines', '[]'::jsonb)))));
+  paper := coalesce((select id from public.promotion_orders where request_key = pg_temp.u(340 + n)), p_order);
+  r := r || ' ' || pg_temp.run(0, format($q$select public.set_paper_fully_signed(%L, %L, true, 1) ->> 'result'$q$, p_actor, paper));
+  r := r || ' ' || pg_temp.run(0, format($q$select public.attach_promotion_file(%L, %L, array[%L]::uuid[], 1) ->> 'result'$q$, p_actor, p_file, paper));
+  r := r || ' ' || pg_temp.run(0, format($q$select public.mark_promotion_file_unreadable(%L, %L, %L, 'pgTAP reason') ->> 'result'$q$, p_actor, p_file, paper));
+  r := r || ' ' || pg_temp.run(0, format($q$select public.discard_promotion_file(%L, %L, 'pgTAP reason') ->> 'result'$q$, p_actor, p_file));
+  r := r || ' ' || pg_temp.run(0, format($q$select public.save_promotion_signatures(%L, %L, '[{"slot_no": 1, "signed_on": "1999-01-02"}]', 1) ->> 'result'$q$,
+                                         p_actor, p_order));
+  return r;
+end $$;
+insert into storage.objects (bucket_id, name) select 'promotion-orders', 'pgtap/up-' || n from generate_series(1, 4) n;
+-- one unsigned app order for each account that may (351-354); the refused ones are pointed at the first
+insert into public.promotion_orders (id, kind, order_number, order_date, request_key, created_by)
+select pg_temp.u(350 + n), 'app', 'PO-2999-000' || (n + 1), date '2001-03-01', pg_temp.u(350 + n), pg_temp.u(1) from generate_series(1, 4) n;
+insert into public.promotion_order_signatures (order_id, slot_no, role_label, name_printed)
+select pg_temp.u(350 + n), 1, 'Approved by', 'PO Officer One' from generate_series(1, 4) n;
+create temp table seven_before as
+  select concat_ws(' ', (select count(*) from public.promotion_orders), (select count(*) from public.promotion_order_files),
+                   (select count(*) from public.promotion_order_file_links), (select string_agg(state, ',' order by id) from public.promotion_order_files)) as s;
+-- catches: the account check missing or too wide on a function for signatures, files or papers
+select is((select string_agg(a.who || ': ' || pg_temp.seven(a.id, 10 + a.n, pg_temp.u(351), pg_temp.u(401)),
+                             '; ' order by a.n)
+             from (values (1, 'materials only', pg_temp.u(5)), (2, 'view without edit', pg_temp.u(6)), (3, 'all closed', pg_temp.u(7)), (4, 'supervisor', pg_temp.u(8)),
+                          (5, 'sa', pg_temp.u(9)), (6, 'guard', pg_temp.u(10)), (7, 'switched off', pg_temp.u(11)), (8, 'nobody', null::uuid)) a(n, who, id)),
+          (select string_agg(who || ': ' || rtrim(repeat('SQLSTATE 42501 ', 7)), '; ' order by n)
+             from unnest(array['materials only', 'view without edit', 'all closed', 'supervisor', 'sa', 'guard', 'switched off', 'nobody']) with ordinality w(who, n)),
+          'accounts without edit of Materials and view of Clients or HR are refused by all seven');
+select is((select concat_ws(' ', (select count(*) from public.promotion_orders), (select count(*) from public.promotion_order_files),
+                   (select count(*) from public.promotion_order_file_links), (select string_agg(state, ',' order by id) from public.promotion_order_files))),
+          (select s from seven_before), 'and they wrote nothing');
+-- catches: the account check locking out the people who work with orders
+select is((select string_agg(pg_temp.seven(pg_temp.u(n), n, pg_temp.u(350 + n), null), '; ' order by n)
+             from generate_series(1, 4) n),
+          rtrim(repeat('saved saved saved saved saved taken saved; ', 4), '; '),
+          'the four accounts that may are served by all seven');
 
 select * from finish();
 rollback;

@@ -1,5 +1,6 @@
--- Promotion orders: pgTAP for making orders, finding them again, cancelling and waving off a change (20270416100100). Rights are in
--- promotion_order_access.test.sql, two overlapping saves in scripts/sql-arms/20270416100100-promotion-order-races.mjs.
+-- Promotion orders: pgTAP for making orders, finding them again, cancelling and waving off a change (20270416100100), and for the signature ticks, the files
+-- and the orders typed in from papers (20270416100200). Rights are in promotion_order_access.test.sql, two overlapping saves in
+-- scripts/sql-arms/20270416100100-promotion-order-races.mjs.
 -- Each assertion names the production failure it catches. Synthetic data only (fixed UUIDs, .invalid addresses); everything rolls back.
 -- The functions are called as the service role, as the app does. Order dates are in 2001, so the numbers start at 0001 whatever the stack holds.
 begin;
@@ -216,6 +217,240 @@ select is(concat_ws(' ', pg_temp.waive(201, pg_temp.order_id(18), 'pgtap-a', 'pg
 select is((select string_agg(concat_ws('|', right(detachment_id::text, 3), order_id = pg_temp.order_id(18), fingerprint, reason, created_by = pg_temp.u(1)), ',')
              from public.promotion_order_waivers where detachment_id::text like '79510000%'),
           '201|t|pgtap-a|pgTAP first|t', 'one row, with the first reason');
+
+-- ===== signatures, files and papers (20270416100200) ================================================================================================================
+-- sites 211-216 for this part, 216 closed
+set local session_replication_role = replica;
+insert into public.detachments (id, name, area, city, client_id, status)
+select pg_temp.u(n), 'pgTAP orders fn site ' || n, 'NCR', 'Pgtap City', pg_temp.u(900), case n when 216 then 'terminated' else 'operational' end
+  from generate_series(211, 216) n;
+set local session_replication_role = origin;
+
+-- upload p_sub of the object "pgtap-fn/<p_sub>" (put in the bucket here unless p_object is false), with the digest numbered p_digest
+create function pg_temp.add(p_sub int, p_digest int, p_actor int default 1, p_object boolean default true) returns jsonb language plpgsql as $$
+begin
+  if p_object then
+    insert into storage.objects (bucket_id, name) values ('promotion-orders', 'pgtap-fn/' || p_sub) on conflict do nothing;
+  end if;
+  return pg_temp.run(format('select public.add_promotion_file(%L, %L, %L, %L, %L, 1000)', pg_temp.u(p_actor), pg_temp.u(p_sub), 'pgtap-fn/' || p_sub,
+                            lpad(p_digest::text, 64, '0'), 'application/pdf'));
+end $$;
+create function pg_temp.file(p_sub int) returns uuid language sql as $$ select id from public.promotion_order_files where submission_id = pg_temp.u(p_sub) $$;
+create function pg_temp.attach(p_sub int, p_orders uuid[], p_also boolean default false) returns jsonb language sql as $$
+  select pg_temp.run(format('select public.attach_promotion_file(%L, %L, %L::uuid[], 1, %L)', pg_temp.u(1), pg_temp.file(p_sub), p_orders, p_also)) $$;
+create function pg_temp.mark(p_sub int, p_order uuid, p_reason text default 'pgTAP blurred') returns text language sql as $$
+  select pg_temp.run(format('select public.mark_promotion_file_unreadable(%L, %L, %L, %L)', pg_temp.u(1), pg_temp.file(p_sub), p_order, p_reason)) ->> 'result' $$;
+create function pg_temp.discard(p_sub int, p_reason text default 'pgTAP wrong file') returns text language sql as $$
+  select pg_temp.run(format('select public.discard_promotion_file(%L, %L, %L)', pg_temp.u(1), pg_temp.file(p_sub), p_reason)) ->> 'result' $$;
+-- the ticks: slot number -> days before today (null: untick); a negative number is a day ahead
+create function pg_temp.tick(p_order uuid, p_ticks jsonb, p_version int) returns jsonb language sql as $$
+  select pg_temp.run(format('select public.save_promotion_signatures(%L, %L, %L::jsonb, %s)', pg_temp.u(1), p_order,
+    (select jsonb_agg(jsonb_build_object('slot_no', e.key::int, 'signed_on', pg_temp.today() - (e.value #>> '{}')::int)) from jsonb_each(p_ticks) e), p_version)) $$;
+create function pg_temp.fully(p_order uuid, p_value boolean, p_version int) returns jsonb language sql as $$
+  select pg_temp.run(format('select public.set_paper_fully_signed(%L, %L, %L, %s)', pg_temp.u(1), p_order, p_value, p_version)) $$;
+-- a site of a typed-in paper: one row naming p_person (null: a name only)
+create function pg_temp.psite(p_site int, p_person int default 501) returns jsonb language sql as $$
+  select jsonb_build_object('detachment_id', pg_temp.u(p_site), 'detachment_name', 'PO paper site ' || p_site, 'location', 'Pgtap City',
+    'lines', jsonb_build_array(jsonb_build_object('print_no', 1, 'employee_id', pg_temp.u(p_person), 'name_printed', 'PO Line One', 'position', 'Supervisor',
+      'supervisor_since', '2000-05-01', 'amount_source', 'not_on_paper'))) $$;
+create function pg_temp.paper(p_date date, p_fully boolean, variadic p_sites jsonb[]) returns jsonb language sql as $$
+  select jsonb_build_object('order_date', p_date::text, 'people_listed', true, 'paper_fully_signed', p_fully, 'sites', to_jsonb(p_sites)) $$;
+create function pg_temp.save_paper(p_key int, p_paper jsonb, p_subs int[], p_actor int default 1) returns jsonb language sql as $$
+  select pg_temp.run(format('select public.save_paper_promotion_order(%L, %L, %L::jsonb, %L::uuid[])', pg_temp.u(p_actor), pg_temp.u(p_key), p_paper,
+    coalesce((select array_agg(coalesce(pg_temp.file(x), pg_temp.u(x)) order by n) from unnest(p_subs) with ordinality t(x, n)), '{}'))) $$;
+create function pg_temp.at(p_order uuid) returns text language sql as $$ select state || ' ' || version from public.promotion_orders where id = p_order $$;
+-- everything an order holds that a later call could change
+create function pg_temp.whole(p_order uuid) returns text language sql as $$
+  select concat_ws('|', o.state, o.version, o.signed_at is null, o.paper_fully_signed,
+    (select string_agg(concat_ws('/', right(l.file_id::text, 6), l.readable), ',' order by l.file_id) from public.promotion_order_file_links l where l.order_id = o.id),
+    (select string_agg(concat_ws('/', g.slot_no, g.signed_on, g.ticked_at is not null), ',' order by g.slot_no) from public.promotion_order_signatures g
+      where g.order_id = o.id))
+    from public.promotion_orders o where o.id = p_order $$;
+create function pg_temp.files() returns text language sql as $$
+  select coalesce(string_agg(right(submission_id::text, 3) || '=' || state, ' ' order by submission_id), '-') from public.promotion_order_files
+   where submission_id::text like '79510000%' $$;
+
+-- one save, three orders (a, b, c)
+select pg_temp.create(31, pg_temp.ord('2001-03-01', pg_temp.site(211)), pg_temp.ord('2001-03-01', pg_temp.site(212)), pg_temp.ord('2001-03-01', pg_temp.site(213)));
+create temp table o as select pg_temp.order_id(31, 1) as a, pg_temp.order_id(31, 2) as b, pg_temp.order_id(31, 3) as c;
+
+-- ----- signed needs every tick and a readable file -------------------------------------------------------------------------------------------------------------
+-- catches: an order read as signed with no paper on file
+select is((select r ->> 'result' || ' ' || (r ->> 'state') || ' ' || (r ->> 'version') from pg_temp.tick((select a from o), '{"1": 0, "2": 1}', 1) r),
+          'saved waiting 2', 'all lines ticked without a file: still waiting');
+
+-- ----- an upload -----------------------------------------------------------------------------------------------------------------------------------------------
+-- catches: a row for an object that was never uploaded
+select is(pg_temp.add(601, 1, 1, false) #>> '{}', 'SQLSTATE 22023', 'no object in the bucket: no row');
+select is(pg_temp.add(601, 1) ->> 'result', 'saved', 'an uploaded object becomes a waiting file');
+-- catches: a retry making a second row, or one account (or another file) answering for someone's upload id
+select is(concat_ws(' ', (select (r ->> 'result') || ' ' || (r ->> 'repeat') || ' ' || ((r ->> 'file_id')::uuid = pg_temp.file(601))::text from pg_temp.add(601, 1) r),
+                    pg_temp.add(601, 1, 2) #>> '{}', pg_temp.add(601, 2) #>> '{}'),
+          'saved true true SQLSTATE 42501 SQLSTATE 22023', 'the same upload again returns its row; another account or digest is refused');
+-- catches: the same scan filed twice
+select ok((select r ->> 'result' = 'duplicate' and (r ->> 'file_id')::uuid = pg_temp.file(601) and r -> 'orders' = '[]' from pg_temp.add(602, 1) r),
+          'the same digest again: duplicate, naming the file');
+select is(pg_temp.files(), '601=inbox', 'one row in all');
+
+-- ----- one scan, three orders ----------------------------------------------------------------------------------------------------------------------------------
+select is((select pg_temp.attach(601, array[a, b]) ->> 'result' from o), 'saved', 'one scan is linked to two orders');
+select is((select pg_temp.at(a) || ', ' || pg_temp.at(b) from o), 'signed 3, waiting 2', 'the ticked one is signed, the other waits for its ticks');
+-- catches: a retry after a lost answer counting as a change
+select is((select pg_temp.attach(601, array[a, b]) ->> 'repeat' || ' ' || pg_temp.at(a) from o), 'true signed 3', 'the same attach again changes nothing');
+-- catches: one file claimed for another order by accident
+select ok((select r ->> 'result' = 'taken' and jsonb_array_length(r -> 'orders') = 2
+              and r -> 'orders' @> jsonb_build_array(jsonb_build_object('order_number', (select order_number from public.promotion_orders where id = o.a)))
+             from o, pg_temp.attach(601, array[o.c]) r), 'a file in use is refused, naming its orders');
+select is((select pg_temp.attach(601, array[c], true) ->> 'result' from o), 'saved', 'adding one more order on purpose is allowed');
+select pg_temp.tick(b, '{"1": 0, "2": 0}', 2), pg_temp.tick(c, '{"1": 0, "2": 0}', 2) from o;
+select is((select concat_ws(', ', pg_temp.at(a), pg_temp.at(b), pg_temp.at(c)) from o), 'signed 3, signed 3, signed 3', 'all three orders of the scan are signed');
+
+-- ----- unreadable for one order --------------------------------------------------------------------------------------------------------------------------------
+select is((select concat_ws(' ', pg_temp.mark(601, b, '  '), pg_temp.mark(601, null), pg_temp.mark(601, pg_temp.order_id(11))) from o),
+          'reason_needed taken not_found', 'a blank reason, a file in use without an order, and an order the file is not on are refused');
+select is((select pg_temp.mark(601, b) from o), 'saved', 'the scan cannot be read for one order');
+-- catches: one unreadable page taking the signature away from the other orders of a scan
+select is((select concat_ws(', ', pg_temp.at(a), pg_temp.at(b), pg_temp.at(c)) from o), 'signed 3, waiting 4, signed 3', 'only that order waits again');
+select is((select pg_temp.attach(601, array[b]) ->> 'result' from o), 'unreadable', 'and the same scan cannot be attached to it again');
+
+-- ----- unticking -----------------------------------------------------------------------------------------------------------------------------------------------
+-- catches: a signed order staying signed after a tick is taken back
+select is((select pg_temp.tick(c, '{"2": null}', 3) ->> 'state' from o), 'waiting', 'unticking one line puts the order back to waiting');
+select is((select concat_ws('|', o2.signed_at is null, g.signed_on is null, g.ticked_by is null, g.ticked_at is null)
+             from o, public.promotion_orders o2, public.promotion_order_signatures g where o2.id = o.c and g.order_id = o.c and g.slot_no = 2),
+          't|t|t|t', 'and clears the day, who and when');
+-- catches: a form that sends every line again rewriting who ticked, or turning other users' pages stale
+update public.promotion_order_signatures set ticked_by = pg_temp.u(2) where order_id = (select c from o) and slot_no = 1;
+select is((select pg_temp.tick(c, '{"1": 0}', 4) ->> 'version' from o), '4', 'a line sent with the day it has changes nothing');
+select is((select ticked_by = pg_temp.u(2) from public.promotion_order_signatures where order_id = (select c from o) and slot_no = 1), true,
+          'its ticker stays');
+select is((select pg_temp.tick(c, '{"2": 0}', 4) ->> 'state' from o), 'signed', 'ticking it again signs the order');
+-- catches: a day that has not come, a tick over a change the user has not seen, or a line that does not exist
+select is((select concat_ws(' ', pg_temp.tick(c, '{"1": -1}', 5) ->> 'result', pg_temp.tick(c, '{"1": 2}', 4) ->> 'result',
+                            pg_temp.tick(c, '{"1": 2, "9": 0}', 5) ->> 'result', pg_temp.at(c),
+                            pg_temp.run(format('select public.save_promotion_signatures(%L, %L, %L::jsonb, 5)', pg_temp.u(1), c, '[{"slot_no": 1}]')) #>> '{}')
+             from o), 'future stale not_found signed 5 SQLSTATE 22023', 'each is refused and nothing changes');
+
+-- ----- the last readable file ----------------------------------------------------------------------------------------------------------------------------------
+select pg_temp.add(603, 3);
+select pg_temp.attach(603, array[a]) from o;
+select pg_temp.mark(601, a) from o;
+select is((select pg_temp.at(a) from o), 'signed 5', 'with a second readable file the order stays signed');
+-- catches: an order left signed with no file that can be read
+select pg_temp.mark(603, a) from o;
+select is((select pg_temp.at(a) || ' ' || (select signed_at is null from public.promotion_orders where id = o.a) from o), 'waiting 6 true',
+          'without a readable file it waits again');
+
+-- ----- a cancelled order never changes -------------------------------------------------------------------------------------------------------------------------
+select pg_temp.cancel(c, 'pgTAP reason', 5) from o;
+select pg_temp.add(604, 4);
+create temp table whole_c as select pg_temp.whole(c) as s from o;
+-- catches: a tick or a file after the cancel bringing the order back or rewriting its record
+select is((select concat_ws(' ', pg_temp.tick(c, '{"1": null}', 6) ->> 'result', pg_temp.attach(603, array[c], true) ->> 'result',
+                            pg_temp.attach(604, array[a, c]) ->> 'result', pg_temp.mark(601, c)) from o),
+          'cancelled cancelled cancelled cancelled', 'ticks, files and unreadable marks are refused');
+select is((select pg_temp.whole(c) from o), (select s from whole_c), 'and the order is as it was');
+select is(pg_temp.files(), '601=used 603=used 604=inbox', 'the file offered with a cancelled order stays waiting');
+
+-- ----- files that wait -----------------------------------------------------------------------------------------------------------------------------------------
+-- catches: an unreadable or wrong upload blocking a better copy for ever, or a file on an order being thrown away
+select is(concat_ws(' ', pg_temp.mark(604, null, ''), pg_temp.mark(604, null), (select pg_temp.attach(604, array[a]) ->> 'result' from o),
+                    pg_temp.add(605, 4) ->> 'result'), 'reason_needed saved unreadable saved', 'an unreadable waiting file takes no order, and its digest is free');
+select is(concat_ws(' ', pg_temp.discard(605, ' '), pg_temp.discard(605), pg_temp.discard(605), pg_temp.discard(604), pg_temp.discard(601),
+                    (select pg_temp.attach(605, array[a]) ->> 'result' from o), pg_temp.add(606, 4) ->> 'result'),
+          'reason_needed saved saved saved taken not_found saved', 'a file on no order can be set aside, which frees its digest');
+select is(pg_temp.files(), '601=used 603=used 604=discarded 605=discarded 606=inbox', 'the files end as said');
+
+-- ----- an order keeps what was printed -------------------------------------------------------------------------------------------------------------------------
+create function pg_temp.printed(p_order uuid) returns text language sql as $$
+  select concat_ws('|', o.order_number, o.order_date, o.header, o.changes, o.allowance_before, o.allowance_after,
+    (select jsonb_agg(to_jsonb(s) - 'id' order by s.site_no) from public.promotion_order_sites s where s.order_id = o.id),
+    (select jsonb_agg(to_jsonb(l) - 'id' order by s.site_no, l.print_no) from public.promotion_order_sites s join public.promotion_order_lines l on l.site_id = s.id
+      where s.order_id = o.id),
+    (select jsonb_agg(jsonb_build_array(g.role_label, g.name_printed, g.title_printed) order by g.slot_no) from public.promotion_order_signatures g
+      where g.order_id = o.id))
+    from public.promotion_orders o where o.id = p_order $$;
+create temp table printed_a as select pg_temp.printed(a) as s from o;
+set local session_replication_role = replica;
+update public.detachments set name = 'pgTAP renamed site' where id = pg_temp.u(211);
+update public.employees set full_name = 'PO Renamed', detachment_id = pg_temp.u(214), status = 'resigned' where id = pg_temp.u(501);
+update public.promotion_order_signatories set name = 'PO Other Officer', title = 'Other';
+update public.allowance_tiers set amount = amount + 100, per_guard_addl = per_guard_addl + 10;
+set local session_replication_role = origin;
+-- catches: a saved order that follows the live roster, officers or rates instead of keeping what was printed
+select is((select pg_temp.printed(a) from o), (select s from printed_a), 'rename, transfer, exit, a new signatory and new rates leave the order as it was');
+
+-- ----- orders typed in from papers -----------------------------------------------------------------------------------------------------------------------------
+create temp table history as select count(*) as n from public.supervisor_position_history;
+select pg_temp.add(611, 11), pg_temp.add(612, 12);
+create temp table p as select pg_temp.save_paper(41, pg_temp.paper('1999-05-01', true, pg_temp.psite(216), pg_temp.psite(212)), '{611,612}') as r;
+-- catches: a paper given a number, refused for a closed site or an old date, or not read as signed
+select is((select concat_ws('|', r ->> 'result', r -> 'orders' -> 0 ->> 'order_number', o2.kind, o2.state, o2.version, o2.order_date, o2.people_listed,
+                            o2.paper_fully_signed, (select count(*) from public.promotion_order_signatures g where g.order_id = o2.id),
+                            (select count(*) from public.promotion_order_file_links l where l.order_id = o2.id))
+             from p, public.promotion_orders o2 where o2.id = pg_temp.order_id(41)),
+          'saved|paper|signed|2|1999-05-01|t|t|0|2', 'a paper with its files is saved as signed, with no number and no signature lines');
+select is((select string_agg(concat_ws('/', right(s.detachment_id::text, 3), s.previous_order_id, l.name_printed, l.employee_id = pg_temp.u(501), l.amount_source,
+                                       l.client_amount, l.agency_amount), ',' order by s.site_no)
+             from public.promotion_order_sites s join public.promotion_order_lines l on l.site_id = s.id where s.order_id = pg_temp.order_id(41)),
+          '216/PO Line One/t/not_on_paper,212/PO Line One/t/not_on_paper', 'its sites and rows are stored, with no amounts');
+-- catches: a paper being taken as proof of an unbroken position
+select is((select count(*) from public.supervisor_position_history), (select n from history), 'no position history is written');
+-- catches: a retry after a lost answer being refused because its own files are now in use
+select ok((select v ->> 'result' = 'saved' and (v ->> 'repeat')::boolean and v -> 'orders' = p.r -> 'orders'
+             from p, pg_temp.save_paper(41, pg_temp.paper('1999-05-01', true, pg_temp.psite(216)), '{611,612}') v), 'the same request again returns the same order');
+select is(pg_temp.find(1, 41) -> 'orders', (select r -> 'orders' from p), 'a look-up finds it');
+-- catches: one request key answering for the other kind of save, or for another account
+select is(concat_ws(' ', pg_temp.save_paper(31, pg_temp.paper('1999-05-01', true, pg_temp.psite(214)), '{}') #>> '{}',
+                    pg_temp.create(41, pg_temp.ord('2001-03-01', pg_temp.site(214))) #>> '{}',
+                    pg_temp.save_paper(41, pg_temp.paper('1999-05-01', true, pg_temp.psite(214)), '{}', 2) #>> '{}'),
+          'SQLSTATE 22023 SQLSTATE 22023 SQLSTATE 42501', 'a key of the other kind or of another account is refused');
+
+-- catches: a refused paper leaving an order, or claiming the files it was offered with
+select pg_temp.add(613, 13);
+create temp table before7 as select pg_temp.stock() || ' ' || pg_temp.files() as s;
+select ok((select v ->> 'result' = 'taken' and (v ->> 'file_id')::uuid = pg_temp.file(611) and jsonb_array_length(v -> 'orders') = 1
+             from pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(214)), '{613,611}') v), 'a file in use: taken, naming it');
+select is(concat_ws(' ', pg_temp.save_paper(42, pg_temp.paper(pg_temp.today() + 1, true, pg_temp.psite(214)), '{613}') ->> 'result',
+                    pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(214)), '{613,604}') ->> 'result',
+                    pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(214)), '{613,999}') ->> 'result',
+                    pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(299)), '{613}') ->> 'result',
+                    pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(214, 599)), '{613}') ->> 'result'),
+          'date_too_late not_found not_found not_found not_found', 'a future date, a gone file, site or record are refused');
+select pg_temp.mark(613, null);
+select is(pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(214)), '{613}') ->> 'result', 'unreadable', 'an unreadable file is refused');
+select is(pg_temp.stock() || ' ' || replace(pg_temp.files(), '613=unreadable', '613=inbox'), (select s from before7), 'and none of them wrote anything');
+
+-- catches: a malformed paper (amounts typed in, a blank name, people both listed and not) being stored
+select is(
+  (select string_agg(b.name || '=' || (pg_temp.save_paper(43, b.body, '{}') #>> '{}'), ' ' order by b.n)
+     from (select pg_temp.paper('1999-05-01', true, pg_temp.psite(214)) as o) g,
+     lateral (values
+       (1, 'amount', jsonb_set(g.o, '{sites,0,lines,0,client_amount}', '100')),
+       (2, 'app_source', jsonb_set(g.o, '{sites,0,lines,0,amount_source}', '"recorded"')),
+       (3, 'blank_name', jsonb_set(g.o, '{sites,0,lines,0,name_printed}', '" "')),
+       (4, 'not_listed_with_line', g.o || '{"people_listed": false}'),
+       (5, 'listed_without_line', jsonb_set(g.o, '{sites,0,lines}', '[]')),
+       (6, 'no_site', g.o || '{"sites": []}'),
+       (7, 'fully_text', g.o || '{"paper_fully_signed": "yes"}'),
+       (8, 'numbered', g.o || '{"order_number": "PO-1999-0001"}')) b(n, name, body)),
+  'amount=SQLSTATE 22023 app_source=SQLSTATE 22023 blank_name=SQLSTATE 22023 not_listed_with_line=SQLSTATE 22023 listed_without_line=SQLSTATE 22023 '
+  || 'no_site=SQLSTATE 22023 fully_text=SQLSTATE 22023 numbered=SQLSTATE 22023', 'each malformed paper is refused as one');
+
+-- a paper without people, its "fully signed" not answered, whose scan is already in use
+select pg_temp.save_paper(44, pg_temp.paper('1999-06-01', null, jsonb_set(pg_temp.psite(215), '{lines}', '[]')) || '{"people_listed": false}', '{}');
+create temp table q as select pg_temp.order_id(44) as id;
+select is((select pg_temp.attach(611, array[id], true) ->> 'result' || ' ' || pg_temp.at(id) from q), 'saved waiting 2',
+          'a scan in use is added to a paper saved without files; not answered, it waits');
+-- catches: the answer "fully signed" not correctable, or correctable over a change the user has not seen
+select is((select concat_ws(' ', pg_temp.fully(id, true, 2) ->> 'state', pg_temp.fully(id, true, 2) ->> 'result', pg_temp.fully(id, true, 3) ->> 'version',
+                            pg_temp.fully(id, false, 3) ->> 'state', pg_temp.fully(id, null, 4) ->> 'version', pg_temp.fully(pg_temp.u(999), true, 1) ->> 'result')
+             from q), 'signed stale 3 waiting 5 not_found', 'the answer can be given and corrected');
+-- catches: a paper call on an app order, or ticks on a paper
+select is((select concat_ws(' ', pg_temp.fully(o.a, true, 6) #>> '{}', pg_temp.tick(q.id, '{"1": 0}', 5) #>> '{}') from o, q),
+          'SQLSTATE 22023 SQLSTATE 22023', 'each kind keeps to its own calls');
+select pg_temp.cancel(id, 'pgTAP reason', 5) from q;
+select is((select pg_temp.fully(id, true, 6) ->> 'result' || ' ' || pg_temp.at(id) from q), 'cancelled cancelled 6', 'a cancelled paper takes no answer');
 
 select * from finish();
 rollback;

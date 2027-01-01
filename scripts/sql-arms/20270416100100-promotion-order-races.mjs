@@ -1,11 +1,11 @@
 // scripts/sql-arms/20270416100100-promotion-order-races.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// Making promotion orders (20270416100100): what one session cannot show, two overlapping saves. The one-session proofs (rules, results, rights) are
+// Making promotion orders (20270416100100) and claiming their files (20270416100200): what one session cannot show, two overlapping saves. The one-session proofs (rules, results, rights) are
 // supabase/tests/promotion_order_functions.test.sql and promotion_order_access.test.sql.
 //
 // WORLD: the order tables as 20270416100000 creates them (its sections 1-5), the real admin-tier and Materials helpers, and only the columns of profiles,
-// detachments, employees and the section restrictions that the functions read. The payload is the functions migration. RLS is not modelled (the sessions
+// detachments, employees and the section restrictions that the functions read. The payload is the two functions migrations. RLS is not modelled (the sessions
 // are the table owner): row and advisory locks do not depend on it.
 //
 // HARNESS (as 20270328110100-supervisor-save-races.mjs): two or more dblink sessions; one saves inside an open transaction, the other is sent and must be
@@ -14,17 +14,19 @@
 //   A   two saves for different sites in one year get different numbers.
 //   B   two saves for one site: the second waits, is judged against the first one's order and is refused.
 //   C   the same request twice at once: one set of orders; a look-up during the first try waits for it, and says busy rather than none when it cannot.
+//   D   one file in the inbox, two orders: the second attach waits and is answered taken.
 import fs from 'node:fs'
 import { assert, slice } from './lib/kit.mjs'
 
 const mig = (name) => `supabase/migrations/${name}`
 const TABLES = mig('20270416100000_promotion_order_tables.sql')
-const FNS = fs.readFileSync(mig('20270416100100_promotion_order_functions.sql'), 'utf8')
+const FNS = [mig('20270416100100_promotion_order_functions.sql'), mig('20270416100200_promotion_order_papers.sql')]
+  .map((f) => fs.readFileSync(f, 'utf8')).join('\n')
 
 // a control mutation must hit exactly once, or the control could be the real migration
-function once(from, to) {
-  if (FNS.split(from).length !== 2) throw new Error(`control: expected exactly one "${from}"`)
-  return FNS.replace(from, () => to)
+function once(from, to, source = FNS) {
+  if (source.split(from).length !== 2) throw new Error(`control: expected exactly one "${from}"`)
+  return source.replace(from, () => to)
 }
 // the number is read without holding the counter row, then written
 const NO_COUNTER_LOCK = once(
@@ -38,11 +40,18 @@ const NO_COUNTER_LOCK = once(
 `)
 const NO_SITE_LOCK = once(`    PERFORM pg_advisory_xact_lock(hashtextextended('promotion_order_site:' || v_site::text, 0));\n`, '    NULL;\n')
 const NO_REQUEST_LOCK = once(`  PERFORM pg_advisory_xact_lock(hashtextextended('promotion_order_request:' || p_request_key::text, 0));\n`, '  NULL;\n')
+// both guards of a claim taken out: the file row is not locked, and the claim no longer asks for an inbox file
+const NO_FILE_CLAIM = once(
+  `  PERFORM 1 FROM public.promotion_order_files f WHERE f.id = ANY (p_files) ORDER BY f.id FOR UPDATE;\n`, '  NULL;\n',
+  once(`WHERE f.id = p_file AND f.state = 'inbox';`, 'WHERE f.id = p_file;'))
 
 const uid = (n) => `79500000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ACTOR = uid(1)
 const SITE_1 = uid(201)
 const SITE_2 = uid(202)
+const ORDER_1 = uid(301)
+const ORDER_2 = uid(302)
+const FILE = uid(401)
 
 const fixture = `
 CREATE TABLE public.profiles (id uuid PRIMARY KEY, roles text[] NOT NULL DEFAULT '{}', status text NOT NULL DEFAULT 'active',
@@ -74,6 +83,9 @@ CREATE FUNCTION fx.create_sql(p_key int, p_site uuid, p_date date DEFAULT '2025-
       'signatures', '[{"role_label": "Approved by", "name_printed": "Race Officer One"}]'::jsonb))) $f$;
 CREATE FUNCTION fx.find_sql(p_key int) RETURNS text LANGUAGE sql AS $f$
   SELECT format('SELECT public.find_promotion_orders(%L, %L)::text', '${ACTOR}', ('79500000-0000-4000-8000-' || lpad(p_key::text, 12, '0'))::uuid) $f$;
+
+CREATE FUNCTION fx.attach_sql(p_order uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT format('SELECT public.attach_promotion_file(%L, %L, %L::uuid[], NULL)::text', '${ACTOR}', '${FILE}', ARRAY[p_order]) $f$;
 
 -- readers
 CREATE FUNCTION fx.reply(p_step text) RETURNS jsonb LANGUAGE sql AS $f$ SELECT detail::jsonb FROM fx.out WHERE step = p_step AND outcome = 'ok' $f$;
@@ -169,6 +181,23 @@ ${must(`fx.reply('two') ->> 'result' = 'saved' AND (fx.reply('two') ->> 'repeat'
 ${must(`fx.reply('look') ->> 'result' = 'found' AND fx.reply('look') -> 'orders' = fx.reply('one') -> 'orders'`, 'same request: the look-up must wait and find them')}
 ${assert(`(SELECT count(*) = 1 FROM public.promotion_orders)`, 'same request: one set of orders')}`
 
+// two waiting orders and one file in the inbox
+const checkOneFile = `
+INSERT INTO public.promotion_orders (id, kind, order_number, order_date, request_key, created_by)
+VALUES ('${ORDER_1}', 'app', 'PO-2025-9001', '2025-06-02', '${ORDER_1}', '${ACTOR}'),
+  ('${ORDER_2}', 'app', 'PO-2025-9002', '2025-06-02', '${ORDER_2}', '${ACTOR}');
+INSERT INTO public.promotion_order_files (id, path, submission_id, sha256, mime, bytes, uploaded_by)
+VALUES ('${FILE}', 'race/one', '${FILE}', repeat('a', 64), 'application/pdf', 1, '${ACTOR}');
+${conn('one', 'two')}
+${begin('one')}
+SELECT fx.call('one', fx.attach_sql('${ORDER_1}'));
+SELECT fx.send('two', fx.attach_sql('${ORDER_2}'));
+SELECT fx.wait_blocked('two', 'one');
+${commit('one')}
+SELECT fx.finish('two');
+${must(`fx.reply('one') ->> 'result' = 'saved' AND fx.reply('two') ->> 'result' = 'taken'`, 'one file: only one of two orders may take it')}
+${assert(`(SELECT count(*) = 1 AND bool_and(order_id = '${ORDER_1}') FROM public.promotion_order_file_links)`, 'one file: linked to the first order only')}`
+
 // an arm and its control: the same check; the control runs the mutated payload and must report
 const pair = (name, control, { check, payload, expectError }) => [
   { name, check, expect: 'pass' },
@@ -189,5 +218,8 @@ export default {
     ...pair('C. the same request twice at once makes one set of orders, and a look-up waits for the first try',
       'C control: without the request lock a look-up during the first try answers none',
       { check: checkSameRequest, payload: NO_REQUEST_LOCK, expectError: 'a look-up during a first try that does not end must answer busy' }),
+    ...pair('D. one file in the inbox, two orders: the second is answered taken',
+      'D control: without the file lock and the inbox condition of the claim, both orders get the file',
+      { check: checkOneFile, payload: NO_FILE_CLAIM, expectError: 'one file: only one of two orders may take it' }),
   ],
 }

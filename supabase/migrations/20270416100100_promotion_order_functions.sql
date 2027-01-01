@@ -347,7 +347,12 @@ BEGIN
   BEGIN
     PERFORM public.promotion_order_lock_request(p_request_key);
     v_saved := public.promotion_order_request_orders(p_actor, p_request_key);
-    IF v_saved IS NOT NULL THEN RETURN jsonb_build_object('result', 'saved', 'orders', v_saved, 'repeat', true); END IF;
+    IF v_saved IS NOT NULL THEN
+      IF EXISTS (SELECT 1 FROM public.promotion_orders o WHERE o.request_key = p_request_key AND o.kind <> 'app') THEN
+        RAISE EXCEPTION 'create_promotion_orders: this request key saved an order typed in from a paper' USING ERRCODE = '22023';
+      END IF;
+      RETURN jsonb_build_object('result', 'saved', 'orders', v_saved, 'repeat', true);
+    END IF;
     PERFORM public.promotion_order_lock_sites(v_det);
     v_today := (clock_timestamp() AT TIME ZONE 'Asia/Manila')::date;
 

@@ -2409,5 +2409,40 @@ select ok((select count(*) = 1 and bool_and(resolution = 'overwritten')
 select ok((select time_out = '2026-08-12 19:00+08' and hours_rendered = 12 and confirmed_by is null and confirmed_at is null
              from public.dtr_entries where guard_id = pg_temp.g(675) and work_date = '2026-08-12'), 'allow (#676): a confirmed record that was never hand-edited is still updated and reopened');
 
+-- ====================================================================================================================================
+-- #796 (20270418100000): a Day-Off refused on a hand-edited record is logged. Guards 690-692, post 1, 2026-08-12. 690 is a record staff ADDED by hand, in the columns createDtrEntry writes
+-- (no source, so it takes the column default 'soundoff'); 691 is a hand-set day off; 692 is a record nobody hand-edited.
+-- ====================================================================================================================================
+insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n from generate_series(690, 692) n;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, hours_rendered, hours_worked, status, shift, is_extension, manually_edited_by, manually_edited_at, edit_reason_code)
+  values (pg_temp.g(690), pg_temp.d(1), '2026-08-12', 8, 8, 'present', 'DS', false, pg_temp.u(1), now(), 'no_soundoff_submitted');
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, source, hours_worked, manually_edited_at, manually_edited_by)
+  values (pg_temp.g(691), pg_temp.d(1), '2026-08-12', 'day_off', 'soundoff', 0, now(), pg_temp.u(1));
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, source, hours_worked, hours_rendered, confirmed_by, confirmed_at)
+  values (pg_temp.g(692), pg_temp.d(1), '2026-08-12', 'present', 'soundoff', 8, 8, pg_temp.u(5), '2026-08-13 09:00+08');
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at)
+  select pg_temp.so(n * 10 + 2), pg_temp.g(n), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 09:00+08' from unnest(array[690, 691, 692]) n;
+
+-- FAILS IF a Day-Off replaces a record staff added by hand, and the pay run loses the typed hours
+select ok((select status = 'present' and source = 'soundoff' and hours_worked = 8 and hours_rendered = 8
+             from public.dtr_entries where guard_id = pg_temp.g(690) and work_date = '2026-08-12'), 'deny (#796): a Day-Off leaves a record staff added by hand, and its hours, as they were');
+-- FAILS IF that refused Day-Off leaves no trace because the record's source is 'soundoff', so the office never learns the guard reported a day off
+select ok((select count(*) = 1 and bool_and(resolution = 'kept_prior' and prior_hours_worked = 8 and new_hours_worked = 0 and new_status = 'day_off')
+             from public.dtr_source_conflicts where guard_id = pg_temp.g(690) and work_date = '2026-08-12'), 'deny (#796): the refused Day-Off is logged once as kept_prior');
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  (pg_temp.so(6903), pg_temp.g(690), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 10:00+08');
+-- FAILS IF every repeat of the same Day-Off adds another line for the same unchanged record
+select is((select count(*)::int from public.dtr_source_conflicts where guard_id = pg_temp.g(690) and work_date = '2026-08-12'), 1,
+  'deny (#796): the same Day-Off filed again writes no second line');
+-- FAILS IF a Day-Off that agrees with a hand-set day off is listed as a disagreement
+select ok((select status = 'day_off' from public.dtr_entries where guard_id = pg_temp.g(691) and work_date = '2026-08-12')
+             and not exists (select 1 from public.dtr_source_conflicts where guard_id = pg_temp.g(691) and work_date = '2026-08-12'),
+  'allow (#796): a Day-Off on a hand-set day off writes no line');
+-- FAILS IF the hand-edit rule also freezes a record nobody hand-edited, so the guard's Day-Off no longer replaces it (or replacing it starts to log a line)
+select ok((select status = 'day_off' and hours_worked = 0 and hours_rendered is null and confirmed_by is null and confirmed_at is null
+             from public.dtr_entries where guard_id = pg_temp.g(692) and work_date = '2026-08-12')
+             and not exists (select 1 from public.dtr_source_conflicts where guard_id = pg_temp.g(692) and work_date = '2026-08-12'),
+  'allow (#796): a Day-Off still replaces a record nobody hand-edited, with no line');
+
 select * from finish();
 rollback;

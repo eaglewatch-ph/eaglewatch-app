@@ -1,6 +1,6 @@
 // Saving new orders. The request key names one Save of one page: whatever is pressed again with it, the orders are made
 // once, and no answer says "not saved" without first looking whether an earlier try saved them. Orders found that way are
-// the answer only when they have the date and detachments being saved now. The caller gates first.
+// the answer only when they have the date and detachments, as printed, being saved now. The caller gates first.
 import 'server-only'
 import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { createClient } from '@/lib/supabase/server'
@@ -48,11 +48,11 @@ function saved(requestKey: string, orders: SavedRef[]): SaveOrdersResult {
   return { ok: true, data: { requestKey, orders } }
 }
 
-/** The same order date and the same detachments on each order, whatever the order of either. */
+/** The same order date, and the same detachments on each order in the order they print. Which order comes first does not matter. */
 function sameSave(made: SavedOrder[], input: SaveOrdersInput): boolean {
-  const groups = (lists: (string | null)[][]) => JSON.stringify(lists.map((ids) => [...ids].sort()).sort())
+  const groups = (lists: (string | null)[][]) => JSON.stringify([...lists].sort())
   return made.every((o) => o.orderDate === input.orderDate)
-    && groups(made.map((o) => o.sites.map((s) => s.detachmentId))) === groups(input.orders.map((o) => o.siteIds))
+    && groups(made.map((o) => o.sites.map((s) => s.detachmentId))) === groups(input.orders.map((o) => [...new Set(o.siteIds)]))
 }
 
 /** The answer when this request key has saved `orders`: saved, unless what is being saved now is something else. */

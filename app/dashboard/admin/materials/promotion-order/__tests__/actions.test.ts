@@ -52,7 +52,7 @@ function answers(queued: Record<string, unknown[]>) {
 const called = () => m.rpc.mock.calls.map((c) => c[0])
 
 const drafts = (fingerprint: string, readiness: unknown[] = []) => ({ fingerprint, orders: [{ sites: [], readiness }] })
-const save = () => savePromotionOrders({ requestKey: KEY, orderDate: '2027-01-02', orders: [{ siteIds: [SITE] }], fingerprint: 'seen' })
+const save = (siteIds = [SITE]) => savePromotionOrders({ requestKey: KEY, orderDate: '2027-01-02', orders: [{ siteIds }], fingerprint: 'seen' })
 const finish = () => finishScanUpload({ submissionId: KEY, orderIds: [ID], mime: 'application/pdf', pageNo: null })
 const stored = (text: string) => m.download.mockResolvedValue({ data: new Blob([text]), error: null })
 
@@ -137,12 +137,14 @@ describe('savePromotionOrders', () => {
 
   // The second press after a lost answer would open the first orders and drop the date or detachment changed since.
   it.each([
-    ['another date', { orderDate: '2027-01-01', sites: [{ detachmentId: SITE }] }],
-    ['other detachments', { orderDate: '2027-01-02', sites: [{ detachmentId: SITE }, { detachmentId: ID }] }],
-  ])('does not call it saved when the first save has %s', async (_what, first) => {
+    ['another date', { orderDate: '2027-01-01', sites: [{ detachmentId: SITE }] }, [SITE]],
+    ['other detachments', { orderDate: '2027-01-02', sites: [{ detachmentId: SITE }, { detachmentId: ID }] }, [SITE]],
+    // The names, location and lines print in this order.
+    ['the detachments joined the other way round', { orderDate: '2027-01-02', sites: [{ detachmentId: SITE }, { detachmentId: ID }] }, [ID, SITE]],
+  ])('does not call it saved when the first save has %s', async (_what, first, siteIds) => {
     answers({ find_promotion_orders: [found] })
     m.loadBatch.mockResolvedValue([first])
-    expect(await save()).toEqual({ error: expect.stringContaining('PO-2027-0001'), code: 'saved_before' })
+    expect(await save(siteIds)).toEqual({ error: expect.stringContaining('PO-2027-0001'), code: 'saved_before' })
     expect(m.revalidate).toHaveBeenCalled()
   })
 

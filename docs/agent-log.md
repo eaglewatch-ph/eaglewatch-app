@@ -457,3 +457,4 @@ full record.
 - 2027-01-01 · #841 · Guard Guide: the back-to-duty sample shows the proof that is really needed · risk low · rounds 1 · arbiter 0 · merged — prod smoke pending · Codex 7d: 907 runs (361 high)
 - 2027-01-01 · #820 · McDonald's DTR page: settle the days, check a store, copy its hours (#699) · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 910 runs (362 high)
 - 2027-01-01 · #817 · Undone receipts stay undone after a new tracker date; lighter To check count; import preview reads approvals consistently (#749, #667, #792) · risk high · rounds 2 · arbiter 1 · merged · Codex 7d: 910 runs (362 high)
+- 2027-01-01 · #846 · Detachment form refreshes company requirements; Roster Builder says when it could not load (#806, #814) · risk medium · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 914 runs (364 high)

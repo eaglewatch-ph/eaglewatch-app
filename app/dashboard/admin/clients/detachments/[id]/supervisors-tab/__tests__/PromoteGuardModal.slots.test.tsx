@@ -216,6 +216,34 @@ describe('PromoteGuardModal — shift and dates after the promotion', () => {
     })
   })
 
+  // A demotion undone the same day continues the old period. Failure caught: the pre-filled today replacing its real start date.
+  const kept = { assigned: true, position: 'Supervisor Reliever', shift: null, promotion_order_label: null, position_since: '2025-01-10', supervisor_since: null }
+  const promoteKept = async (fill: () => void) => {
+    m.promote.mockResolvedValue({ ok: true, data: { ...ok([]).data, expected: kept, periodKept: true } })
+    const onClose = vi.fn()
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={onClose} />)
+    await pickGuard()
+    fill()
+    fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  }
+
+  it('a continued period keeps its start date when the date was left alone; the shift is saved and the dialog says so', async () => {
+    await promoteKept(() => fireEvent.change(screen.getByLabelText('Shift'), { target: { value: 'NS' } }))
+    expect(m.save.mock.calls).toEqual([[{ detachmentId: 'det-1', employeeId: 'g1', expected: { shift: null }, values: { shift: 'NS' } }]])
+    expect(toast.message).toHaveBeenCalledWith(expect.stringContaining('the old start date was kept'))
+    expect(toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('a date the user picked is saved over the start of a continued period', async () => {
+    await promoteKept(() => fireEvent.change(screen.getByLabelText('From which date?'), { target: { value: '2026-10-01' } }))
+    expect(m.save.mock.calls).toEqual([[{
+      detachmentId: 'det-1', employeeId: 'g1',
+      expected: { position_since: '2025-01-10', supervisor_since: null }, values: { position_since: '2026-10-01', supervisor_since: '2026-10-01' },
+    }]])
+    expect(toast.message).not.toHaveBeenCalled()
+  })
+
   // Failure caught: a refused second Security Assistant closing the dialog as if promoted, or going on to the second step.
   it('shows why a Security Assistant promotion was refused and does nothing else', async () => {
     const error = 'That store already has a Security Assistant. Pick another detachment, or remove the current one first.'

@@ -215,6 +215,27 @@ describe('an opened day', () => {
     expect(within(panel).getByRole('spinbutton', { name: 'Other hours' })).toHaveValue(null)
   })
 
+  // Failure caught: a record that only lost its End is called gone, so the SA keeps the hours without looking for the End.
+  it.each([
+    ['its End is missing', { record: { hours: 10, status: 'present', clock: null, start: `${D}T07:00:00+08:00`, end: null } }, "The guard's record is not complete now, you saved 12 hours."],
+    ['it is gone', { record: null }, "The guard's record is gone, you saved 12 hours."],
+  ] as const)('says what happened to the record of a Look again day: %s', async (_, detail, words) => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    actions.openDay.mockResolvedValue({
+      ok: true,
+      data: {
+        soundoffIds: { start: null, end: null, dayOff: null },
+        detail: { orders: [], relief: null, set: null, elsewhere: [], ...detail },
+        history: [],
+        day: { mark: 'look_again', saved: { kind: 'worked', shift: 'DS', hours: 12 }, now: null, elsewhereChanged: false, version: 1, value: 'v' },
+        requests: [], unclear: false,
+      },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Dec 1: 12 hours/ }))
+    expect(await within(await screen.findByRole('dialog')).findByText(words)).toBeInTheDocument()
+  })
+
   // Failure caught: the head SA is told to send a day to the head SA.
   it.each([['sa', 1], ['head_sa', 0], ['office', 0]] as const)('offers "Send to the head SA" to %s: %i', async (level, count) => {
     actions.openStore.mockResolvedValue({ ok: true, data: view({}, { level }) })

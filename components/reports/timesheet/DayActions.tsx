@@ -148,7 +148,7 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
             ? "This guard's hours at another store changed since you saved this day."
             : day.now
               ? `The guard's record now says ${valueWords(day.now).words}, you saved ${valueWords(day.saved).words}.`
-              : `The guard's record is gone, you saved ${valueWords(day.saved).words}.`}
+              : `The guard's record is ${detail.record ? 'not complete now' : 'gone'}, you saved ${valueWords(day.saved).words}.`}
         </p>
       )}
       {day.mark === 'look_again' && (

@@ -30,7 +30,7 @@ function shortfallChain() {
   return chain
 }
 const rowsChain = (rows: unknown[] | null) => new Proxy({}, {
-  get: (_t, k) => (k === 'range' ? () => Promise.resolve(rows === null ? { data: null, error: { message: 'boom' } } : { data: rows, error: null, status: 200 }) : () => rowsChain(rows)),
+  get: (_t, k) => (k === 'then' ? (res: (v: unknown) => void) => res({ data: rows, error: null }) : k === 'range' ? () => Promise.resolve(rows === null ? { data: null, error: { message: 'boom' } } : { data: rows, error: null, status: 200 }) : () => rowsChain(rows)),
 })
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -88,11 +88,13 @@ beforeEach(() => {
 
 describe('QueueSection — No UIR shortfall read', () => {
   it('default window (this month to yesterday) with the viewer scope, the section client and the store filter, ordered by guard_id', async () => {
-    const client = await run({ store: 's1' })
+    const STORE = '00000000-0000-4000-8000-000000000001'
+    h.tables.stores = [{ id: STORE, detachment_id: 'd1' }, { id: 's-other' }]
+    const client = await run({ store: STORE })
     expect(shortfallCalls()).toHaveLength(1)
-    // An admin's scope is every store and detachment (all clients); the section's client is its own arg.
+    // The admin's every-site scope, narrowed to the picked store and its post; the section's client is its own arg.
     expect(shortfallCalls()[0].args).toEqual({
-      p_store_ids: ['s1', 's-other'], p_detachment_ids: ['d1', 'd-other'], p_from: '2026-11-01', p_to: '2026-11-12', p_store_id: 's1',
+      p_store_ids: [STORE], p_detachment_ids: ['d1'], p_from: '2026-11-01', p_to: '2026-11-12', p_store_id: null,
       p_client_id: 'c1', p_exclude_client_ids: null,
     })
     expect(h.orders).toEqual(['guard_id'])

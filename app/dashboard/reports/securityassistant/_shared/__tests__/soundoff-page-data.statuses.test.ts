@@ -321,3 +321,17 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     expect(data.dayOffTotal).toBe(1)
   })
 })
+
+describe('buildSoundoffPageData — the night window of the incident reports', () => {
+  const report = { id: 'u1', guard_id: 'g9', detachment_id: 'd1', incident_date: `${NEXT}T02:00:00+08:00`, deleted_at: null }
+  const sb = () => fake({ ...tables([so('s1', 'start', 'NS', `${D}T18:55:00+08:00`)]), guard_uirs: [report] })
+
+  it("a 2 AM report counts for the night before, not the new date's night", async () => {
+    nowIs(`${NEXT}T15:20`)
+    const [today] = stores(await run(sb(), NEXT))
+    expect(today.uirBy).toEqual({ DS: [], NS: [], LAST: ['g9'] })
+    expect(today.nsUirCount).toBe(0)
+    const [before] = stores(await run(sb(), D))
+    expect(before.nsUirCount).toBe(1)
+  })
+})

@@ -68,6 +68,12 @@ link. Links you put inside Details need a `TAP_*` hit area.
 - When a table must scroll sideways, the row's action columns (main action + "Action ···") stay pinned right: `pinEnd` on the column (owner 2026-12-05).
 - A viewer with no allowed actions sees no main action and no menu, only "Details".
 - A panel for one item opens from the bottom on a phone and beside the item on a laptop, always with a Close button and 44 px targets (owner 2026-12-30).
+- Filter tiles (first use: Sound-off): number tiles that filter are buttons with `aria-pressed`, tinted by meaning only when the number
+  is not zero, the chosen one with a dark outline; a line says "Showing 9 of 17 stores" with "Show all". The number and the list come
+  from one function (owner 2026-12-30).
+- "Needs action" is orange (`bg-todo-bg text-todo-fg`), apart from amber "partial" (owner 2026-12-30).
+- A page listing many places may give each one that needs something its own navy button ("Call"). Its group bars are grey with dark
+  text, and counts are in words ("1 of 1 on duty") (owner 2026-12-30).
 
 ## Not in EWDS yet (ask the owner before restyling)
 

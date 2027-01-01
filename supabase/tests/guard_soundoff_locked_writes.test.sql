@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(602);
+select plan(612);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -1147,6 +1147,46 @@ select lives_ok(format($q$ insert into public.guard_soundoffs (id, guard_id, sub
   'allow (#3241): a staff End filed on a guard''s behalf lands with no open Start (not judged)');
 reset role;
 select set_config('request.jwt.claims', '', true);
+
+-- File End for ONE Start (20270412100100): a staff End that names its Start (x-ew-expected-start) is judged under the guard lock. g(480..484) are unowned guards; u(2) is the sa of d(2).
+insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n from generate_series(480, 484) n;
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  (pg_temp.so(9800), pg_temp.g(480), pg_temp.u(2), pg_temp.d(2), 'DS', 'start', now() - interval '120 minutes'),
+  (pg_temp.so(9810), pg_temp.g(481), pg_temp.u(2), pg_temp.d(2), 'DS', 'start', now() - interval '120 minutes'),
+  (pg_temp.so(9820), pg_temp.g(482), pg_temp.u(2), pg_temp.d(2), 'DS', 'start', now() - interval '120 minutes'),
+  (pg_temp.so(9830), pg_temp.g(483), pg_temp.u(2), pg_temp.d(2), 'DS', 'start', now() - interval '120 minutes'),
+  (pg_temp.so(9831), pg_temp.g(483), pg_temp.u(2), pg_temp.d(2), 'DS', 'start', now() - interval '60 minutes'),
+  (pg_temp.so(9840), pg_temp.g(484), pg_temp.u(2), pg_temp.d(2), 'DS', 'start', now() - interval '120 minutes');
+update public.guard_soundoffs set detachment_id = null where id = pg_temp.so(9840);
+select is(pg_temp.trash(pg_temp.u(1), pg_temp.so(9810), 'admin', '[]'::jsonb, '{}'), 'ok', 'fixture (File End): the named Start of g(481) is moved to Trash');
+create function pg_temp.file_end(p_so int, p_guard int, p_start int, p_ago interval) returns void language plpgsql as $$
+begin
+  perform set_config('request.headers', case when p_start is null then '' else json_build_object('x-ew-expected-start', upper(pg_temp.so(p_start)::text))::text end, true);
+  insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered, filed_on_behalf)
+  values (pg_temp.so(p_so), pg_temp.g(p_guard), pg_temp.u(2), pg_temp.d(2), 'DS', 'end', now() - p_ago, 1, true);
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.u(2), 'role', 'authenticated')::text, true);
+-- FAILS IF a File End that names the guard's one open Start is refused (no SA could close a forgotten shift)
+select lives_ok($q$ select pg_temp.file_end(9801, 480, 9800, interval '6 minutes') $q$, 'allow (File End): a staff End naming the open Start lands');
+-- FAILS IF two SAs filing the same Start at once both land: the second is judged after the first, under the guard lock
+select throws_ok($q$ select pg_temp.file_end(9802, 480, 9800, interval '5 minutes') $q$, 'EWS03', 'open_start_changed', 'deny (File End): a second End for the same Start is refused');
+-- FAILS IF a Start moved to Trash after the app read it still takes an End
+select throws_ok($q$ select pg_temp.file_end(9811, 481, 9810, interval '5 minutes') $q$, 'EWS03', 'open_start_changed', 'deny (File End): a Start in the Trash is refused');
+-- FAILS IF the named Start is not tied to the End's own guard
+select throws_ok($q$ select pg_temp.file_end(9821, 482, 9830, interval '5 minutes') $q$, 'EWS03', 'open_start_changed', 'deny (File End): another guard''s Start is refused');
+-- FAILS IF an End named for an earlier Start lands although the guard started again (the DTR would pair it with the later one)
+select throws_ok($q$ select pg_temp.file_end(9832, 483, 9830, interval '5 minutes') $q$, 'EWS03', 'open_start_changed', 'deny (File End): a Start with a later Start after it is refused');
+-- FAILS IF an End stamped before the Start it names lands (it would not close it)
+select throws_ok($q$ select pg_temp.file_end(9833, 483, 9831, interval '90 minutes') $q$, 'EWS03', 'open_start_changed', 'deny (File End): an End stamped before the named Start is refused');
+-- FAILS IF a Start whose store was cleared after the app read it still takes an End at the old store
+select throws_ok($q$ select pg_temp.file_end(9841, 484, 9840, interval '5 minutes') $q$, 'EWS03', 'open_start_changed', 'deny (File End): a Start no longer at the End''s store is refused');
+-- FAILS IF a staff End with no header (the date-stamped backfill, and the app before this change) is judged at all
+select lives_ok($q$ select pg_temp.file_end(9834, 483, null, interval '5 minutes') $q$, 'allow (File End): a staff End without the header lands as before');
+select set_config('request.headers', '', true);
+reset role;
+select set_config('request.jwt.claims', '', true);
+select is((select count(*)::int from public.guard_soundoffs where guard_id in (pg_temp.g(480), pg_temp.g(481), pg_temp.g(482), pg_temp.g(483), pg_temp.g(484)) and type = 'end'), 2, 'deny (File End): no refused End left a row behind');
 
 -- #3252: an End dated AFTER the incoming Start (but <= now()) must not close the earlier Start for it. u(26) owns g(419): Start at -120 min, a staff End at -20 s; u(27) owns g(420): a staff End at -50 s.
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values

@@ -127,3 +127,6 @@ export function computeCellViolations(input: {
   }
   return out
 }
+
+/** A counted duty day is "lacking" under 2 UIRs: v_uir_deviations' own rule (`where s.uir_count < 2`, 20260622130001_uir_ci_soft_delete.sql:94-95). */
+export const UIR_LACKING_BELOW = 2

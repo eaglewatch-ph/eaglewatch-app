@@ -14,6 +14,9 @@ export type MissedDayCell = NoUirDayRow & {
   coveredOnly?: boolean
 }
 
+/** A day drawn without a missed-UIR verdict (never a control): a filed day off, or a plain count or dash. */
+export type DayMark = { text: string; label: string; tone: 'off' | 'plain' }
+
 type Props = {
   /** First and last day drawn (inclusive); the grid pads each end out to whole weeks. */
   from: string
@@ -27,10 +30,14 @@ type Props = {
   hrefFor?: (day: string) => string
   onPick?: (day: string) => void
   selected?: string | null
+  /** Marked days win over `days`. */
+  marks?: ReadonlyMap<string, DayMark>
 }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const monthLabel = (day: string) => `${MONTH_NAMES[Number(day.slice(5, 7)) - 1]} ${day.slice(0, 4)}`
+
+const CELL_CLASS = 'flex min-h-11 w-full flex-col items-center justify-center rounded border text-xs font-semibold leading-tight'
 
 /** The visible text and the spoken label of one counted cell. */
 function describe(day: string, cell: MissedDayCell, mode: 'guard' | 'team'): { text: string; label: string; short: boolean } {
@@ -49,7 +56,7 @@ function describe(day: string, cell: MissedDayCell, mode: 'guard' | 'team'): { t
   }
 }
 
-export default function MissedDaysMonthGrid({ from, to, lastCountable, days, mode, hrefFor, onPick, selected = null }: Props) {
+export default function MissedDaysMonthGrid({ from, to, lastCountable, days, mode, hrefFor, onPick, selected = null, marks }: Props) {
   const { weeks, monthStarts } = calendarLayout(from, to)
   return (
     <div className="w-full max-w-md">
@@ -67,6 +74,12 @@ export default function MissedDaysMonthGrid({ from, to, lastCountable, days, mod
                   if (!day) return <span key={`${w.start}-${ci}`} aria-hidden="true" />
                   const cell = day <= lastCountable ? days.get(day) : undefined
                   const dom = String(Number(day.slice(8, 10)))
+                  const inner = (text: string) => (<><span className="text-[9px] font-normal opacity-70">{dom}</span><span>{text}</span></>)
+                  const mark = marks?.get(day)
+                  if (mark) {
+                    const tone = mark.tone === 'off' ? 'bg-info-bg text-info-fg border-transparent' : 'bg-muted text-muted-foreground border-border'
+                    return <span key={day} aria-label={mark.label} className={cn(CELL_CLASS, tone)}>{inner(mark.text)}</span>
+                  }
                   if (!cell) {
                     // No duty, or not counted yet: a blank square, not announced and never a control.
                     return <span key={day} className="flex min-h-9 items-center justify-center rounded text-[10px] text-gray-300" aria-hidden="true">{dom}</span>
@@ -77,24 +90,23 @@ export default function MissedDaysMonthGrid({ from, to, lastCountable, days, mod
                   const label = covered ? `${described.label} (Covered site: view only)` : described.label
                   const title = covered ? 'Covered site: view only' : undefined
                   const look = cn(
-                    'flex min-h-11 w-full flex-col items-center justify-center rounded border text-xs font-semibold leading-tight',
+                    CELL_CLASS,
                     short ? KIND_BADGE_CLASSES.lacking : 'bg-emerald-50 text-emerald-700 border-emerald-200',
                     selected === day && 'ring-2 ring-blue-500',
                     covered && 'opacity-80',
                   )
-                  const inner = (<><span className="text-[9px] font-normal opacity-70">{dom}</span><span>{text}</span></>)
                   if (hrefFor) {
-                    return <Link key={day} href={hrefFor(day)} aria-label={label} title={title} className={cn(look, TAP_MD, 'hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500')}>{inner}</Link>
+                    return <Link key={day} href={hrefFor(day)} aria-label={label} title={title} className={cn(look, TAP_MD, 'hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500')}>{inner(text)}</Link>
                   }
                   if (onPick) {
                     return (
                       <button key={day} type="button" aria-label={label} title={title} aria-pressed={selected === day} onClick={() => onPick(day)}
                         className={cn(look, TAP_MD, 'hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500')}>
-                        {inner}
+                        {inner(text)}
                       </button>
                     )
                   }
-                  return <span key={day} aria-label={label} title={title} className={look}>{inner}</span>
+                  return <span key={day} aria-label={label} title={title} className={look}>{inner(text)}</span>
                 })}
               </div>
             </div>

@@ -1,4 +1,4 @@
--- supabase/migrations/20270415100100_timesheet_two_store_gone.sql
+-- supabase/migrations/20270415110000_timesheet_two_store_gone.sql
 --
 -- EW #719. Three functions of the timesheet are replaced; nothing else changes (no table, no grant).
 --   timesheet_answer takes one more answer for a two_stores request, 'gone': the claim it asked about is no longer there. Same people as for every answer

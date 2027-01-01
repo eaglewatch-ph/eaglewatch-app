@@ -3,16 +3,23 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
-const { findPlacements } = vi.hoisted(() => ({ findPlacements: vi.fn() }))
+const { findPlacements, saveAsApplicant, mapSites } = vi.hoisted(() => ({
+  findPlacements: vi.fn(),
+  saveAsApplicant: vi.fn(),
+  mapSites: [] as unknown[],
+}))
 
-vi.mock('../actions', () => ({ findPlacements, saveAsApplicant: vi.fn(), loadCrewExperienceBands: vi.fn() }))
+vi.mock('../actions', () => ({ findPlacements, saveAsApplicant, loadCrewExperienceBands: vi.fn() }))
 vi.mock('../PlacementMap.dynamic', () => ({
-  PlacementMapDynamic: ({ origin, onMapClick }: { origin: { label: string } | null; onMapClick?: (lat: number, lng: number) => void }) => (
-    <div>
-      <span>Map origin: {origin?.label ?? 'none'}</span>
-      <button type="button" onClick={() => onMapClick?.(14.6, 121.1)}>Click map</button>
-    </div>
-  ),
+  PlacementMapDynamic: ({ origin, sites, onMapClick }: { origin: { label: string } | null; sites: unknown; onMapClick?: (lat: number, lng: number) => void }) => {
+    mapSites.push(sites)
+    return (
+      <div>
+        <span>Map origin: {origin?.label ?? 'none'}</span>
+        <button type="button" onClick={() => onMapClick?.(14.6, 121.1)}>Click map</button>
+      </div>
+    )
+  },
 }))
 vi.mock('../SiteCard', () => ({ SiteCard: ({ site }: { site: { name: string } }) => <div>{site.name}</div> }))
 vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2026-12-31' }))
@@ -70,5 +77,43 @@ describe('PlacementFinderClient', () => {
     expect(field('First name').value).toBe('Testfirst')
     expect(field('Last name').value).toBe('Testlast')
     expect(field('Contact number').value).toBe('000-0000')
+  })
+
+  // FAILS IF each key press gives the map a new list: it then refits and loses the view the user set.
+  it('hands the map the same list of sites while applicant details are typed', async () => {
+    findPlacements.mockResolvedValueOnce(found)
+    render(<PlacementFinderClient canEdit />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Find placements' }))
+    await screen.findByText('Sample Site')
+    fireEvent.click(screen.getByRole('button', { name: 'Save as applicant…' }))
+    const before = mapSites.at(-1)
+    fireEvent.change(field('First name'), { target: { value: 'Testfirst' } })
+
+    expect(mapSites.at(-1)).toBe(before)
+  })
+
+  // FAILS IF the applicant is saved with an address typed for a place other than the saved coordinates.
+  it('saves a dropped pin without the address typed for another place', async () => {
+    findPlacements.mockResolvedValueOnce({ ...found, origin: { ...found.origin, label: 'Typed Sample Address' } })
+    findPlacements.mockResolvedValueOnce({ ...found, origin: { lat: 14.6, lng: 121.1, label: 'Pinned location', precision: 'manual' } })
+    saveAsApplicant.mockResolvedValueOnce({ error: 'x' })
+    render(<PlacementFinderClient canEdit />)
+
+    fireEvent.change(field('Street, City — e.g. Ayala Ave, Makati'), { target: { value: 'Typed Sample Address' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find placements' }))
+    await screen.findByText('Sample Site')
+    fireEvent.click(screen.getByRole('button', { name: 'Pin to map' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Click map' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save as applicant…' }))
+    fireEvent.change(field('First name'), { target: { value: 'Testfirst' } })
+    fireEvent.change(field('Last name'), { target: { value: 'Testlast' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Create applicant' }))
+    await screen.findByText('x')
+
+    expect(saveAsApplicant).toHaveBeenCalledWith(expect.objectContaining({
+      address_text: 'Pinned location',
+      origin: { lat: 14.6, lng: 121.1, precision: 'manual' },
+    }))
   })
 })

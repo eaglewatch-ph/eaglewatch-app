@@ -10,7 +10,7 @@ import type { TerritoryClientConfig } from '@/lib/sa-territories/clients'
 import { buildStatsCsv, type StatsCsvRow } from '@/lib/sa-territories/export'
 import { drawTerritoryPng, PNG_HEIGHT, PNG_NOTE, PNG_WIDTH, pngFileName, type PngLegendEntry } from '@/lib/sa-territories/png'
 import type { TerritoryStats } from '@/lib/sa-territories/stats'
-import type { SaGroup, TerritoryListStore } from '@/lib/sa-territories/store-list'
+import { storeSaText, type SaGroup, type TerritoryListStore } from '@/lib/sa-territories/store-list'
 import { MCDO_STORE_CSV_COLUMNS, psStoreCsvColumns, STORES_CSV_FILENAMES } from '@/lib/sa-territories/stores-csv'
 import type { TerritoryRollup } from '@/lib/sa-territories/types'
 import type { TerritoryMapModel } from '@/lib/sa-territories/view'
@@ -26,6 +26,7 @@ export default function ExportMenu({
   inProposed,
   rollup,
   stores,
+  saNames,
   stats,
   groups,
   exportName,
@@ -37,6 +38,8 @@ export default function ExportMenu({
   rollup: TerritoryRollup | null
   /** The filtered list. */
   stores: readonly TerritoryListStore[]
+  /** Employee id -> SA name, as the list names them. */
+  saNames: ReadonlyMap<string, string>
   /** Stats and groups of that same list; only SAs with a store. */
   stats: TerritoryStats
   groups: readonly SaGroup[]
@@ -62,7 +65,10 @@ export default function ExportMenu({
   const exportStores = () => {
     if (!ready) return
     const columns = client.key === 'mcdo' ? MCDO_STORE_CSV_COLUMNS : psStoreCsvColumns(ready.phonesUnavailable)
-    const rows = stores.flatMap((s) => (s.roll ? [s.roll] : [])).sort((a, b) => a.name.localeCompare(b.name))
+    // The SA column says what the screen says, not every supervisor the roll-up lists.
+    const rows = stores
+      .flatMap((s) => (s.roll ? [{ ...s.roll, saRefs: [{ name: storeSaText(s, saNames), employeeId: null }] }] : []))
+      .sort((a, b) => a.name.localeCompare(b.name))
     const csv = toCsv<StoreRollup>(columns, rows)
     download(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), STORES_CSV_FILENAMES[client.key])
   }

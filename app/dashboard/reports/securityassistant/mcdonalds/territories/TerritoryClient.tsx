@@ -550,6 +550,7 @@ export default function TerritoryClient({
               inProposed={inProposed}
               rollup={rollup}
               stores={listShown}
+              saNames={saNames}
               stats={visibleStats}
               groups={groupsShown}
               exportName={exportName}

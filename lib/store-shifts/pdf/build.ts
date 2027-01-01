@@ -11,6 +11,8 @@ import { filterStores, DEFAULT_STORE_FILTERS, type StoreListFilters } from '../s
 /** The stores a caller already picked with its own predicate (the Territories list), replacing the Dashboard filters. */
 export interface StoreSelection {
   ids: ReadonlySet<string>
+  /** Store id -> the SA column, as the caller's screen names it (the McDonald's PDF; Planet Sports has no SA column). */
+  saText: ReadonlyMap<string, string>
   /** What was filtered, in words; null = nothing. */
   filterDesc: string | null
 }
@@ -141,7 +143,7 @@ export function buildStoresPdfData(
       name: s.name,
       city: s.city ?? '—',
       region: s.region,
-      sa: s.saRefs.length > 0 ? s.saRefs.map((r) => r.name).join(', ') : '—',
+      sa: (selection ? selection.saText.get(s.id) : s.saRefs.map((r) => r.name).join(', ')) || '—',
       day: s.dayHours != null ? `${s.dayHours}h ${s.dayWindow ?? ''}`.trim() : '—',
       night: s.nightHours != null ? `${s.nightHours}h ${s.nightWindow ?? ''}`.trim() : '—',
       relievers: fmt1(s.netRelieverTotal),

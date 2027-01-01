@@ -132,6 +132,16 @@ export function storeSaNames(s: TerritoryListStore, saNames: ReadonlyMap<string,
   }
 }
 
+/**
+ * The SA column of the Territories exports: what the screen names for the store. The roll-up lists every supervisor, so
+ * its names are used only for a store only the roll-up knows (and as the screen's "Saved name").
+ */
+export function storeSaText(s: TerritoryListStore, saNames: ReadonlyMap<string, string>): string {
+  if (s.savedSaName) return `Saved name: ${s.savedSaName}`
+  if (s.assignee.kind === 'not_in_territories') return s.roll?.saRefs.map((r) => r.name).join(', ') ?? ''
+  return storeSaNames(s, saNames).join(', ')
+}
+
 // ---------------------------------------------------------------------------
 // Filters
 // ---------------------------------------------------------------------------

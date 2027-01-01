@@ -120,6 +120,20 @@ describe('GET mcdonalds store-shifts pdf — ?view=territories', () => {
     expect(selection().filterDesc).toBeTruthy()
   })
 
+  it("hands the builder the screen's SA names, never the roll-up's other supervisors", async () => {
+    const held = { ...territory('in', 'Cebu'), assignee: { kind: 'sa', employeeId: 'a' } }
+    loadTerritoryStores.mockResolvedValue({
+      stores: [held, territory('out', 'NCR')], sas: [{ employeeId: 'a', name: 'Ana' }],
+    })
+    const other = [{ name: 'Vic Supervisor', employeeId: 'v' }]
+    loadShiftRollup.mockResolvedValue({
+      refDate: TODAY, auth: { stores: [] }, dq: [], rows: [],
+      perStore: ['in', 'out', 'extra'].map((id) => ({ ...store(id), saRefs: other })),
+    })
+    await call('?view=territories')
+    expect(Object.fromEntries(selection().saText)).toEqual({ in: 'Ana', out: '', extra: 'Vic Supervisor' })
+  })
+
   it('answers with an error, never an unfiltered PDF, when the territory read fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     loadTerritoryStores.mockRejectedValue(new Error('read failed'))

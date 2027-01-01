@@ -373,6 +373,40 @@ describe('hours and guards', () => {
   })
 })
 
+// jsdom's Blob has no text().
+const blobText = (blob: Blob) =>
+  new Promise<string>((resolve) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.readAsText(blob)
+  })
+
+describe('Stores CSV', () => {
+  // The roll-up lists every supervisor of a store: printed as is, the file names people the screen does not call its SA.
+  it('names the SA the screen shows; only a store outside territories takes the roll-up names', async () => {
+    const d = data({ stores: [cs(A), cs({ kind: 'unassigned' })] })
+    const [held, free] = d.stores.map((c) => c.store.detachmentId)
+    const supervisor = { name: 'Vic Supervisor', employeeId: 'v' }
+    const rolls = [
+      roll(held, { saRefs: [{ name: 'Ana Admin-Visible', employeeId: 'a' }, supervisor] }),
+      roll(free, { saRefs: [supervisor] }),
+      roll('outside', { saRefs: [{ name: 'Oto Outside', employeeId: 'o' }] }),
+    ]
+    downloads.download.mockReset()
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(rolls))} />)
+    })
+    fireEvent.click(exportItem('Stores CSV'))
+    const text = await blobText(downloads.download.mock.calls[0][0] as Blob)
+    const cells = text.trim().split(/\r?\n/).slice(1).map((line) => line.replaceAll('"', '').split(','))
+    expect(Object.fromEntries(cells.map((c) => [c[0], c[3]]))).toEqual({
+      [`Store ${held}`]: 'Ana Admin-Visible',
+      [`Store ${free}`]: '',
+      'Store outside': 'Oto Outside',
+    })
+  })
+})
+
 describe('Export PNG', () => {
   const fakeCtx = () => {
     const calls: string[] = []

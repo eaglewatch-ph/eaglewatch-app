@@ -7,7 +7,7 @@ import { TERRITORY_CLIENTS, type TerritoryClientKey } from './clients'
 import { loadTerritoryStores } from './load'
 import { groupOptions, regionOptions } from './region'
 import { SHIFT_CONFIGS, toTerritoryRollup } from './rollup'
-import { describeListFilters, filterListStores, joinStores, listBrands, parseListFilters } from './store-list'
+import { describeListFilters, filterListStores, joinStores, listBrands, parseListFilters, storeSaText } from './store-list'
 
 export async function loadTerritorySelection(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- structural Supabase client (repo pattern at the typed-Database boundary)
@@ -25,11 +25,12 @@ export async function loadTerritorySelection(
     groups: groupOptions(territory),
     brands: listBrands(roll.perStore),
   })
-  const picked = filterListStores(joinStores(stores, rollup), filters, {
-    client,
-    saNames: new Map(sas.map((s) => [s.employeeId, s.name])),
-    rollup,
-  })
+  const saNames = new Map(sas.map((s) => [s.employeeId, s.name]))
+  const picked = filterListStores(joinStores(stores, rollup), filters, { client, saNames, rollup })
   const words = describeListFilters(filters, client)
-  return { ids: new Set(picked.map((s) => s.id)), filterDesc: words.length > 0 ? words.join(' · ') : null }
+  return {
+    ids: new Set(picked.map((s) => s.id)),
+    saText: new Map(picked.map((s) => [s.id, storeSaText(s, saNames)])),
+    filterDesc: words.length > 0 ? words.join(' · ') : null,
+  }
 }

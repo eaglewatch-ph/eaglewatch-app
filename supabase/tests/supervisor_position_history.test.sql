@@ -142,6 +142,9 @@ insert into public.supervisor_position_history (employee_id, detachment_name, po
   (pg_temp.u(127), 'pgTAP gone A', 'Supervisor', pg_temp.d(50), pg_temp.d(30), 'manual');
 -- two separate periods of one position, to be joined by a correction
 select pg_temp.past(128, 228, 'CCTV', 300, 200), pg_temp.past(128, 228, 'CCTV', 100, 50), pg_temp.past(129, 229, 'CCTV', 300, 200), pg_temp.past(129, 229, 'CCTV', 100, 50);
+-- the two paper references the corrections below carry: the column names a real order
+insert into public.promotion_orders (id, kind, order_date, request_key, created_by)
+select pg_temp.u(n), 'paper', pg_temp.d(400), pg_temp.u(n), pg_temp.u(1) from unnest(array[901, 902]) n;
 update public.supervisor_position_history set evidence_order_id = pg_temp.u(901) where employee_id = pg_temp.u(129) and ended_on = pg_temp.d(200);
 update public.employees set status = 'resigned' where id in (pg_temp.u(110), pg_temp.u(112), pg_temp.u(122), pg_temp.u(164));
 insert into public.employees_status_audit (employee_id, old_status, new_status, changed_at) values (pg_temp.u(110), 'deployed', 'resigned', now() - interval '20 days');

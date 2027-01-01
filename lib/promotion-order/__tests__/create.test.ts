@@ -7,11 +7,13 @@ const sites = [
   factSite('b', [factLine('b', 'e1', { position: 'Detachment Commander', label: 'DC', recorded: '4000.00', client: '4000.00' })]),
 ]
 const facts: OrderFacts = { sites, standardFor: () => 'Pro-Rated', comparisonDayFor: () => '2026-12-30' }
+/** The orders already on record. */
+const onRecord = vi.hoisted(() => [] as unknown[])
 vi.mock('../facts', () => ({ loadOrderFacts: async () => facts }))
 vi.mock('../signatories', () => ({ loadSignatories: async () => [{ roleLabel: 'Approved By', name: 'A. Sample', title: 'President' }] }))
 vi.mock('../records', async (original) => ({
   ...(await original<typeof import('../records')>()),
-  loadSiteOrders: async () => ({ orders: [], waivers: [] }),
+  loadSiteOrders: async () => ({ orders: onRecord, waivers: [] }),
 }))
 
 import { buildDrafts, toCreatePayload } from '../create'
@@ -51,5 +53,20 @@ describe('a saved order', () => {
   it('prints with the layout it was saved with, and with no other', () => {
     expect(sheetFor(1)).toBe(PromotionOrderSheetV1)
     expect(() => sheetFor(2)).toThrow('layout')
+  })
+})
+
+describe('what changed on a joint order', () => {
+  // The cover sheet the officers sign would say "No change" over people it puts on an order for the first time.
+  it('lists the people of a site making its first order, and says nothing when a site cannot be compared', async () => {
+    facts.sites = [factSite('c', [factLine('c', 'e3')]), factSite('d', [factLine('d', 'e4')])]
+    const draft = async (ids: string[]) => (await buildDrafts({}, [{ siteIds: ids }], '2026-12-30', '2026-12-30'))
+    onRecord.splice(0, onRecord.length, stored(toCreatePayload(await draft(['c']))[0]))
+
+    expect((await draft(['c', 'd'])).orders[0].changes).toEqual([expect.objectContaining({ kind: 'added', employeeId: 'e4' })])
+
+    const paper = { ...stored(toCreatePayload(await draft(['d']))[0]), id: 'p1', kind: 'paper', peopleListed: false }
+    onRecord.push({ ...paper, sites: paper.sites.map((s) => ({ ...s, lines: [] })) })
+    expect((await draft(['c', 'd'])).orders[0].changes).toBeNull()
   })
 })

@@ -46,27 +46,40 @@ export interface CreateOrderPayload {
   signatures: { role_label: string; name_printed: string; title_printed: string | null }[]
 }
 
-/** What differs from the newest earlier order of each site, and what that earlier one totalled. null for a first order. */
+/** What differs from the newest earlier order of each site, and what that earlier one totalled; everyone on a site making its
+ *  first order is added. null for a first order, and when nothing differs but a site cannot be compared (a paper without its
+ *  people). */
 function againstPrevious(
   built: readonly BuiltSite[], previous: ReadonlyMap<string, SavedOrder>, records: RemovalRecords,
 ): Pick<OrderDraft, 'changes' | 'allowanceBefore'> {
   const changes = new Map<string, OrderChange>()
   const before: { printNo: number; amount: string | null }[] = []
   let compared = false
+  let unknown = false
+  // Someone on two sites of the order is said once.
+  const add = (found: ReturnType<typeof compareOrder>) => {
+    for (const change of found.flatMap((f) => f.changes)) changes.set(JSON.stringify(change), change)
+  }
   for (const order of new Set(previous.values())) {
-    if (order.kind === 'paper' && !order.peopleListed) continue
+    if (order.kind === 'paper' && !order.peopleListed) {
+      unknown = true
+      continue
+    }
     const ids = built.filter((s) => previous.get(s.detachmentId) === order).map((s) => s.detachmentId)
     const saved = order.sites.filter((s) => s.detachmentId && ids.includes(s.detachmentId))
     compared = true
     for (const line of printedLinesOf(saved)) before.push({ printNo: before.length, amount: line.amount })
-    const found = compareOrder(saved, built.filter((s) => ids.includes(s.detachmentId)), {
+    add(compareOrder(saved, built.filter((s) => ids.includes(s.detachmentId)), {
       peopleOnly: order.kind === 'paper',
       removalReason: (employeeId, detachmentId) => removalReason({ employeeId, detachmentId, since: order.madeOn }, records),
-    })
-    // Someone on two sites of the order is said once.
-    for (const change of found.flatMap((f) => f.changes)) changes.set(JSON.stringify(change), change)
+    }))
   }
-  return { changes: compared ? [...changes.values()] : null, allowanceBefore: sumAmounts(before) }
+  if (compared) {
+    const first = built.filter((s) => !previous.has(s.detachmentId))
+    add(compareOrder(first.map((s) => ({ ...s, lines: [] })), first))
+  }
+  const known = compared && !(unknown && changes.size === 0)
+  return { changes: known ? [...changes.values()] : null, allowanceBefore: sumAmounts(before) }
 }
 
 /** Over everything that will be printed and the order each site was shown beside, but not the "generated" time. */

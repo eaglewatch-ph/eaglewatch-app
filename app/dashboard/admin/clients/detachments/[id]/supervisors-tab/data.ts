@@ -21,6 +21,7 @@ import { saEmployeeIdOf, saOtherGroups } from '@/lib/store-groups/sa-group-hint'
 import { resolveCanEditGroups } from '@/lib/store-groups/server'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { passesSectionView } from '@/lib/admin-rbac/require'
+import { profileName } from '@/lib/profiles/profile-names'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { countLedgerForStore, hasLiveRequirement, idofCoversStore } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 import type { IdofEntry } from '@/types/master-lists'
@@ -353,7 +354,7 @@ async function loadAllowanceAudit(
 
   const [profilesRes, employeesRes] = await Promise.all([
     userIds.length > 0
-      ? supabase.from('profiles').select('id, full_name').in('id', userIds)
+      ? supabase.from('profiles').select('id, full_name, first_name, last_name').in('id', userIds)
       : Promise.resolve({ data: [] }),
     employeeIds.length > 0
       ? supabase.from('employees').select('id, full_name').in('id', employeeIds)
@@ -361,8 +362,8 @@ async function loadAllowanceAudit(
   ])
 
   const actorName = new Map<string, string>()
-  for (const p of (profilesRes.data ?? []) as { id: string; full_name: string | null }[]) {
-    actorName.set(p.id, p.full_name || 'Unknown user')
+  for (const p of (profilesRes.data ?? []) as { id: string; full_name: string | null; first_name: string | null; last_name: string | null }[]) {
+    actorName.set(p.id, profileName(p) ?? 'Unknown user')
   }
   const employeeName = new Map<string, string>()
   for (const e of (employeesRes.data ?? []) as { id: string; full_name: string | null }[]) {

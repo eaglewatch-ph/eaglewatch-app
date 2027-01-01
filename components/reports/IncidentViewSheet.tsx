@@ -46,6 +46,7 @@ import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { profileName } from '@/lib/profiles/profile-names'
 
 const BASE = '/dashboard/reports/securityassistant/critical-incident'
 
@@ -207,8 +208,8 @@ function IncidentSheetBody({
       if (isAdmin && emailedBy) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const { data: by } = await (supabase as any)
-          .from('profiles').select('full_name').eq('id', emailedBy).maybeSingle()
-        if (!cancelled) setLastEmailedByName((by?.full_name as string) || null)
+          .from('profiles').select('full_name, first_name, last_name').eq('id', emailedBy).maybeSingle()
+        if (!cancelled) setLastEmailedByName(profileName(by))
       }
       // Per-address delivery status for the "Last Emailed" section (admin only).
       if (isAdmin && (full as IncidentFull).last_emailed_at) {

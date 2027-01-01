@@ -10,6 +10,13 @@
 
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 
+type NameColumns = { full_name?: string | null; first_name?: string | null; last_name?: string | null }
+
+/** The name to show for a profile row: full_name, else first + last (profile set-up saves only the parts), else null. */
+export function profileName(p: NameColumns | null | undefined): string | null {
+  return p?.full_name?.trim() || [p?.first_name, p?.last_name].map((v) => v?.trim()).filter(Boolean).join(' ') || null
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function loadProfileNames(supabase: any, userIds: (string | null | undefined)[]): Promise<Map<string, string | null>> {
   const names = new Map<string, string | null>()

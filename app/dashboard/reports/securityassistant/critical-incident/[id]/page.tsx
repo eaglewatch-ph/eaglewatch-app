@@ -19,6 +19,7 @@ import { ciRatesAudience } from '@/lib/ai-grammar/rates-scope'
 import { NarrativeHistoryProvider } from '@/components/reports/ai-grammar/NarrativeHistory'
 import { CI_NARRATIVE_FIELDS, pickNarrativeValues } from '@/lib/reports/narrative-fields'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
+import { profileName } from '@/lib/profiles/profile-names'
 
 export const metadata = { title: 'Critical Incident' }
 // Sending an incident email from this page reads its files first: CI_EMAIL_ACTION_MAX_SECONDS (lib/critical-incidents).
@@ -135,9 +136,9 @@ export default async function SACriticalIncidentDetailPage({
   let lastEmailedByName: string | null = null
   if (isAdmin && incident.last_emailed_by) {
     const { data: by } = await supabase
-      .from('profiles').select('full_name').eq('id', incident.last_emailed_by)
-      .maybeSingle<{ full_name: string | null }>()
-    lastEmailedByName = by?.full_name || null
+      .from('profiles').select('full_name, first_name, last_name').eq('id', incident.last_emailed_by)
+      .maybeSingle<{ full_name: string | null; first_name: string | null; last_name: string | null }>()
+    lastEmailedByName = profileName(by)
   }
   const isSuperAdmin = hasSuperAdminRole(activeRolesOf(profileData))
   const canEdit = isAdmin || user.id === incident.submitted_by

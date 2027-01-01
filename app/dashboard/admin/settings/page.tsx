@@ -28,6 +28,7 @@ import { resolveSignatureMap } from '@/lib/signatures/resolve'
 import type { SignatureFieldMap } from './SignatureUploadField'
 import { cn } from '@/lib/utils'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
+import { profileName } from '@/lib/profiles/profile-names'
 
 export const metadata = { title: 'Admin Settings' }
 // Sending an incident email from this page reads its files first: CI_EMAIL_ACTION_MAX_SECONDS (lib/critical-incidents).
@@ -122,10 +123,10 @@ export default async function SettingsPage({
   if (editorIds.length > 0) {
     const { data: editors } = await (supabase as any)
       .from('profiles')
-      .select('id, full_name')
+      .select('id, full_name, first_name, last_name')
       .in('id', editorIds)
-    for (const e of (editors ?? []) as { id: string; full_name: string | null }[]) {
-      editorNames[e.id] = e.full_name ?? '—'
+    for (const e of (editors ?? []) as { id: string; full_name: string | null; first_name: string | null; last_name: string | null }[]) {
+      editorNames[e.id] = profileName(e) ?? '—'
     }
   }
   const promotionOrderEditedAt = (lastSignatory?.updated_at as string | null) ?? null

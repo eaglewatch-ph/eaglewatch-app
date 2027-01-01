@@ -4,7 +4,7 @@
 --   profiles      12 columns open to logins (names, roles, status, classifications, form and accessibility stamps)
 --   mcdo_stores   18 columns open to logins (store identity, names, import and edit stamps)
 --   mcdo_stores_read       requires an active account
---   ci_assignable_users()  names an account by full_name, with a fixed text for an account that has none
+--   ci_assignable_users()  names an account by full_name, else first and last name, else a fixed text
 --
 -- The service role keeps every column. Insert, update and delete grants and all other rules are unchanged; no data change.
 -- A column added to either table later is closed to logins until a migration opens it. The app side of the list is TABLES in
@@ -24,6 +24,7 @@
 --   ALTER POLICY mcdo_stores_read ON public.mcdo_stores USING (true);
 -- END $backout$;
 -- backout ends
+-- ci_assignable_users() stays as replaced by this file: it works under either grant state.
 
 -- admin-tier-ok: ci_assignable_users — the 'admin' literal is the tag the function returns; the role test itself is has_admin_tier_role(roles)
 DO $unit$
@@ -59,7 +60,9 @@ BEGIN
    SET search_path TO 'public'
   AS $function$
     select p.id,
-           coalesce(nullif(p.full_name, ''), '(unnamed)') as name,
+           coalesce(nullif(btrim(p.full_name), ''),
+                    nullif(btrim(concat_ws(' ', nullif(btrim(p.first_name), ''), nullif(btrim(p.last_name), ''))), ''),
+                    '(unnamed)') as name,
            case when public.has_admin_tier_role(p.roles) then 'admin' else 'sa' end as role_tag
     from public.profiles p
     where p.status = 'active'

@@ -6,7 +6,7 @@
 -- pg_temp.answers(table, mode) = the columns that answer, in table order, each tried alone:
 --   mode select = in the select list · where = as a filter · order = in ORDER BY. A refusal other than 42501 is printed with its code.
 -- Users: 1 super_admin · 2 department_manager · 3 admin · 4 INACTIVE admin (1 and 2 also hold admin: profiles_elevated_implies_admin)
---        5 supervisor · 6 guard · 7 SA · 8 PENDING, no role · 9 active admin without a name
+--        5 supervisor · 6 guard · 7 SA · 8 PENDING, no role · 9 active admin without a name · 10 SA with first and last name only
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
@@ -49,14 +49,15 @@ create function pg_temp.open_stores() returns text language sql immutable as $$ 
   'id store_code store_name region pc om_name oc_name rgm_name source_quarter last_imported_at manually_edited edited_by edited_at detachment_id created_at updated_at agency closed_at'::text $$;
 
 insert into auth.users (id, email, aud, role)
-select pg_temp.u(i), 'pgtap-acc-' || i || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(1, 9) i;
+select pg_temp.u(i), 'pgtap-acc-' || i || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(1, 10) i;
 update public.profiles p set roles = v.roles, status = v.status, full_name = v.nm
   from (values (1, array['super_admin','admin'], 'active', 'Pgtap Super'), (2, array['department_manager','admin'], 'active', 'Pgtap Manager'),
                (3, array['admin'], 'active', 'Pgtap Admin'), (4, array['admin'], 'inactive', 'Pgtap Left'),
                (5, array['supervisor'], 'active', 'Pgtap Supervisor'), (6, array['guard'], 'active', 'Pgtap Guard'),
-               (7, array['sa'], 'active', 'Pgtap Assistant'), (8, array[]::text[], 'pending', null), (9, array['admin'], 'active', null)
+               (7, array['sa'], 'active', 'Pgtap Assistant'), (8, array[]::text[], 'pending', null), (9, array['admin'], 'active', null), (10, array['sa'], 'active', null)
        ) v(n, roles, status, nm)
  where p.id = pg_temp.u(v.n);
+update public.profiles set first_name = 'Parts', last_name = 'Pgtap' where id = pg_temp.u(10);
 insert into public.mcdo_stores (id, store_code, store_name, om_name, om_phone, om_email, oc_name, oc_phone, oc_email, rgm_name, rgm_contact, rgm_email)
 values (pg_temp.s(), 'PGTAP-ACC', 'pgTAP Store', 'pgTAP OM', '0900 000 0001', 'om@pgtap.invalid', 'pgTAP OC', '0900 000 0002', 'oc@pgtap.invalid',
         'pgTAP RGM', '0900 000 0003', 'rgm@pgtap.invalid');
@@ -94,9 +95,9 @@ select is((select full_name from public.profiles where id = pg_temp.u(5)), 'Pgta
 -- ===== the incident assignee list =====
 set local role authenticated;
 select pg_temp.act(5);
-select is((select string_agg(right(id::text, 1) || '=' || name || '=' || role_tag, ', ' order by id) from public.ci_assignable_users()
-            where id in (select pg_temp.u(i) from generate_series(1, 9) i)),
-          '1=Pgtap Super=admin, 2=Pgtap Manager=admin, 3=Pgtap Admin=admin, 7=Pgtap Assistant=sa, 9=(unnamed)=admin',
+select is((select string_agg(right(id::text, 4)::int || '=' || name || '=' || role_tag, ', ' order by id) from public.ci_assignable_users()
+            where id in (select pg_temp.u(i) from generate_series(1, 10) i)),
+          '1=Pgtap Super=admin, 2=Pgtap Manager=admin, 3=Pgtap Admin=admin, 7=Pgtap Assistant=sa, 9=(unnamed)=admin, 10=Parts Pgtap=sa',
           'ci_assignable_users(): active admin tier and SAs with their tags; no inactive admin, supervisor, guard or pending account');
 reset role;
 

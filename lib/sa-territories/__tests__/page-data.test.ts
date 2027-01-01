@@ -11,9 +11,12 @@ const h = vi.hoisted(() => ({
   resolveClient: vi.fn(async (_s: unknown, _key: string) => 'client-id'),
   loadProposalData: vi.fn(async () => ({ proposals: [{ id: 'p1' }], selected: null })),
   loadPickableSas: vi.fn(async () => [{ employeeId: 'sa1' }, { employeeId: 'sa2' }]),
-  loadTerritoryData: vi.fn(async (..._a: unknown[]) => ({ stores: [] })),
+  loadTerritoryData: vi.fn(async (..._a: unknown[]) => ({ stores: [], viewer: { isAdmin: true } })),
+  loadStoreFacts: vi.fn(async (..._a: unknown[]) => 'facts'),
   loadRollup: vi.fn(async (_key: string) => ({ ok: false as const })),
 }))
+vi.mock('@/lib/sa-territories/store-facts', () => ({ loadStoreFacts: (...a: unknown[]) => h.loadStoreFacts(...a) }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2027-01-02' }))
 vi.mock('@/lib/sa-territories/rollup', () => ({ loadTerritoryRollup: (k: string) => h.loadRollup(k) }))
 
 vi.mock('@/lib/admin-rbac/access', async () => {
@@ -83,6 +86,12 @@ describe.each(Object.values(TERRITORY_CLIENTS))('loadTerritoriesPage for $key', 
     expect(res.proposalEditor?.proposals).toEqual([{ id: 'p1' }])
     expect([...(h.loadTerritoryData.mock.calls[0][1] as Set<string>)]).toEqual(['sa1', 'sa2'])
     expect(h.loadTerritoryData.mock.calls[0][2]).toBe(client.key)
+  })
+
+  it('reads the store facts for the loaded stores and viewer, and hands them to the page', async () => {
+    const res = await loadTerritoriesPage(client, params)
+    expect(h.loadStoreFacts).toHaveBeenCalledWith(client, { isAdmin: true }, [], '2027-01-02')
+    await expect(res.storeFacts).resolves.toBe('facts')
   })
 
   // The store list links to SA profiles and detachment pages only for someone who can open them.

@@ -4,11 +4,13 @@
 import 'server-only'
 import { canEditSection, canViewSection, getAdminAccess } from '@/lib/admin-rbac/access'
 import { requireSaOrAdminPage } from '@/lib/auth'
+import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import type { TerritoryClientConfig } from '@/lib/sa-territories/clients'
 import { loadPickableSas, loadProposalData } from '@/lib/sa-territories/load-proposals'
 import { loadTerritoryData, resolveTerritoryClientId } from '@/lib/sa-territories/load'
 import { loadTerritoryRollup } from '@/lib/sa-territories/rollup'
-import type { TerritoryPageData, TerritoryRollup } from '@/lib/sa-territories/types'
+import { loadStoreFacts } from '@/lib/sa-territories/store-facts'
+import type { StoreFacts, TerritoryPageData, TerritoryRollup } from '@/lib/sa-territories/types'
 import { createClient } from '@/lib/supabase/server'
 import { isUuid } from '@/lib/uuid'
 import type { ProposalEditorData } from '@/app/dashboard/reports/securityassistant/mcdonalds/territories/TerritoryClient'
@@ -27,6 +29,8 @@ export async function loadTerritoriesPage(
   proposalEditor: ProposalEditorData | null
   /** Still loading: the page hands it to the client so the map does not wait. Never rejects. */
   rollup: Promise<TerritoryRollup>
+  /** Last inspection and today's sound-offs; still loading like the roll-up. Never rejects. */
+  storeFacts: Promise<StoreFacts>
   /** Whether the store list may link to SA profiles / a detachment's page. False for non-admins. */
   canViewEmployees: boolean
   canViewDetachments: boolean
@@ -59,10 +63,13 @@ export async function loadTerritoriesPage(
   }
 
   const data = await loadTerritoryData({ userId: saAccess.userId, isAdminViewer: saAccess.isAdmin }, homeTargetIds, client.key)
+  // Needs the store list, so it starts here; not awaited either.
+  const storeFacts = loadStoreFacts(client, data.viewer, data.stores, getRequestTodayPHT())
   return {
     data,
     proposalEditor,
     rollup,
+    storeFacts,
     canViewEmployees: canViewSection(access, 'human-resources'),
     canViewDetachments: canViewSection(access, 'clients'),
   }

@@ -241,7 +241,7 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
         </ul>
 
         {canEdit && origin && sites.length > 0 && !employeeId && (
-          <SaveApplicantBlock draft={draft} setDraft={setDraft} origin={origin} address={address} matched={shown} stage2={stage2}
+          <SaveApplicantBlock draft={draft} setDraft={setDraft} origin={origin} matched={shown} stage2={stage2}
             credentials={{ birthDate, heightFt, heightIn, education }} searching={pending} />
         )}
       </div>
@@ -301,11 +301,10 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
   )
 }
 
-function SaveApplicantBlock({ draft, setDraft, origin, address, matched, stage2, credentials, searching }: {
+function SaveApplicantBlock({ draft, setDraft, origin, matched, stage2, credentials, searching }: {
   draft: ApplicantDraft
   setDraft: (draft: ApplicantDraft) => void
   origin: Origin
-  address: string
   matched: RankedPlacementSite[]
   stage2: boolean
   credentials: { birthDate: string; heightFt: string; heightIn: string; education: string }
@@ -325,7 +324,7 @@ function SaveApplicantBlock({ draft, setDraft, origin, address, matched, stage2,
         height_feet: stage2 && credentials.heightFt ? Number(credentials.heightFt) : null,
         height_inches: stage2 && credentials.heightIn ? Number(credentials.heightIn) : null,
         educational_attainment: stage2 ? credentials.education || null : null,
-        address_text: address || origin.label,
+        address_text: origin.label,
         origin: { lat: origin.lat, lng: origin.lng, precision: origin.precision },
         matched,
       })

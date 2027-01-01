@@ -29,7 +29,7 @@ export type AccountMeta = {
 export type ResolvedAccount = AccountMeta & {
   id: string
   isPrimary: boolean
-  /** Turned off because another login replaced it (an open employee_replaced_logins row): off on purpose, never flagged unused. */
+  /** Never flagged unused: off because another login replaced it (an open employee_replaced_logins row), or off while those rows could not be read. */
   replaced?: boolean
 }
 
@@ -57,6 +57,16 @@ export function linkedAccountIds(emp: EmployeeLinks): LinkSet {
     aliases.push(a)
   }
   return { primary, aliases }
+}
+
+/**
+ * Which linked logins are off on purpose, so nothing suggests removing them or turning them back on (#603).
+ * `markers` = the open employee_replaced_logins rows; null = they could not be read, so any login that is off may be a replaced one.
+ */
+export function replacedLoginCheck(markers: { employee_id: string; account_id: string }[] | null) {
+  const pairs = markers && new Set(markers.map((m) => `${m.employee_id}:${m.account_id}`))
+  return (employeeId: string, accountId: string, accountStatus: string | null | undefined): boolean =>
+    pairs ? pairs.has(`${employeeId}:${accountId}`) : accountStatus === 'inactive'
 }
 
 /** Count employees whose linked accounts resolve to >=2 real profiles. */
@@ -153,7 +163,7 @@ function isUsable(a: ResolvedAccount): boolean {
  * Keep = the most recently active login among the active ones; a tie, or no activity at
  * all, keeps the active primary (else the first active login). Every other login that has never
  * been active (or not in `UNUSED_LOGIN_DAYS`+ days) is flagged; a non-keeper used within that
- * window is left alone (two phones in use is fine), and so is a `replaced` one. When no login is active there is no
+ * window is left alone (two phones in use is fine), and so is one marked `replaced`. When no login is active there is no
  * usable keeper: keepId is null and nothing is flagged.
  * Pure: `now` (ms epoch) is passed in.
  */

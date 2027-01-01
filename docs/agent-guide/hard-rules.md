@@ -380,7 +380,10 @@ Additional traps:
   drift` job in `definer-drift.yml` (`npm run audit:relation-drift`, needs the
   `SUPABASE_DB_URL` secret: the weekly checks use a login that can only read the
   catalog, so a check that calls a new function needs a migration granting it to
-  `catalog_checker`). The two answer different questions and you need both:
+  `catalog_checker` and its name in `scripts/lib/catalog-checker-invariant.mjs`;
+  that login holding anything more is itself a finding, `npm run
+  verify:catalog-checker`, run in the same two places). The two answer different
+  questions and you need both:
   a from-zero replay can only ever confirm what the migrations say, so a grant
   added by hand in the SQL editor — or one a migration silently failed to remove —
   is invisible to it. That is not hypothetical: it is how two views carried

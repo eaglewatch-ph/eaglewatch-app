@@ -56,7 +56,7 @@
     "lint:pii": "node scripts/check-committed-pii.mjs",
     "lint:pii:hashes": "node scripts/check-committed-pii.mjs --hashes",
     "lint:guide-sites": "node scripts/check-guide-sites.mjs",
-    "audit:definer-drift": "node scripts/audit-definer-drift.mjs",
+    "audit:definer-drift": "node scripts/audit-definer-drift.mjs --prod --skip-without-url",
     "snapshot:policies": "node scripts/snapshot-policies.mjs --write --docker",
     "audit:policy-drift": "node scripts/snapshot-policies.mjs --check --prod --no-self-test --skip-without-url",
     "audit:relation-drift": "node scripts/check-relation-grants.mjs --no-self-test --skip-without-url",

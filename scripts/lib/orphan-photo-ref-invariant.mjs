@@ -2,16 +2,15 @@
 // Unit-tested in scripts/__tests__/orphan-photo-ref-invariant.test.ts; the runner's self-test proves the SQL actually
 // sees a new photo column, a function that stopped reading one, and a skipped column that went away.
 
-// The characters encodeURI leaves alone. supabase-js getPublicUrl() builds a photo's URL with encodeURI(key). Until
-// 20261019121500 (#1503) get_orphan_storage_paths() compared the URL suffix to storage.objects.name WITHOUT decoding, so a
-// photos-bucket object whose name holds anything else (a space, non-ASCII, '%', ...) was read as unreferenced and deleted
-// while still referenced. Since that migration the function compares raw ∪ percent-decoded paths, so such an object is no
+// The encoded-object row comes from public.encoded_photo_object_names() (20270415100000): photos-bucket objects whose name
+// encodeURI would escape. The safe-name pattern lives in that function only. supabase-js getPublicUrl() builds a photo's URL with
+// encodeURI(key). Until 20261019121500 (#1503) get_orphan_storage_paths() compared the URL suffix to storage.objects.name WITHOUT
+// decoding, so a photos-bucket object whose name holds anything else (a space, non-ASCII, '%', ...) was read as unreferenced and
+// deleted while still referenced. Since that migration the function compares raw ∪ percent-decoded paths, so such an object is no
 // longer deleted and this check is no longer the safeguard. It STAYS as a cheap belt-and-braces tripwire: a name encodeURI
 // would escape is still never expected (lib/storage/safe-extension.ts stops new ones; production held none on 2026-10-13,
 // 0 of 74,100), other code that compares a stored URL with an object name may not decode, and the decode itself is only
 // proved by the sql-arms spec, not by this catalog query. Seeing one means a writer bypassed safeExtension — investigate.
-export const ENCODE_URI_SAFE_NAME = "^[A-Za-z0-9;,/?:@&=+$_.!~*'()#-]*$"
-export const ENCODED_NAME_EXAMPLES = 5
 
 // Floors measured on the local replay 2026-10-09: 89 candidate columns (a replay of the whole history can only add
 // to that), 46 referenced pairs in 20261009103000. Candidates are set to (count − 10); referenced to 40 (count − 6).
@@ -52,8 +51,8 @@ export const NAME_PATTERN =
  *   registry  — every row of storage_reference_arms(): table, column, def = 'kind|bucket'
  *   trigger   — every public a_storage_ref_not_retired trigger: table, name, def = JSON {args, type, enabled, cols} (tgargs as
  *               escaped text, tgtype bits, tgenabled, the UPDATE OF columns)
- *   encoded-object — ALWAYS one row: count of photos-bucket storage.objects whose name encodeURI would escape (in "column", as
- *               text) and up to ENCODED_NAME_EXAMPLES of their names as a JSON array (def). parseEncodedObjects reads it.
+ *   encoded-object — ALWAYS one row: count of photos-bucket objects whose name encodeURI would escape (in "column", as text)
+ *               and up to 5 of their names as a JSON array (def), from encoded_photo_object_names(). encodedObjectFindings reads it.
  * pg_get_functiondef errors if the function is missing, which is the loud answer.
  */
 export function buildCandidatesSql() {
@@ -86,13 +85,7 @@ SELECT 'trigger', c.relname, t.tgname,
   JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND t.tgname = '${BARRIER_TRIGGER}' AND NOT t.tgisinternal
 UNION ALL
-SELECT 'encoded-object', 'objects', e.n::text,
-       (SELECT coalesce(json_agg(x.name), '[]'::json)::text
-          FROM (SELECT o.name FROM storage.objects o
-                 WHERE o.bucket_id = 'photos' AND o.name !~ '${ENCODE_URI_SAFE_NAME.replace(/'/g, "''")}'
-                 ORDER BY o.name LIMIT ${ENCODED_NAME_EXAMPLES}) x)
-  FROM (SELECT count(*) AS n FROM storage.objects
-         WHERE bucket_id = 'photos' AND name !~ '${ENCODE_URI_SAFE_NAME.replace(/'/g, "''")}') e
+SELECT 'encoded-object', 'objects', e.name_count::text, e.examples::text FROM public.encoded_photo_object_names() e
  ORDER BY 1, 2, 3`
 }
 

@@ -34,7 +34,7 @@
 // been believing a clean report covered more than it did — write the arm or
 // don't, but do not read "no drift" as "prod matches the repo".
 //
-// The scope is fixed by ONE query, the `security_definer_grant_audit()` RPC in
+// The scope is fixed by ONE query, the `security_definer_grant_audit()` function in
 // 20260907102000, whose WHERE clause is
 // `n.nspname='public' AND p.prokind='f' AND p.prosecdef`. Everything below
 // follows from that line and from this script's own `exposedRoles` loop.
@@ -76,40 +76,41 @@
 //      back empty or without the audit function itself in it. That is a failed
 //      read, not a clean production, and it used to exit 0; see
 //      scripts/lib/definer-read.mjs for the floor and why it is loud.
-//   0  credentials absent — SKIPS with a notice rather than failing, so the
-//      scheduled workflow is not permanently red before the secrets are added
+//   0  with --skip-without-url and no connection — SKIPS with a notice (local runs;
+//      the scheduled workflow fails before this script when its secret is empty)
+//   2  no connection and no --skip-without-url
 //
 // USAGE
-//   npm run audit:definer-drift                 # needs the env vars below
-//   node --env-file=.env.local scripts/audit-definer-drift.mjs
-//   npm run audit:definer-drift -- --strict     # also fail on the backlog
-//   npm run audit:definer-drift -- --json       # machine-readable
+//   DATABASE_URL=... npm run audit:definer-drift        # the weekly prod arm
+//   node scripts/audit-definer-drift.mjs --docker[=name] # a local replay
+//   npm run audit:definer-drift -- --strict              # also fail on the backlog
+//   npm run audit:definer-drift -- --json                # machine-readable
 //
-// Requires NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. The audit RPC
-// (20260907102000) is service_role-only, so an anon key cannot run this.
+// The connection is a login that may execute the audit function (20260907102000): the weekly
+// checks use one that can only read the catalog (20270415100000). Read through
+// scripts/lib/catalog-query.mjs, inside BEGIN READ ONLY.
 
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { createClient } from '@supabase/supabase-js'
 import { stripSqlComments } from './lib/view-invoker-matchers.mjs'
 import { repoClaimedState } from './lib/definer-grant-matchers.mjs'
 import { classifyDefinerRead, AUDIT_FUNCTION_NAME } from './lib/definer-read.mjs'
+import { connectionFromArgv, queryJson } from './lib/catalog-query.mjs'
 
 const STRICT = process.argv.includes('--strict')
 const AS_JSON = process.argv.includes('--json')
 
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL
-const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
-
-if (!URL || !KEY) {
-  console.log(
-    'audit-definer-drift: SKIPPED — NEXT_PUBLIC_SUPABASE_URL / ' +
-      'SUPABASE_SERVICE_ROLE_KEY not set.\n' +
-      '  This check reads production\'s live catalog and cannot run without them.\n' +
-      '  Locally:  node --env-file=.env.local scripts/audit-definer-drift.mjs\n' +
-      '  In CI:    add both as repository secrets (see .github/workflows/definer-drift.yml).',
-  )
-  process.exit(0)
+const conn = connectionFromArgv(process.argv.slice(2))
+if (conn.kind === 'none') {
+  if (process.argv.includes('--skip-without-url')) {
+    console.log(
+      'audit-definer-drift: SKIPPED (no DATABASE_URL)\n' +
+        '  This check reads production\'s live catalog. NOTE: this run verified nothing about production.',
+    )
+    process.exit(0)
+  }
+  console.error('audit-definer-drift: pass --docker[=name], --prod with DATABASE_URL, or --from-json=<file>')
+  process.exit(2)
 }
 
 /**
@@ -131,20 +132,29 @@ function claimedState() {
   return repoClaimedState(files)
 }
 
-async function main() {
-  const supabase = createClient(URL, KEY, { auth: { persistSession: false } })
-  const read = classifyDefinerRead(await supabase.rpc(AUDIT_FUNCTION_NAME))
+/** A failed connection or query is an unreadable read, the same as an empty one. */
+function readAudit() {
+  try {
+    return classifyDefinerRead({ data: queryJson(conn, `SELECT * FROM public.${AUDIT_FUNCTION_NAME}()`, { key: AUDIT_FUNCTION_NAME }) })
+  } catch (error) {
+    return classifyDefinerRead({ error })
+  }
+}
+
+function main() {
+  const read = readAudit()
 
   // An empty or self-missing result is a FAILED READ, not a clean production —
   // see scripts/lib/definer-read.mjs for why this fails loudly instead of
   // skipping. Reported here rather than there so the remediation text stays
-  // next to the credentials it is about.
+  // next to the connection it is about.
   if (read.verdict === 'unreadable') {
     console.error(`audit-definer-drift: FAILED to read production — ${read.detail}`)
     console.error(
       '  If this says the function does not exist, migration 20260907102000 has not been applied.\n' +
-        '  If the call succeeded but returned nothing, the key may be reaching a different\n' +
-        '  project, or the RPC has been replaced by one that no longer selects itself.\n' +
+        '  If it says permission denied, the login lacks EXECUTE on it (20270415100000).\n' +
+        '  If the query succeeded but returned nothing, the connection may be reaching a different\n' +
+        '  database, or the function has been replaced by one that no longer selects itself.\n' +
         '  Either way this run verified NOTHING about production — treat it as red, not clean.',
     )
     process.exit(1)
@@ -260,7 +270,9 @@ async function main() {
   process.exit(failed ? 1 : 0)
 }
 
-main().catch((e) => {
+try {
+  main()
+} catch (e) {
   console.error(`audit-definer-drift: ${e.message}`)
   process.exit(1)
-})
+}

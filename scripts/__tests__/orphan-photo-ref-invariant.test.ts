@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
   buildCandidatesSql, parseReferencedPairs, parseInventory, compareInventory, censusProblems, countArms,
-  encodedObjectFindings, ENCODE_URI_SAFE_NAME, NAME_PATTERN, CANDIDATE_FLOOR, REFERENCED_FLOOR, REQUIRED_REFS,
+  encodedObjectFindings, NAME_PATTERN, CANDIDATE_FLOOR, REFERENCED_FLOOR, REQUIRED_REFS,
   parseReferencedArms, registryFindings, registryCensusProblems, REGISTRY_FLOOR, BARRIER_TRIGGER, APP_LINK_BRANCH, APP_LINK_UNION,
 } from '../lib/orphan-photo-ref-invariant.mjs'
 
@@ -194,8 +194,14 @@ describe('NAME_PATTERN', () => {
   })
 })
 
-describe('ENCODE_URI_SAFE_NAME (the names getPublicUrl leaves un-encoded)', () => {
-  const re = new RegExp(ENCODE_URI_SAFE_NAME)
+describe('encoded_photo_object_names() pattern (the names getPublicUrl leaves un-encoded)', () => {
+  // The pattern lives in the SQL function only, so it is read out of the newest migration that defines it.
+  const head = 'CREATE OR REPLACE FUNCTION public.encoded_photo_object_names()'
+  const newest = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort().reverse()
+    .map((f) => readFileSync(MIGRATIONS + f, 'utf8')).find((s) => s.includes(head))!
+  const body = newest.slice(newest.indexOf(head), newest.indexOf('$function$;', newest.indexOf(head)))
+  const pattern = body.match(/o\.bucket_id = 'photos' AND o\.name !~ '((?:[^']|'')*)'/)?.[1].replace(/''/g, "'")
+  const re = new RegExp(pattern ?? '(?!)')
   it.each(['guard-soundoffs/2026/10/abc-123.jpg', "a/b_c.d~e!f*g'h(i)j;k,l?m:n@o&p=q+r$s#t", 'x/1.JPEG'])('treats %s as clean', (n) => {
     expect(re.test(n)).toBe(true)
   })
@@ -210,10 +216,10 @@ describe('ENCODE_URI_SAFE_NAME (the names getPublicUrl leaves un-encoded)', () =
       expect(re.test(`a/${ch}`), `char ${JSON.stringify(ch)}`).toBe(encodeURI(ch) === ch)
     }
   })
-  it('is in the catalog query as a doubled-quote literal against the photos bucket', () => {
+  it('is what the catalog query reads: the function, never storage.objects itself (the weekly login cannot)', () => {
     const sql = buildCandidatesSql()
-    expect(sql).toContain("o.bucket_id = 'photos'")
-    expect(sql).toContain(ENCODE_URI_SAFE_NAME.replace(/'/g, "''"))
+    expect(sql).toContain('FROM public.encoded_photo_object_names()')
+    expect(sql).not.toContain('storage.objects')
   })
 })
 

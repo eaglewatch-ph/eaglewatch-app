@@ -1011,7 +1011,7 @@ select throws_ok($$select 1 from public.v_single_post_dtr limit 1$$, '42501', nu
 select throws_ok($$select 1 from public.v_single_post_soundoffs limit 1$$, '42501', null, 'v_single_post_soundoffs: anon is denied');
 reset role;
 
--- A sound-off in the Trash is not evidence (20270420100000). Added after the exact expectations above, which it must not disturb: at
+-- A sound-off in the Trash is not evidence (20270423100000). Added after the exact expectations above, which it must not disturb: at
 -- single-post store 301, guard 409 has a live Start on T-2 and guard 416 has one the same day that is then moved to the Trash.
 select set_config('request.jwt.claims', '', true);
 do $d$

@@ -10,6 +10,20 @@ const h = vi.hoisted(() => ({
   loadOverdueGuardIds: vi.fn(),
   loadPermanentCoverage: vi.fn(),
   loadEmployeePii: vi.fn(),
+  // What the server's client answers for the site read (it carries the site phone).
+  site: { data: null as unknown, error: null as unknown },
+}))
+
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
+      const q: unknown = new Proxy({}, {
+        get: (_t, prop) => (prop === 'then' ? (res: (v: unknown) => unknown) => res(h.site) : () => q),
+      })
+      return q
+    },
+  }),
 }))
 
 vi.mock('@/lib/detachments/coverage', () => ({ getCoverageForDetachments: h.getCoverage }))
@@ -21,10 +35,13 @@ import { loadDetachmentPanel } from '../panel-data-core'
 
 const DET_ID = 'det-1'
 
-// Every table resolves to an empty, error-free read except the ones the test overrides.
+// Every table resolves to an empty, error-free read except the ones the test overrides. `detachments` is answered by the
+// server's client fake.
 function fakeSupabase(overrides: Record<string, { data: unknown; error: unknown }> = {}) {
+  h.site = overrides.detachments ?? { data: [], error: null }
   return {
     from: (table: string) => {
+      if (table === 'detachments') throw new Error('unexpected read of detachments on the login client')
       const result = overrides[table] ?? { data: [], error: null, count: 0 }
       const q: any = new Proxy({}, {
         get: (_t, prop) => (prop === 'then' ? (res: (v: unknown) => unknown) => res(result) : () => q),

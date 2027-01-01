@@ -4,10 +4,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // `active_only=1` (the menu's default CSV) leaves terminated sites out unless a status filter names them; the
 // no_commander and no_phone presets; the old `detachment` tab id; the call-list columns (phone + commander).
 
-const mocks = vi.hoisted(() => ({ from: vi.fn(), pins: vi.fn(), drift: new Map<string, { status: string }>() }))
+const mocks = vi.hoisted(() => ({ from: vi.fn(), serverFrom: vi.fn(), pins: vi.fn(), drift: new Map<string, { status: string }>() }))
 
 vi.mock('@/lib/dashboard/actions/my-sites', () => ({ readPinnedDetachmentIds: mocks.pins }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ from: mocks.from })) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ from: mocks.serverFrom })) }))
 vi.mock('@/lib/detachments/drift', () => ({ loadDetachmentDrift: vi.fn(async () => mocks.drift) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-09' }))
 vi.mock('@/lib/employees/pii-lookup', () => ({
@@ -34,7 +35,10 @@ function paged(data: unknown[]) {
   return b
 }
 
-/** `detachments` applies .eq / .in / the no_phone .or() for real, so the QUERY narrows the rows. */
+/**
+ * `detachments` applies .eq / .in / the no_phone .or() for real, so the QUERY narrows the rows. The sites (and their
+ * phones) are served by the server's client fake.
+ */
 function fakeDb(opts: { dcs?: { detachment_id: string; employee: string }[] } = {}) {
   const calls: { detachmentsRead: number; statusIn: unknown[]; statusEq: unknown[]; not: unknown[][] } = { detachmentsRead: 0, statusIn: [], statusEq: [], not: [] }
   mocks.from.mockImplementation((table: string) => {
@@ -45,7 +49,11 @@ function fakeDb(opts: { dcs?: { detachment_id: string; employee: string }[] } = 
         employees: { id: d.employee, full_name: `DC ${d.employee}`, status: 'on_duty' },
       })))
     }
-    if (table !== 'detachments') return paged([])
+    if (table === 'detachments') throw new Error('unexpected read of detachments on the login client')
+    return paged([])
+  })
+  mocks.serverFrom.mockImplementation((table: string) => {
+    if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
     calls.detachmentsRead++
     let rows = [...SITES]
     const b: Record<string, unknown> = {}
@@ -79,6 +87,7 @@ const ids = (rows: { detachment_id: string }[]) => rows.map((r) => r.detachment_
 
 beforeEach(() => {
   mocks.from.mockReset()
+  mocks.serverFrom.mockReset()
   mocks.pins.mockReset()
   mocks.drift.clear()
 })

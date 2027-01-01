@@ -44,7 +44,17 @@ vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-1
 vi.mock('@/lib/detachments/resolve-location', () => ({ resolveLocation: vi.fn(async () => ({ lat: null, lng: null })) }))
 vi.mock('@/lib/detachments/similar-names', () => ({ loadNameCandidates: vi.fn(async () => []), duplicateBlockError: vi.fn(() => null) }))
 vi.mock('@/lib/screening/data', () => ({ upsertScreeningCriteriaFromForm: m.screening }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ admin: true, rpc: m.adminRpc })) }))
+// The stored row, contact fields included, is read with the server's client.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: vi.fn(() => ({
+    admin: true,
+    rpc: m.adminRpc,
+    from: (table: string) => {
+      if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
+      return { select: () => ({ eq: () => ({ single: async () => m.results['detachments.select'] }) }) }
+    },
+  })),
+}))
 vi.mock('@/lib/mcdo-stores/classify-detachment', () => ({
   changeClassificationCore: vi.fn(async (...a: unknown[]) => { m.calls.push('classify'); return m.core(...a) }),
 }))
@@ -56,6 +66,8 @@ function builder(table: string) {
   let only: { column: string; values: unknown[] } | null = null
   const result = () => {
     if (op !== 'select') m.calls.push(`${table}.${op}`)
+    // A plain read of the post is not served here (the server's client fake has it); a write's returned row still is.
+    else if (table === 'detachments') return { data: null, error: { message: 'unexpected read of detachments on the login client' } }
     const canned = (m.results[`${table}.${op}`] ?? { data: null, error: null }) as { data: unknown; error: unknown }
     if (!only || !Array.isArray(canned.data)) return canned
     const { column, values } = only

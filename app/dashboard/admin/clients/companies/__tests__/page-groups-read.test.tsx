@@ -11,9 +11,23 @@ const mocks = vi.hoisted(() => ({
   clientGroupCalls: [] as string[],
 }))
 
+// The company rows (with their contact details) are read with the server's client.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: vi.fn(() => ({
+    from: (table: string) => {
+      if (table !== 'clients') throw new Error(`unexpected server read of ${table}`)
+      const q: Record<string, unknown> = {}
+      q.select = () => q
+      q.order = async () => ({ data: mocks.tables.clients ?? [], error: null })
+      return q
+    },
+  })),
+}))
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({
     from: (table: string) => {
+      if (table === 'clients') throw new Error('unexpected read of clients on the login client')
       const rows = () => mocks.tables[table] ?? []
       const q: Record<string, unknown> = {}
       q.select = () => q

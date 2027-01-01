@@ -4,8 +4,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // capped at 1,000 rows gave a short CSV; a read error gave an empty one). A failed read must REJECT so the export
 // button reports a failure instead of downloading a wrong file.
 
-const mocks = vi.hoisted(() => ({ from: vi.fn(), pinned: vi.fn(async (): Promise<string[]> => []) }))
+const mocks = vi.hoisted(() => ({ from: vi.fn(), serverFrom: vi.fn(), pinned: vi.fn(async (): Promise<string[]> => []) }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ from: mocks.from })) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ from: mocks.serverFrom })) }))
 vi.mock('@/lib/detachments/drift', () => ({ loadDetachmentDrift: vi.fn(async () => new Map()) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-08' }))
 vi.mock('@/lib/dashboard/actions/my-sites', () => ({ readPinnedDetachmentIds: mocks.pinned }))
@@ -20,13 +21,31 @@ const calls: [string, string, unknown[]][] = []
 function fakeDb(tables: Tables) {
   const ranges: [string, number, number][] = []
   calls.length = 0
-  mocks.from.mockImplementation((table: string) => {
-    const t = tables[table] ?? { rows: [] }
+  const query = (table: string, t: Tables[string]) => {
     const b: Record<string, unknown> = {}
     for (const m of ['select', 'not', 'order', 'in', 'eq', 'or']) b[m] = (...args: unknown[]) => { calls.push([table, m, args]); return b }
     b.range = async (from: number, to: number) => {
       ranges.push([table, from, to])
       return t.error ? { data: null, error: t.error } : { data: (t.rows ?? []).slice(from, to + 1), error: null }
+    }
+    return b
+  }
+  // The sites and the companies' recipient lists are served by the server's client fake. The login's fake throws on
+  // `detachments` and on a `clients` select naming the list, and its `clients` rows do not carry it.
+  mocks.serverFrom.mockImplementation((table: string) => {
+    if (table !== 'detachments' && table !== 'clients') throw new Error(`unexpected server read of ${table}`)
+    return query(table, tables[table] ?? { rows: [] })
+  })
+  mocks.from.mockImplementation((table: string) => {
+    if (table === 'detachments') throw new Error('unexpected read of detachments on the login client')
+    const t = tables[table] ?? { rows: [] }
+    if (table !== 'clients') return query(table, t)
+    const rows = t.rows?.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'client_email_recipients')))
+    const b = query(table, { ...t, rows })
+    const select = b.select as (...args: unknown[]) => unknown
+    b.select = (...args: unknown[]) => {
+      if (String(args[0]).includes('client_email_recipients')) throw new Error('unexpected read of client_email_recipients on the login client')
+      return select(...args)
     }
     return b
   })
@@ -185,6 +204,7 @@ describe('loadAllForExport my_sites', () => {
     const out = await loadAllForExport({ searchParams: { my_sites: '1' } })
     expect(out).toEqual([])
     expect(mocks.from).not.toHaveBeenCalledWith('detachments')
+    expect(mocks.serverFrom).not.toHaveBeenCalledWith('detachments')
   })
 
   it('without the flag the pins are not consulted', async () => {

@@ -8,7 +8,7 @@ import { Suspense } from 'react'
 const mocks = vi.hoisted(() => {
   const from = vi.fn()
   return {
-    from, db: { from }, clientsError: null as { message: string } | null, clientRanges: [] as [number, number][],
+    from, db: { from }, serverDb: { server: true }, clientsError: null as { message: string } | null, clientRanges: [] as [number, number][],
     tableRows: {} as Record<string, unknown[]>,
     loadRows: vi.fn(), loadIdof: vi.fn(), loadFacets: vi.fn(),
     resolvePreset: vi.fn(),
@@ -25,6 +25,8 @@ vi.mock('../list-loader', async (orig) => ({
 }))
 vi.mock('@/lib/detachments/apply-filters', async (orig) => ({ ...(await orig<object>()), resolveAndApplyPreset: mocks.resolvePreset }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => mocks.db) }))
+// A different object from the login's client: the list rows and the preset step are given this one.
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => mocks.serverDb) }))
 vi.mock('@/lib/admin-rbac/access', () => ({
   getAdminAccess: vi.fn(async () => ({})), canEditSection: () => mocks.canEditClients, canViewSection: () => true,
 }))
@@ -79,7 +81,7 @@ describe('DetachmentsContent reads through the paged loaders', () => {
 
     expect(mocks.loadRows).toHaveBeenCalledTimes(1)
     const [dbArg, filter, ctx] = mocks.loadRows.mock.calls[0]
-    expect(dbArg).toBe(db)
+    expect(dbArg).toBe(mocks.serverDb)
     expect(filter).toMatchObject({ area: 'NCR', status: 'terminated', preset: 'no_supervisor', q: 'glorietta' })
     expect(ctx).toMatchObject({ pinnedIds: [], qTokens: ['glorietta'] })
 
@@ -103,6 +105,8 @@ describe('DetachmentsContent reads through the paged loaders', () => {
     expect(mocks.resolvePreset).toHaveBeenCalledTimes(1)
     expect(mocks.resolvePreset.mock.calls[0][1]).toEqual([{ id: 'a', status: 'operational' }])
     expect(mocks.resolvePreset.mock.calls[0][2]).toMatchObject({ preset: 'understaffed' })
+    expect(mocks.resolvePreset.mock.calls[0][0]).toBe(mocks.db)
+    expect(mocks.resolvePreset.mock.calls[0][4]).toBe(mocks.serverDb)
 
     mocks.resolvePreset.mockRejectedValue(new Error('Could not read the coverage health snapshot: boom'))
     await expect(DetachmentsContent({ params: { preset: 'understaffed' } })).rejects.toThrow(/coverage health snapshot/)
@@ -142,6 +146,15 @@ describe('Main / Sub pills come from the whole universe, not the filtered list',
     // one scan serves the facets AND the pills
     expect(mocks.loadFacets).toHaveBeenCalledTimes(1)
     expect(mocks.loadFacets.mock.calls[0]).toEqual([mocks.db])
+  })
+
+  // Failure caught: the list passing the contact name and recipient list, which it does not show, to the client component.
+  it('hands the client component no primary contact and no recipient list, which the list does not show', async () => {
+    mocks.loadRows.mockResolvedValue([{ ...listRow('M', 'Main Mall', null), primary_contact: 'Pgtap Contact', client_email_recipients: ['ops@example.test'] }])
+    const rows = rowsOf(await DetachmentsContent({ params: {} }))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).not.toHaveProperty('primary_contact')
+    expect(rows[0]).not.toHaveProperty('client_email_recipients')
   })
 
   it('a sub shown while its main is filtered OUT keeps the main\'s name', async () => {

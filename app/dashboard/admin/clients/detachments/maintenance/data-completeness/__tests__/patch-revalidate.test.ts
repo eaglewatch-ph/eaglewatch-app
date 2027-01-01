@@ -9,7 +9,13 @@ const m = vi.hoisted(() => ({ revalidatePath: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn() }))
 vi.mock('@/lib/email', () => ({ sendIncidentEmail: vi.fn() }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(), hasAdminClient: () => false }))
+// The stored values of the patched fields are read by the server's client; the login's client only writes.
+vi.mock('@/lib/supabase/admin', () => ({
+  hasAdminClient: () => false,
+  createAdminClient: () => ({
+    from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { email: null, name: 'Alpha' }, error: null }) }) }) }),
+  }),
+}))
 vi.mock('@/lib/admin-rbac/require', () => ({
   requireAdminSectionEdit: async () => ({ ok: true }),
   requireSectionEdit: async () => ({ ok: true }),
@@ -21,7 +27,6 @@ vi.mock('@/lib/audit-log', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({
-      select: () => ({ eq: () => ({ single: async () => ({ data: { email: null, name: 'Alpha' } }) }) }),
       update: () => ({ eq: async () => ({ error: null }) }),
     }),
   }),

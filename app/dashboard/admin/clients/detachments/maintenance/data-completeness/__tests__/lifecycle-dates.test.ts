@@ -20,7 +20,18 @@ const m = vi.hoisted(() => ({
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn() }))
 vi.mock('@/lib/email', () => ({ sendIncidentEmail: vi.fn() }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(), hasAdminClient: () => false }))
+// The stored values of the fields being patched (contact fields among them) are read by the server's client.
+vi.mock('@/lib/supabase/admin', () => ({
+  hasAdminClient: () => false,
+  createAdminClient: () => ({
+    from: () => ({
+      select: () => ({
+        eq: (_c: string, v: string) => ({ single: async () => ({ data: m.rows.find((r) => r.id === v) ?? null, error: null }) }),
+        in: async (_c: string, ids: string[]) => ({ data: m.rows.filter((r) => ids.includes(r.id)), error: null }),
+      }),
+    }),
+  }),
+}))
 vi.mock('@/lib/admin-rbac/require', () => ({
   requireAdminSectionEdit: async () => ({ ok: true }),
   requireSectionEdit: async () => ({ ok: true }),
@@ -43,8 +54,6 @@ vi.mock('@/lib/supabase/server', () => ({
             if (m.lifecycleReadError) return { data: null, error: m.lifecycleReadError }
             return { data: m.rows.filter((r) => !ids || ids.includes(r.id)), error: null }
           },
-          eq: (_c: string, v: string) => ({ single: async () => ({ data: m.rows.find((r) => r.id === v) ?? null }) }),
-          then: (res: (v: unknown) => unknown) => res({ data: m.rows.filter((r) => !ids || ids.includes(r.id)), error: null }),
         }
         return q
       },

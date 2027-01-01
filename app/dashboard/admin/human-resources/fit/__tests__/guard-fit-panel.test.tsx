@@ -133,6 +133,18 @@ describe('Guard Fit client: a call that is rejected', () => {
     expect(guardsAsked()).toEqual(['g-a', 'g-a'])
   })
 
+  // The answering read revalidates nothing: the re-read an earlier rejected call owes must run, not vanish with the toast.
+  it('runs the owed re-read once a later call answers', async () => {
+    const ping = stubPing({ reachable: false })
+    m.suggest.mockRejectedValueOnce(new Error('socket hang up'))
+    render(client('g-a'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    ping.setReachable(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByText('Site for g-a')
+    await waitFor(() => expect(m.refresh).toHaveBeenCalledTimes(1))
+  })
+
   // The toast stays until something says the server answered: a Retry that works must not leave "can't reach the server" up.
   it('closes the connection-lost toast once a later call answers', async () => {
     stubPing({ reachable: false })

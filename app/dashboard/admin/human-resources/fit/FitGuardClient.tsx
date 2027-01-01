@@ -103,7 +103,8 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
       if (runGenRef.current !== gen) return
       try {
         const r: SuggestResult = await suggestBetterPlacements({ guardId: id, onlyNeed, onlyEligible: onlyQualified })
-        noteServerReached()
+        // These three actions only read: run the refresh an earlier rejected call still owes, even when this answer is superseded.
+        if (noteServerReached()) void safeRefresh()
         if (runGenRef.current !== gen) return
         if ('error' in r) { setErr(r.error); setView(null) } else setView(r.view)
       } catch (e) {
@@ -141,7 +142,7 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
     setRoadBusy(true)
     try {
       const r = await roadCheckTopPlacements(id, detachmentIds)
-      noteServerReached()
+      if (noteServerReached()) void safeRefresh()
       if (roadGenRef.current !== gen) return
       if (!r.ok) setRoadErr(r.error)
       else setRoadChecks((prev) => ({ ...prev, ...Object.fromEntries(r.routes.map((x) => [x.detachmentId, x])) }))
@@ -160,7 +161,7 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
     setBandErr('')
     try {
       const bands = await loadCrewExperienceBands()
-      noteServerReached()
+      if (noteServerReached()) void safeRefresh()
       setBandByDet(bands)
     } catch (e) {
       addBreadcrumbLazy('action.rejected', 'human-resources:fit:crew-experience')

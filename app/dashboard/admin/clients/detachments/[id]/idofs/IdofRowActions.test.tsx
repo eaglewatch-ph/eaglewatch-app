@@ -207,11 +207,17 @@ describe('IdofRowActions — the windows inside the store form', () => {
       .mockResolvedValueOnce({ saved: { storeClosedOn: '2026-02-28' } })
     render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={entry} canEdit />)
     openView()
-    fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    const remarks = () => document.querySelector<HTMLTextAreaElement>('textarea[name="remarks"]')!
+    await screen.findByRole('button', { name: 'Save' })
+    fireEvent.change(remarks(), { target: { value: 'Typed before the refusal' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Reload the page and try again.')
     expect(window.location.search).toBe('?tab=manhours')
+    // React resets a <form action={fn}> after the action: the next save would post the stored values for what was typed.
+    expect(remarks().value).toBe('Typed before the refusal')
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect((actions.updateIdof.mock.calls[1][3] as FormData).get('remarks')).toBe('Typed before the refusal')
     expect(Object.fromEntries(new URLSearchParams(window.location.search)))
       .toEqual({ tab: 'manhours', idofSaved: 'site', idofStoreClosed: '2026-02-28' })
     // The last result is still "saved": it must not close the window when it is opened again.

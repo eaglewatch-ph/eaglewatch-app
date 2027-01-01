@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useActionState, useState, useTransition } from 'react'
+import { startTransition, useActionState, useState, useTransition } from 'react'
 import { Flag, MoreHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -259,6 +259,13 @@ function ViewEditDialog({
     return result
   }, {})
 
+  // Not <form action={formAction}>: React resets such a form after the action, so a refused save would put the stored values back.
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const formData = new FormData(e.currentTarget)
+    startTransition(() => formAction(formData))
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
@@ -269,7 +276,7 @@ function ViewEditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form action={formAction} className="space-y-3 text-sm">
+        <form method="post" onSubmit={handleSubmit} className="space-y-3 text-sm">
           <LoadedLine entry={entry} />
           {/* No inputs here for the photos or the paper trail: updateIdof then leaves them as stored. */}
           <input type="hidden" name="quick_edit" value="1" />

@@ -70,6 +70,7 @@ async function resolveEditors(admin: ReturnType<typeof createAdminClient>, ids: 
   const unique = Array.from(new Set(ids.filter((i) => UUID_RE.test(i))))
   const [profileRows, employeeRows] = await Promise.all([
     selectInChunksStrict<EditorProfile>(unique, (chunk) =>
+      // pii-read: service-role — the caller passes createAdminClient()
       (admin as any).from('profiles').select('id, full_name, email, roles, status').in('id', chunk),
     IN_CHUNK_SIZE),
     selectInChunksStrict<EditorEmployee>(unique, (chunk) =>

@@ -116,7 +116,7 @@ export default async function WebsiteLeadsPage({
   const [{ data: adminProfiles }, inqNewRes, appNewRes] = await Promise.all([
     (supabase as any)
       .from('profiles')
-      .select('id, first_name, last_name, full_name, email')
+      .select('id, first_name, last_name, full_name')
       .overlaps('roles', [...ADMIN_TIER_ROLES]),
     (() => {
       let q = (supabase as any).from('website_inquiries').select('id', { count: 'exact', head: true }).eq('status', 'new')
@@ -147,12 +147,11 @@ export default async function WebsiteLeadsPage({
   }
 
   const admins: { id: string; name: string }[] = (adminProfiles ?? []).map(
-    (p: { id: string; first_name?: string | null; last_name?: string | null; full_name?: string | null; email?: string | null }) => ({
+    (p: { id: string; first_name?: string | null; last_name?: string | null; full_name?: string | null }) => ({
       id: p.id,
       name:
         p.full_name?.trim() ||
         [p.first_name, p.last_name].filter(Boolean).join(' ').trim() ||
-        p.email ||
         'Admin',
     }),
   )
@@ -203,13 +202,13 @@ export default async function WebsiteLeadsPage({
       }
     }
     if (unknownAssigneeIds.size > 0) {
-      const extra = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>(
+      const extra = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; full_name: string | null }>(
         [...unknownAssigneeIds],
-        (chunk) => (supabase as any).from('profiles').select('id, first_name, last_name, email').in('id', chunk),
+        (chunk) => (supabase as any).from('profiles').select('id, first_name, last_name, full_name').in('id', chunk),
       )
       for (const p of extra) {
         adminNameById[p.id] =
-          [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.email || 'Admin'
+          [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.full_name || 'Admin'
       }
     }
 
@@ -371,13 +370,13 @@ export default async function WebsiteLeadsPage({
       }
     }
     if (unknownAssigneeIds.size > 0) {
-      const extra = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>(
+      const extra = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; full_name: string | null }>(
         [...unknownAssigneeIds],
-        (chunk) => (supabase as any).from('profiles').select('id, first_name, last_name, email').in('id', chunk),
+        (chunk) => (supabase as any).from('profiles').select('id, first_name, last_name, full_name').in('id', chunk),
       )
       for (const p of extra) {
         adminNameById[p.id] =
-          [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.email || 'Admin'
+          [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.full_name || 'Admin'
       }
     }
 

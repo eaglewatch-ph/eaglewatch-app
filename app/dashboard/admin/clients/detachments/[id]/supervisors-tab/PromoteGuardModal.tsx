@@ -33,6 +33,7 @@ interface Props {
   onPromoted?: (employee: { id: string; full_name: string; guard_code: string | null; targetType: 'supervisor' | 'sa'; position: PromotionPosition; status: string | null }) => void
 }
 
+const START_KEPT = 'They held this position here until today, so the old start date was kept. Press Edit to change it.'
 const DETAILS_NOT_SAVED = 'Promoted and added. The shift and dates were not saved. Press Edit to add them.'
 
 /** The promotion stands but the second step was refused: `reason` is the refusal's own text ("Not saved. …"), without its opening words. */
@@ -79,12 +80,12 @@ export default function PromoteGuardModal({ detachmentId, today, onClose, onProm
   // Warn if the guard looks actively deployed (cheap heuristic: status not 'reserve').
   const activeWarning = picked && picked.status && picked.status !== 'reserve'
 
-  /** The second step: the shift and the dates. Null when saved, else the text to show. */
-  async function saveDetails(employeeId: string, seen: PromotedExpected | null): Promise<string | null> {
+  /** The second step: the shift and the dates. Null when saved, else the text to show. `keepStart`: the dates are left as they are. */
+  async function saveDetails(employeeId: string, seen: PromotedExpected | null, keepStart: boolean): Promise<string | null> {
     if (!seen) return DETAILS_NOT_SAVED
     const values: AssignmentValues = {}
     if (shift && targetType !== 'sa') values.shift = shift
-    if (since) {
+    if (since && !keepStart) {
       values.position_since = since
       if (!seen.supervisor_since) values.supervisor_since = since
     }
@@ -140,8 +141,11 @@ export default function PromoteGuardModal({ detachmentId, today, onClose, onProm
         notes.push(`${skipped.length} login account${skipped.length === 1 ? ' was' : 's were'} left unchanged: ${skipped.map((a) => `${a.email ?? 'an account'} ${skipReasonText(a.reason ?? '')}`).join('; ')}.`)
       }
       if (notes.length > 0) toast.message(`Promoted. ${notes.join(' ')}`)
-      const notSaved = await saveDetails(picked.id, res.data.expected)
+      // A continued period keeps its real start unless the user picked another date: the pre-filled today would erase the days before it.
+      const keepStart = res.data.periodKept && since === today
+      const notSaved = await saveDetails(picked.id, res.data.expected, keepStart)
       if (notSaved) toast.warning(notSaved)
+      else if (keepStart) toast.message(START_KEPT)
       onPromoted?.({ id: picked.id, full_name: picked.full_name, guard_code: picked.guard_code, targetType, position, status: picked.status })
       onClose()
     })

@@ -87,6 +87,7 @@ export async function loadImportHistory(admin: AdminClient, limit = 20): Promise
   const ids = [...new Set(rows.map((r) => r.imported_by).filter(Boolean))] as string[]
   const names = new Map<string, string>()
   if (ids.length) {
+    // pii-read: service-role — the import page passes createAdminClient() behind its page gate
     const profs = must(await (admin as any).from('profiles').select('id, full_name, email').in('id', ids), 'profiles')
     for (const p of (profs ?? []) as { id: string; full_name: string | null; email: string | null }[]) {
       names.set(p.id, p.full_name || p.email || 'Unknown')

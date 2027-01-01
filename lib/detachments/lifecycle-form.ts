@@ -3,6 +3,7 @@
 // server saves them together through save_detachment_lifecycle and can tell a stale tab from a real change.
 import type { DetachmentStatus } from '@/types/master-lists'
 import type { ReopenChoice } from './termination'
+import type { RequirementValues } from '@/lib/client-requirements/fields'
 
 const s = (v: FormDataEntryValue | null): string | null => {
   const t = typeof v === 'string' ? v.trim() : ''
@@ -13,7 +14,8 @@ export type LifecycleTriple = { status: string; startDate: string | null; endDat
 
 /** The detachment form's action result. `lifecycle` is the COMMITTED triple once the lifecycle RPC saved, on every response after that. */
 /** `storeType` is the McDo classification once the post form's McDo store type was saved (null = Corporate), so the form's baseline moves with it. */
-export type DetachmentFormState = { error?: string; ok?: true; warning?: string; lifecycle?: LifecycleTriple; storeType?: { classification: 'franchise' | null } }
+/** `requirements` is what the row now stores, on every response of a save that wrote it, so the form's "opened with" moves too. */
+export type DetachmentFormState = { error?: string; ok?: true; warning?: string; lifecycle?: LifecycleTriple; storeType?: { classification: 'franchise' | null }; requirements?: RequirementValues }
 
 export type LifecycleForm = {
   status: DetachmentStatus

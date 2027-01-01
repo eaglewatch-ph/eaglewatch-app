@@ -1,7 +1,7 @@
 // lib/movements/resolve-user-names.ts
 //
 // Resolve a set of auth user-ids to display names: prefer the linked
-// employee's full_name, fall back to the profile's composed name, then email.
+// employee's full_name, fall back to the profile's composed name, then its full_name.
 // Shared by the movement detail page, the row-diff timeline, and the status
 // history strip (all three previously inlined this identical two-step).
 // Chunk-safe per the URL-length rule (no 100+ UUIDs in one .in()).
@@ -22,12 +22,12 @@ export async function resolveUserNames(supabase: any, userIds: string[]): Promis
   }
   const missing = ids.filter((id) => !map.has(id))
   if (missing.length) {
-    const profs = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>(
+    const profs = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; full_name: string | null }>(
       missing,
-      (chunk) => supabase.from('profiles').select('id, first_name, last_name, email').in('id', chunk),
+      (chunk) => supabase.from('profiles').select('id, first_name, last_name, full_name').in('id', chunk),
     )
     for (const p of profs) {
-      const name = [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.email || '(unnamed)'
+      const name = [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.full_name || '(unnamed)'
       map.set(p.id, name)
     }
   }

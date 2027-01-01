@@ -21,6 +21,7 @@ async function readReviewerNames(
   const unique = [...new Set(ids.filter(Boolean))]
   if (unique.length === 0) return {}
   try {
+    // pii-read: service-role — callers pass the service-role client behind their own gate
     const { data, error } = await admin.from('profiles').select('id, full_name, first_name, last_name, email').in('id', unique)
     if (error) {
       console.error('[sa-payroll print] reviewer names read failed', { error })

@@ -85,19 +85,19 @@ describe('bulkResolveDrift — the dated change and its undo data', () => {
   })
 })
 
-describe('bulkResolveDrift — one line, two different targets', () => {
-  it('fails both shifts before anything is sent, and still saves the other store', async () => {
+describe("bulkResolveDrift — one signed record on two chosen shifts (direction 'idof')", () => {
+  // Failure caught: the record is written once per shift, so the last length silently wins.
+  it('different lengths → refused, nothing written', async () => {
     const res = await bulkResolveDrift({
       direction: 'idof', fromDate: '2026-09-01',
       items: [
-        { detachmentId: 'd1', shift: 'ds', lines: [line('i1')], newHours: 8 },
-        { detachmentId: 'd2', shift: 'ds', lines: [line('i2')], newHours: 8 },
-        { detachmentId: 'd1', shift: 'ns', lines: [line('i1')], newHours: 14 },
+        { detachmentId: 'd2', shift: 'ds', lines: [line('i9')], newHours: 12 },
+        { detachmentId: 'd1', shift: 'ds', lines: [line('i1'), line('i2')], newHours: 12 },
+        { detachmentId: 'd1', shift: 'ns', lines: [line('i1')], newHours: 8 },
       ],
     })
-    const error = 'Day and night share an IDOF line but need different hours. Nothing was changed. Correct the hours by hand on the line.'
-    expect(m.matchIdofHours.mock.calls.map(([a]) => a.detachmentId)).toEqual(['d2'])
-    expect(res).toMatchObject({ updated: 1, failed: [{ detachmentId: 'd1', shift: 'ds', error }, { detachmentId: 'd1', shift: 'ns', error }] })
+    expect(res.error).toMatch(/same signed IDOF record/)
+    expect(m.matchIdofHours).not.toHaveBeenCalled()
   })
 })
 

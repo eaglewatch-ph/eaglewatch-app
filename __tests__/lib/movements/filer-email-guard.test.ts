@@ -24,11 +24,14 @@ vi.mock('@/lib/notifications/supervisor-notify', () => ({
   notifySupervisors: vi.fn(async () => {}),
 }))
 
-// createAdminClient throws without env vars; stub it — it's only reached in
-// the registry branch, which our mockResolveDispatch bypasses.
+// createAdminClient throws without env vars; stub it: the inbox insert and the
+// filer's e-mail address read go through it.
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(() => ({
-    from: vi.fn(() => ({ insert: vi.fn(async () => ({ error: null })) })),
+    from: vi.fn(() => ({
+      insert: vi.fn(async () => ({ error: null })),
+      select: vi.fn(() => ({ in: vi.fn(async () => ({ data: [{ id: 'filer-uid', email: 'filer@example.com' }], error: null, status: 200 })) })),
+    })),
   })),
 }))
 

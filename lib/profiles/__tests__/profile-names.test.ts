@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { loadProfileNames } from '../profile-names'
+import { loadProfileNames, profileName } from '../profile-names'
 
 // A minimal thenable stand-in for the PostgREST builder: select().in().order().range() -> { data, error }.
 function fakeSupabase(rowsFor: (chunk: string[]) => unknown[], error: unknown = null) {
@@ -48,5 +48,21 @@ describe('loadProfileNames', () => {
     expect(map.size).toBe(0)
     expect(spy).toHaveBeenCalledTimes(1)
     spy.mockRestore()
+  })
+})
+
+describe('profileName', () => {
+  it('composes first and last name when full_name is missing or blank', () => {
+    expect(profileName({ full_name: null, first_name: ' Sample ', last_name: 'Person' })).toBe('Sample Person')
+    expect(profileName({ full_name: '  ', first_name: null, last_name: 'Person' })).toBe('Person')
+  })
+
+  it('keeps full_name ahead of the name parts', () => {
+    expect(profileName({ full_name: 'Shown Name', first_name: 'Sample', last_name: 'Person' })).toBe('Shown Name')
+  })
+
+  it('answers null when there is no name at all, so each screen keeps its own fallback', () => {
+    expect(profileName({ full_name: null, first_name: ' ', last_name: null })).toBeNull()
+    expect(profileName(undefined)).toBeNull()
   })
 })

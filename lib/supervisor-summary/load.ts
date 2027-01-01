@@ -127,6 +127,7 @@ async function loadTraining(admin: any, now: Date): Promise<Pick<SiteCounts, 'tr
 
 /** The weekly accessibility nudge's population: active non-admin logins past the cycle, one person per employee. */
 async function loadAccessibility(admin: any, now: Date): Promise<SiteCounts['accessibility']> {
+  // pii-read: service-role — the summary run passes the service-role client
   const profiles = await fetchAllRows<NudgeCandidateProfile>(() => admin.from('profiles')
     .select('id, email, full_name, roles, last_accessibility_at').eq('status', 'active'))
   const targets = selectNudgeTargets(profiles, now.getTime(), true)

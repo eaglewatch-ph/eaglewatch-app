@@ -168,6 +168,7 @@ export async function emailDisciplineRecipients(
     }
     const people = await selectInChunks<{ id: string; email: string | null }>(
       recipientIds,
+      // pii-read: service-role — nudge actions (after their gate) and the automation run pass the service-role client
       (chunk) => sb.from('profiles').select('id, email').in('id', chunk),
     )
     const prefs = await selectInChunks<{ user_id: string; channel_email: boolean }>(

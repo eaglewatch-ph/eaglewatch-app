@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { bulkResolveDrift, undoBulkResolveDrift, undoMatchIdofHours, type UndoWindowItem, type UndoIdofItem } from './bulk-drift-actions'
-import { fmtHrs, addHoursToTime, toShownLine, type DriftingStore } from './duty-utils'
+import { fmtHrs, addHoursToTime, sharedIdofConflict, toShownLine, type DriftingStore } from './duty-utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -17,6 +17,12 @@ import { useToday } from '@/lib/datetime/today-context'
 import { StatusChip } from '@/components/ui/status-chip'
 
 function keyOf(s: DriftingStore): string { return `${s.detachmentId}:${s.shift}` }
+
+// Distinct signed records whose hours an "update IDOFs" run changes. Same comparison as matchIdofHours: a row already at the window hours
+// is not rewritten. A Set, as one row can serve both shifts.
+function changedRecordCount(shifts: DriftingStore[]): number {
+  return new Set(shifts.flatMap((s) => s.idofRows.filter((r) => Number(r.currentHours) !== s.windowHours).map((r) => r.id))).size
+}
 
 // Toast shown when an Undo call rejects (network drop / deploy): some shifts may already be restored.
 // The "list has been refreshed" sentence is added only when the probed refresh actually ran.
@@ -66,8 +72,11 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
   const done = !!result && !result.error && result.failed === 0
   const dateProblem = !fromDate ? 'Pick the date the new hours start on to resolve.'
     : fromDate > today ? 'Pick today or an earlier date to resolve.' : null
-  // Same comparison as matchIdofHours: a row already at the window hours is not rewritten. A Set, as one row can serve both shifts.
-  const signedCount = new Set(selected.flatMap((s) => s.idofRows.filter((r) => Number(r.currentHours) !== s.windowHours).map((r) => r.id))).size
+  const signedCount = changedRecordCount(selected)
+  // The server refuses the same case: one signed record cannot be set to two lengths.
+  const conflict = direction === 'idof'
+    ? sharedIdofConflict(selected.map((s) => ({ name: s.name, idofIds: s.idofRows.map((r) => r.id), newHours: s.windowHours })))
+    : null
   const mixedCount = stores.filter((s) => !s.canReshapeWindow).length
 
   // Restore the prior duty windows for a window-direction resolve (Undo from the
@@ -265,6 +274,13 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
             </div>
           )}
 
+          {conflict && (
+            <div role="alert" className="break-words rounded-md bg-warning-bg px-2 py-1 text-xs text-warning-fg">
+              {conflict.name}: the day shift and the night shift use the same signed IDOF record, but their duty windows are different
+              lengths. One record can hold only one length. Untick one shift, or correct one duty window first.
+            </div>
+          )}
+
           <div className="max-h-[45dvh] overflow-auto rounded-lg border">
             {/* Below `sm` each row stacks beside its checkbox: four columns do not fit a phone. */}
             <table className="w-full text-xs max-sm:block">
@@ -349,7 +365,7 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
               {done ? 'Close' : 'Cancel'}
             </Button>
             <Button type="button" size="sm" variant={direction === 'idof' ? 'destructive' : 'default'}
-              disabled={isPending || selected.length === 0 || done || (direction === 'idof' && dateProblem !== null)} onClick={submit} className={TAP_MD}>
+              disabled={isPending || selected.length === 0 || done || !!conflict || (direction === 'idof' && dateProblem !== null)} onClick={submit} className={TAP_MD}>
               {isPending ? 'Resolving…'
                 : direction === 'idof' ? `Update ${signedCount} signed IDOF${signedCount === 1 ? '' : 's'}`
                   : `Resolve ${selected.length}`}

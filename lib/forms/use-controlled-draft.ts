@@ -28,7 +28,7 @@ interface Options {
 export function useControlledDraft<T extends Record<string, unknown>>(
   value: T,
   { storageKey, enabled = true, debounceMs = 500, ttlMs }: Options,
-): { restored: Partial<T> | null; restoredAt: number | null; clear: () => void } {
+): { restored: Partial<T> | null; restoredAt: number | null; clear: () => void; flush: () => void } {
   const [restored, setRestored] = useState<Partial<T> | null>(null)
   const [restoredAt, setRestoredAt] = useState<number | null>(null)
   const restoredOnce = useRef(false)
@@ -36,6 +36,8 @@ export function useControlledDraft<T extends Record<string, unknown>>(
   const paused = useDraftPaused()
   const pausedRef = useRef(paused)
   useEffect(() => { pausedRef.current = paused })
+  // The autosave still waiting on its timer, for flush(). The write effect's cleanup drops it together with the timer.
+  const waitingRef = useRef<(() => void) | null>(null)
 
   // Restore once, on mount or when `enabled` flips true.
   useEffect(() => {
@@ -56,8 +58,17 @@ export function useControlledDraft<T extends Record<string, unknown>>(
     if (!enabled || paused) return
     const data = JSON.parse(json) as Record<string, unknown>
     if (isPristine(data)) return // never clobber a stored draft with blanks
-    const t = setTimeout(() => writeDraft(storageKey, data, Date.now()), debounceMs)
-    return () => clearTimeout(t)
+    const write = () => {
+      clearTimeout(t)
+      waitingRef.current = null
+      writeDraft(storageKey, data, Date.now())
+    }
+    const t = setTimeout(write, debounceMs)
+    waitingRef.current = write
+    return () => {
+      clearTimeout(t)
+      waitingRef.current = null
+    }
   }, [json, enabled, paused, storageKey, debounceMs])
 
   // clear()/discard() are called by consumers AFTER an awaited action, from the callback they captured at submit time, so
@@ -69,5 +80,8 @@ export function useControlledDraft<T extends Record<string, unknown>>(
     removeDraft(storageKey)
   }, [storageKey])
 
-  return { restored, restoredAt, clear }
+  // Write a waiting autosave NOW; nothing waiting (or paused / disabled), nothing happens.
+  const flush = useCallback(() => { waitingRef.current?.() }, [])
+
+  return { restored, restoredAt, clear, flush }
 }

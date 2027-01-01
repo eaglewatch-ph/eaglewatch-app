@@ -255,7 +255,7 @@ function Beyond12FormInner({
   const [missing, setMissing] = useState<string[]>([])
   const [checkOnly, setCheckOnly] = useState<string[]>([])
 
-  const { restored, restoredAt, clear } = useControlledDraft(toSnapshot(s, defaults), {
+  const { restored, restoredAt, clear, flush } = useControlledDraft(toSnapshot(s, defaults), {
     storageKey: draftKey(FORM_ID, userId, `det:${detachmentId}`),
     // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
     enabled: isNew && !queued,
@@ -310,6 +310,8 @@ function Beyond12FormInner({
   const finalLocked = mode === 'edit' && initial?.stage === 'final'
 
   function buildQueueItem(fd: FormData): BuiltItem {
+    // Write a waiting autosave before the draft is copied onto the queued report, so the copy holds what is sent (#776).
+    flush()
     const entries: Array<[string, string]> = []
     for (const [k, v] of fd.entries()) if (typeof v === 'string') entries.push([k, v])
     return { formId: FORM_ID, userId, kind: 'formdata', payload: entries, doneUrls: [], pendingPhotos: [], label: 'Beyond 12 hours report' }

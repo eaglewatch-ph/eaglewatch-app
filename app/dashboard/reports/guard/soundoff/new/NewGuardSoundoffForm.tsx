@@ -259,7 +259,7 @@ export default function NewGuardSoundoffForm({
   const [draftDismissed, setDraftDismissed] = useState(false)
   // A live, readable render pins the End to the open Start it read; otherwise it stays on the bound one.
   const expectedStartId = liveRender && !openStartUnreadable ? openStartId : boundStartId
-  const { restored, restoredAt, clear: clearDraft } = useControlledDraft(
+  const { restored, restoredAt, clear: clearDraft, flush: flushDraft } = useControlledDraft(
     {
       type,
       hours_rendered: hoursRendered,
@@ -601,6 +601,8 @@ export default function NewGuardSoundoffForm({
     fd.set('client_submission_id', clientSubmissionId)
 
     function buildQueueItem(): BuiltItem {
+      // Write a waiting autosave before the draft is copied onto the queued report, so the copy holds what is sent (#776).
+      flushDraft()
       const done = items.filter((i) => i.status === 'done' && i.url).map((i) => i.url as string)
       const pending = items.filter((i) => i.status !== 'done' && i.file)
       const entries: Array<[string, string]> = []

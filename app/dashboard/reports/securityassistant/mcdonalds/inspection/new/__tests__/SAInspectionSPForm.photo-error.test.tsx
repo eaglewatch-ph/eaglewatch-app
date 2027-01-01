@@ -16,7 +16,7 @@ vi.mock('@/lib/offline/use-online-status', () => ({ isOnline, useOnlineStatus: (
 vi.mock('@/lib/offline/queue', () => ({ enqueue, noteSaveSucceeded: vi.fn() }))
 vi.mock('@/lib/offline/queued-toast', () => ({ showQueuedToast: vi.fn() }))
 vi.mock('@/lib/monitoring/use-submit-telemetry', () => ({ useSubmitTelemetry: () => () => ({ set: () => {}, flush: () => {} }) }))
-vi.mock('@/lib/forms/use-controlled-draft', () => ({ useControlledDraft: () => ({ restored: null, restoredAt: null, clear: vi.fn() }) }))
+vi.mock('@/lib/forms/use-controlled-draft', () => ({ useControlledDraft: () => ({ restored: null, restoredAt: null, clear: vi.fn(), flush: vi.fn() }) }))
 vi.mock('@/lib/use-is-super-admin', () => ({ useIsSuperAdmin: () => true }))
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ rpc: async () => ({ data: [] }) }) }))
 vi.mock('@/components/reports/LocationCapture', () => ({ default: () => <button type="button">capture location</button> }))

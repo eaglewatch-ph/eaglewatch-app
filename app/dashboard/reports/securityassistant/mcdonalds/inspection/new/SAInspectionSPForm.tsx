@@ -607,7 +607,7 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
   // the rmMicOnDuty gate (needed to re-show the conditional RM/MIC name+contact
   // section on restore) are snapshotted. Draft cleared by FlashToast on
   // ?flash=sa_insp_sp_mcdo_submitted landing.
-  const { restored, restoredAt, clear: clearDraft } = useControlledDraft(
+  const { restored, restoredAt, clear: clearDraft, flush: flushDraft } = useControlledDraft(
     {
       place_of_origin: placeOfOrigin,
       rm_mic_name: rmMicName,
@@ -740,6 +740,8 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
   }
 
   function buildQueueItem(fd: FormData): BuiltItem {
+    // Write a waiting autosave before the draft is copied onto the queued report, so the copy holds what is sent (#776).
+    flushDraft()
     const done = items.filter((i) => i.status === 'done' && i.url).map((i) => i.url as string)
     const pending = items.filter((i) => i.status !== 'done' && i.file)
     const entries: Array<[string, string]> = []

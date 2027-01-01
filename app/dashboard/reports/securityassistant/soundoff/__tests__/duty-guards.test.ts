@@ -235,6 +235,8 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     openDuty()
     await expect(submitSASoundoff({}, online({ expected_start_id: 's3' }))).rejects.toMatchObject({ digest: expect.stringContaining('sa_soundoff_submitted') })
     expect(inserted()).toBe(true)
+    // Without it the database lets this End close a Start that replaced the open one between the check and the insert.
+    expect(fake.calls.find((c) => c.op === 'insert')?.headers).toEqual({ 'x-ew-expected-start': 's3' })
   })
 
   // Catches: a staff backfill's noon stamp read as its filing time, so a night's End saved at 1 PM closes it unasked.

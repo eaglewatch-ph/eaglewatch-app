@@ -154,12 +154,14 @@ export async function submitSASoundoff(
   // The Start the End below is meant to close (as seen by the check), so a refused insert can tell "someone already
   // closed it" from "a reviewer removed it" (#1490).
   let seenStartAt: string | null = null
+  let openStartId: string | null = null
   // Open-session enforcement: cannot start a new duty while a previous Start
   // has no matching End. End requires an open Start. Day-off is blocked while
   // a duty is open (mirrors the guard-side day-off guard, #578).
   if (type === 'start' || type === 'end' || type === 'day_off') {
     const { openStart, closingEnd, latestStart } = await findOpenSaStart(supabase, sa.id)
     seenStartAt = openStart?.submitted_at ?? null
+    openStartId = openStart?.id ?? null
     // Is the latest Start the one this End belongs to (#761, #789)? When it is open and nothing says so, ask; never guess.
     const claim = type === 'end' && latestStart ? endClaim(formData, savedOffline, latestStart) : null
     if (openStart && claim === 'unclear') {
@@ -267,7 +269,7 @@ export async function submitSASoundoff(
   const lateNow = lateSendRefusal(savedOffline, entryType, 'sa', writeMs)
   if (lateNow) return lateResult(lateNow)
 
-  const { error } = await supabase.from('sa_soundoffs').insert({
+  let insert = supabase.from('sa_soundoffs').insert({
     sa_id:                  sa.id,
     submitted_by:           user.id,
     status,
@@ -280,6 +282,9 @@ export async function submitSASoundoff(
     client_submission_id:   clientSubmissionId,
     ...(savedOffline && type !== 'end' && { submitted_at: new Date(writeMs).toISOString() }),
   } as never)
+  // The End names the Start the checks above judged it against; the insert trigger refuses it (sa_end_start_changed, under the per-SA lock) when another Start is the latest one by then.
+  if (type === 'end' && openStartId) insert = insert.setHeader('x-ew-expected-start', openStartId)
+  const { error } = await insert
 
   if (error) {
     // The stamp above waited too long to reach the database: nothing was written, and the retry takes a fresh one.

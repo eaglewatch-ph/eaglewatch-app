@@ -3,18 +3,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { storeState } from '@/lib/timesheet/store-state'
-import type { DutyIdof, Rec, StoreRead } from '@/lib/timesheet/types'
+import type { DutyIdof, Rec, SavedDay, StoreRead } from '@/lib/timesheet/types'
 import { toView } from '@/lib/timesheet/view'
 import { parseFilters, type ListStore } from '@/lib/timesheet/filters'
 import OneDayView from '../OneDayView'
 import StoreList from '../StoreList'
 import TimesheetFilters from '../TimesheetFilters'
 
-const actions = vi.hoisted(() => ({ openStore: vi.fn(), openDay: vi.fn(), loadOneDay: vi.fn(), loadDtrCellSoundoffs: vi.fn() }))
+const actions = vi.hoisted(() => ({
+  openStore: vi.fn(), openDay: vi.fn(), loadOneDay: vi.fn(), loadDtrCellSoundoffs: vi.fn(), saveDays: vi.fn(),
+}))
 
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions', () => ({
   openStore: actions.openStore, openDay: actions.openDay, loadOneDay: actions.loadOneDay,
 }))
+// The write actions and the picker are not under test here; their server modules must not load.
+vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions', () => ({
+  saveDays: actions.saveDays, undoBatch: vi.fn(), setEmptyPosts: vi.fn(), setNoOrder: vi.fn(), addGuard: vi.fn(), ask: vi.fn(), answer: vi.fn(),
+  takeBack: vi.fn(),
+}))
+vi.mock('@/components/pickers/EmployeePicker', () => ({ default: () => null }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => '/' }))
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 vi.mock('@/lib/dtr-actions', () => ({ confirmDtrEntry: vi.fn(), unconfirmDtrEntry: vi.fn(), deleteDtrEntry: vi.fn() }))
@@ -142,6 +150,21 @@ describe('an opened day', () => {
     expect(forbidden()).not.toBeInTheDocument()
   })
 
+  // Failure caught: the closing panel takes the focus back to its own cell, which closes the day just opened: two presses per day.
+  it('opens the next day in one press while another day is open', async () => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    actions.openDay.mockResolvedValue({ error: 'not under test' })
+    open()
+    const row = await screen.findByRole('row', { name: /Alpha Guard/ })
+    fireEvent.click(within(row).getByRole('button', { name: /Dec 1:/ }))
+    await screen.findByRole('dialog', { name: /Dec 1$/ })
+    fireEvent.click(within(row).getByRole('button', { name: /Dec 2:/ }))
+    await screen.findByRole('dialog', { name: /Dec 2$/ })
+    // The focus is given back in a timer of the closing panel.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByRole('dialog', { name: /Dec 2$/ })).toBeTruthy()
+  })
+
   it('shows the day as read when it was opened, not as the store was loaded', async () => {
     actions.openStore.mockResolvedValue({ ok: true, data: view() })
     actions.openDay.mockResolvedValue({
@@ -158,6 +181,153 @@ describe('an opened day', () => {
     const panel = await screen.findByRole('dialog')
     expect(await within(panel).findByText('12 hours.')).toBeInTheDocument()
     expect(within(panel).queryByText(/Nothing on record/)).not.toBeInTheDocument()
+  })
+
+  // Failure caught: until the day is read again, the panel says the old hours beside "Saved 11 hours." and its form can be pressed again.
+  it('shows the saved hours at once, before the day is read again', async () => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    actions.openDay.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        soundoffIds: { start: null, end: null, dayOff: null },
+        detail: { record: null, orders: [], relief: null, set: null, elsewhere: [] },
+        history: [],
+        day: { mark: 'count', hours: 12, shift: 'DS', by: 'record', version: null, value: 'v12' }, requests: [], unclear: false,
+      },
+    })
+    actions.openDay.mockReturnValue(new Promise(() => {}))
+    const saved: SavedDay = {
+      guard_id: 'g1', work_date: D, kind: 'worked', shift: 'DS', hours: 11, how: 'changed', reason: 'left_early', known_by: null, note: null,
+      needs: [], version: 1, saved_by: 'u1', saved_at: `${D}T20:00:00+08:00`, seen_record: record, seen_elsewhere: [], moved: false,
+      elsewhere_changed: false,
+    }
+    actions.saveDays.mockResolvedValue({ ok: true, data: { saved: 1, waiting: 0, batch: 'b1', store: view({ days: [saved] }) } })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Dec 1: 12 hours/ }))
+    const panel = await screen.findByRole('dialog')
+    fireEvent.change(await within(panel).findByRole('spinbutton', { name: 'Other hours' }), { target: { value: '11' } })
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'Reason' }), { target: { value: 'left_early' } })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save hours' }))
+    await within(panel).findByText('Saved 11 hours.')
+    expect(actions.openDay).toHaveBeenCalledTimes(2)
+    expect(within(panel).getByText(/^11 hours/)).toBeInTheDocument()
+    expect(within(panel).queryByText('12 hours.')).not.toBeInTheDocument()
+    expect(within(panel).getByRole('spinbutton', { name: 'Other hours' })).toHaveValue(null)
+  })
+
+  // Failure caught: a record that only lost its End is called gone, so the SA keeps the hours without looking for the End.
+  it.each([
+    ['its End is missing', { record: { hours: 10, status: 'present', clock: null, start: `${D}T07:00:00+08:00`, end: null } }, "The guard's record is not complete now, you saved 12 hours."],
+    ['it is gone', { record: null }, "The guard's record is gone, you saved 12 hours."],
+  ] as const)('says what happened to the record of a Look again day: %s', async (_, detail, words) => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    actions.openDay.mockResolvedValue({
+      ok: true,
+      data: {
+        soundoffIds: { start: null, end: null, dayOff: null },
+        detail: { orders: [], relief: null, set: null, elsewhere: [], ...detail },
+        history: [],
+        day: { mark: 'look_again', saved: { kind: 'worked', shift: 'DS', hours: 12 }, now: null, elsewhereChanged: false, version: 1, value: 'v' },
+        requests: [], unclear: false,
+      },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Dec 1: 12 hours/ }))
+    expect(await within(await screen.findByRole('dialog')).findByText(words)).toBeInTheDocument()
+  })
+
+  // Failure caught: the head SA is told to send a day to the head SA.
+  it.each([['sa', 1], ['head_sa', 0], ['office', 0]] as const)('offers "Send to the head SA" to %s: %i', async (level, count) => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view({}, { level }) })
+    actions.openDay.mockResolvedValue({
+      ok: true,
+      data: {
+        soundoffIds: { start: null, end: null, dayOff: null },
+        detail: { record: null, orders: [], relief: null, set: null, elsewhere: [] },
+        history: [], day: { mark: 'missing', version: null, value: '', unbacked: true }, requests: [], unclear: false,
+      },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Dec 2: Nothing on record/ }))
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByRole('combobox', { name: 'How do you know this guard worked?' })
+    expect(within(panel).queryAllByRole('button', { name: 'Send to the head SA' })).toHaveLength(count)
+  })
+})
+
+describe('an opened day: what it offers', () => {
+  const reply = (day: unknown, elsewhere: unknown[] = []) => ({
+    ok: true,
+    data: {
+      soundoffIds: { start: null, end: null, dayOff: null },
+      detail: { record: null, orders: [], relief: null, set: null, elsewhere },
+      history: [], day, requests: [], unclear: false,
+    },
+  })
+  const openCell = async (cell: RegExp) => {
+    open()
+    const row = await screen.findByRole('row', { name: /Alpha Guard/ })
+    fireEvent.click(within(row).getByRole('button', { name: cell }))
+    return screen.findByRole('dialog')
+  }
+
+  // Failure caught: a saved day off is turned into paid hours with nothing behind them and no word of how anybody knows.
+  it('asks how the guard is known to have worked before a saved day off becomes hours', async () => {
+    const off: SavedDay = {
+      guard_id: 'g1', work_date: '2026-12-02', kind: 'day_off', shift: null, hours: null, how: 'filled', reason: null, known_by: null, note: null,
+      needs: [], version: 1, saved_by: 'u1', saved_at: `${D}T20:00:00+08:00`, seen_record: null, seen_elsewhere: [], moved: false,
+      elsewhere_changed: false,
+    }
+    const data = view({ days: [off] })
+    actions.openStore.mockResolvedValue({ ok: true, data })
+    actions.openDay.mockResolvedValue(reply(data.lines[0].days[1]))
+    const panel = await openCell(/Dec 2:/)
+    const twelve = await within(panel).findByRole('button', { name: '12 hours' })
+    expect(twelve).toBeDisabled()
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'How do you know this guard worked?' }), { target: { value: 'visited' } })
+    expect(twelve).toBeEnabled()
+  })
+
+  // Failure caught: another store claims a saved day and the page offers a Keep that is always refused and no way to ask where the guard worked.
+  it.each([
+    ['another store claims saved hours', 'worked', true, 'open', 0, 1],
+    ['the claim is gone', 'worked', false, 'open', 1, 0],
+    ['another store claims a saved day off', 'day_off', true, 'open', 1, 1],
+    ['the store is checked', 'worked', true, 'checked', 0, 0],
+  ] as const)('when %s', async (_name, kind, claimed, status, keeps, asks) => {
+    const period = { status, checked_by: 'u1', checked_at: `${D}T20:00:00+08:00` }
+    actions.openStore.mockResolvedValue({ ok: true, data: view({ period }) })
+    const saved = { kind, shift: kind === 'worked' ? 'DS' : null, hours: kind === 'worked' ? 12 : null }
+    actions.openDay.mockResolvedValue(reply(
+      { mark: 'look_again', saved, now: null, elsewhereChanged: true, version: 1, value: 'v' },
+      claimed ? [{ kind: 'worked', store: null }] : [],
+    ))
+    const panel = await openCell(/Dec 1:/)
+    await within(panel).findByText(/changed since you saved this day/)
+    expect(within(panel).queryAllByRole('button', { name: 'Keep' })).toHaveLength(keeps)
+    expect(within(panel).queryAllByRole('button', { name: 'This guard worked here' })).toHaveLength(asks)
+    expect(within(panel).queryAllByText('This store is checked. Open it again to change it.')).toHaveLength(status === 'checked' ? 1 : 0)
+    // A note box with no button to send it takes words that are then lost.
+    expect(within(panel).queryAllByRole('textbox', { name: /^Note/ })).toHaveLength(status === 'checked' ? 0 : 1)
+  })
+
+  // Failure caught: a shift short of its man-hours asks for a reason, and no day of it has one to pick without typing wrong hours first.
+  it('has a reason to give on a day of a shift that is short of its hours, and sends it', async () => {
+    const ten = (guard_id: string): Rec => ({ ...record, guard_id, hours_rendered: 10, hours_worked: 10, time_out: `${D}T17:00:00+08:00` })
+    const data = view(
+      {
+        idofs: [ORDER, { ...ORDER, hours_per_day: 10 }], records: [ten('g1'), ten('g2')],
+        roster: ['g1', 'g2'].map((guard_id) => ({ guard_id, from_date: D, to_date: D, via: 'assigned' as const })),
+      },
+      { names: { g1: 'Alpha Guard', g2: 'Bravo Guard' } },
+    )
+    actions.openStore.mockResolvedValue({ ok: true, data })
+    actions.openDay.mockResolvedValue(reply(data.lines[0].days[0]))
+    actions.saveDays.mockReturnValue(new Promise(() => {}))
+    const panel = await openCell(/Dec 1:/)
+    fireEvent.change(await within(panel).findByRole('combobox', { name: 'Reason' }), { target: { value: 'left_early' } })
+    fireEvent.click(within(panel).getByRole('button', { name: '10 hours' }))
+    expect(actions.saveDays.mock.lastCall?.[3]).toMatchObject([{ guardId: 'g1', choice: 'ordered', hours: 10, reason: 'left_early' }])
   })
 })
 

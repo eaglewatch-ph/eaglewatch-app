@@ -82,7 +82,7 @@ $$;
 set local session_replication_role = replica;
 insert into public.clients (id, name) values (pg_temp.u(801), 'pgTAP TK client');
 insert into public.timesheet_clients (client_id) values (pg_temp.u(801));
-insert into public.detachments (id, name, area, city, client_id) select pg_temp.u(s), 'pgTAP TK store ' || s, 'NCR', 'Pgtap City', pg_temp.u(801) from generate_series(1, 21) s;
+insert into public.detachments (id, name, area, city, client_id) select pg_temp.u(s), 'pgTAP TK store ' || s, 'NCR', 'Pgtap City', pg_temp.u(801) from generate_series(1, 25) s;
 insert into auth.users (id, email, aud, role) select pg_temp.u(900 + n), 'pgtap-tk-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from unnest(array[1, 5, 6, 7]) n;
 insert into public.profiles (id, email, roles, status)
 select pg_temp.u(900 + n), 'pgtap-tk-' || n || '@pgtap.invalid', r, 'active'
@@ -93,11 +93,11 @@ delete from public.admin_section_restrictions where section_key = 'reports-sa';
 insert into public.admin_section_restrictions (classification, section_key, restricted_action) values ('manhour', 'reports-sa', 'write');
 insert into public.employees (id, employee_type, full_name, user_id, status)
 select pg_temp.u(200 + n), 'sa', 'TK Person ' || n, pg_temp.u(900 + n), 'on_duty' from unnest(array[1, 5]) n;
-insert into public.detachment_supervisors (detachment_id, employee_id, position) select pg_temp.u(s), pg_temp.u(201), 'Security Assistant' from generate_series(1, 21) s;
+insert into public.detachment_supervisors (detachment_id, employee_id, position) select pg_temp.u(s), pg_temp.u(201), 'Security Assistant' from generate_series(1, 25) s;
 insert into public.sa_client_heads (employee_id, client_id) values (pg_temp.u(205), pg_temp.u(801));
 -- guard 1 is assigned to store 1 (all 15 days), guard 7 to store 7; everybody else is on a list by a record only (one day each)
 insert into public.employees (id, employee_type, full_name, detachment_id, status)
-select pg_temp.u(100 + n), 'guard', 'TK Guard ' || n, case when n in (1, 7) then pg_temp.u(n) end, 'on_duty' from generate_series(1, 33) n;
+select pg_temp.u(100 + n), 'guard', 'TK Guard ' || n, case when n in (1, 7) then pg_temp.u(n) end, 'on_duty' from generate_series(1, 36) n;
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status, shift, hours_worked, source)
 select pg_temp.u(101), pg_temp.u(1), d::date, case when d::date = '2026-11-22' then 'day_off' else 'present' end, 'DS', case when d::date = '2026-11-22' then 0 else 12 end, 'manual'
   from generate_series('2026-11-16'::timestamp, '2026-11-30', interval '1 day') d
@@ -387,6 +387,32 @@ select is(pg_temp.sv(901, 20, pg_temp.d(33, '2026-11-17', 12, 'new_record')), 'r
 select is(pg_temp.there(), 'ok +ok +', 'asked and answered again');
 select is(pg_temp.office('approve'), 'ok +', 'head office approves');
 select is(pg_temp.sv(901, 20, pg_temp.d(33, '2026-11-17', 12, 'new_record')), 'ok +', 'the day is gone for good, its room is free');
+
+-- ===== a day off recorded at another store only ===================================================================================================================
+-- Stores 22 and 23 list guards by hand who have no record there. Guard 34 has a day off and guard 35 a leave at store 24. Guard 36 has a day off at store 24
+-- and a saved worked day at store 25.
+insert into public.timesheet_guards (detachment_id, guard_id, from_date, to_date, added_by)
+select pg_temp.u(s), pg_temp.u(g), '2026-11-17'::date, '2026-11-17'::date, pg_temp.u(901) from (values (22, 134), (22, 135), (23, 136)) v(s, g);
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, shift, hours_worked, source)
+select pg_temp.u(g), pg_temp.u(24), '2026-11-17', s, 'DS', 0, 'manual' from (values (134, 'day_off'), (135, 'leave'), (136, 'day_off')) v(g, s);
+insert into public.timesheet_days (detachment_id, guard_id, work_date, kind, shift, hours, how, known_by, seen, batch_id, saved_by)
+values (pg_temp.u(25), pg_temp.u(136), '2026-11-17', 'worked', 'DS', 12, 'filled', 'visited', '{"record": null, "elsewhere": []}', gen_random_uuid(), pg_temp.u(901));
+create function pg_temp.away(g int, k text) returns jsonb language sql as $$ select pg_temp.d(g, '2026-11-17', hw => 'record', k => k) $$;
+
+-- catches: a day is checked as a kind the other store does not say for this guard (guard 35's leave taken for guard 34, who has a day off)
+select is(pg_temp.chk(901, 22, days => jsonb_build_array(pg_temp.away(34, 'leave'), pg_temp.away(35, 'leave'))), 'refused:not_the_record',
+          'only the kind the other store says');
+-- catches: a day off at one store hides hours worked at a third, and the guard is checked as off
+select is(pg_temp.chk(901, 23, days => jsonb_build_array(pg_temp.away(36, 'day_off'))), 'refused:not_the_record', 'a worked claim elsewhere still stops it');
+-- catches: a store with a guard whose day off or leave is recorded at another store only can never be checked
+select is(pg_temp.chk(901, 22, days => jsonb_build_array(pg_temp.away(34, 'day_off'), pg_temp.away(35, 'leave'))), 'ok +',
+          'a day off and a leave recorded at another store only are checked');
+select is((select string_agg(concat_ws(' ', t.kind, t.how), ',' order by t.guard_id) from public.timesheet_days t where t.detachment_id = pg_temp.u(22)),
+          'day_off record,leave record', 'saved as the other store says');
+-- catches: a check leaves its own days reading as moved, so the signed store asks to be looked at again or is not checked a second time
+select is((select string_agg(concat_ws(' ', d ->> 'moved', d ->> 'elsewhere_changed'), ',')
+             from jsonb_array_elements(public.timesheet__facts(pg_temp.u(22), '2026-11-16') -> 'days') d), 'false false,false false', 'nothing reads as moved');
+select is(pg_temp.reopen(901, 22) || ',' || pg_temp.chk(901, 22), 'ok +,ok +', 'opened again and checked again, nothing having changed');
 
 -- ===== 7. who may execute ==========================================================================================================================================
 create temp table fns as select unnest(array['public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb)', 'public.timesheet_open_again(uuid, uuid, date, text, text)',

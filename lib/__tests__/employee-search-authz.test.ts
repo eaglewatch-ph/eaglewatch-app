@@ -229,3 +229,30 @@ describe('searchEmployees excludePlaceholders', () => {
     expect(placeholderFilters()).toEqual([])
   })
 })
+
+// Failure caught: a picker for one client's store offers another client's guard, on any of its four queries, or every other picker is narrowed.
+describe('searchEmployees clientId', () => {
+  const CLIENT = '66666666-6666-4666-8666-666666666666'
+  const byClient = () => empCalls().filter((c) => c.method === 'eq' && c.args[0] === 'detachments.client_id').map((c) => c.args[1])
+  /** Without this one the client filter only empties the store shown: the guard stays in the results. */
+  const withStore = () => empCalls().filter((c) => c.method === 'not' && c.args[0] === 'detachments').map((c) => c.args.slice(1))
+
+  it('filters by the client on every query when asked, and changes nothing when not', async () => {
+    asSaOrAdmin()
+    // name, current-code and previous-code paths
+    await searchEmployees('G-100', { clientId: CLIENT })
+    expect(byClient()).toEqual(Array(3).fill(CLIENT))
+    expect(withStore()).toEqual(Array(3).fill(['is', null]))
+
+    h.calls.length = 0
+    await searchEmployees('', { ids: [DET_A], clientId: CLIENT })
+    expect(byClient()).toEqual([CLIENT])
+    expect(withStore()).toEqual([['is', null]])
+
+    h.calls.length = 0
+    await searchEmployees('G-100')
+    await searchEmployees('', { ids: [DET_A] })
+    expect(byClient()).toEqual([])
+    expect(withStore()).toEqual([])
+  })
+})

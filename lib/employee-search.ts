@@ -45,6 +45,9 @@ export type EmployeeSearchOpts = {
   excludePlaceholders?: boolean
   // Restrict to a single detachment (employees.detachment_id). Undefined = no filter.
   detachmentId?: string
+  // Restrict to employees whose detachment belongs to this client (a guard with no detachment drops out).
+  // Undefined = no filter.
+  clientId?: string
   // Restrict to these employee ids (#3013: revalidating the picker's "Recently filed for" chips against the live filters). With ids and an empty
   // query the search is an id lookup under every other filter here; without ids an empty query returns nothing, as before.
   ids?: string[]
@@ -185,6 +188,10 @@ async function searchEmployeesIn(
     }
     if (opts.detachmentId) {
       q = q.eq('detachment_id', opts.detachmentId)
+    }
+    if (opts.clientId) {
+      // The first filter only empties the embedded store; the second drops the employee whose store is not of this client.
+      q = q.eq('detachments.client_id', opts.clientId).not('detachments', 'is', null)
     }
     // wide-scope-ok: a supervisor's own detachments, chunked to <= 50 ids by searchEmployees
     if (scopeIds) q = q.in('detachment_id', scopeIds)

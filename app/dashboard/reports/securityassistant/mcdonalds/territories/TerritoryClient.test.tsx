@@ -317,6 +317,73 @@ describe('TerritoryClient', () => {
   })
 })
 
+describe('?sa= from a Dashboard link', () => {
+  const map = () => screen.getByTestId('territory-map')
+  const openRows = () => screen.queryAllByRole('button', { expanded: true }).filter((b) => b.closest('[data-sa-key]'))
+  const notice = () => screen.queryByText(/No single SA named/)
+
+  it('opens the SA it names, whatever the case and spacing, with a store filter in the same link still applied', () => {
+    setUrl('sa=ben++HIDDEN-home&region=NCR')
+    render(<TerritoryClient data={data()} today="2027-01-02" />)
+    expect(openRows()).toEqual([openButton('Ben Hidden-Home')])
+    expect(map().getAttribute('data-focus')).toBe('b')
+    expect(count('Ben Hidden-Home')).toBe('2')
+    expect(notice()).toBeNull()
+  })
+
+  it('none opens the Unassigned row', () => {
+    setUrl('sa=none')
+    render(<TerritoryClient data={data()} today="2027-01-02" />)
+    expect(openRows().map((b) => b.closest('[data-sa-key]')?.getAttribute('data-sa-key'))).toEqual(['unassigned'])
+    expect(map().getAttribute('data-focus')).toBe('unassigned')
+  })
+
+  it.each([
+    ['nobody by that name', 'Zed Nobody', undefined],
+    [
+      'two SAs share the name',
+      'Ana Twin',
+      [
+        { employeeId: 'a', name: 'Ana Twin', employeeType: 'sa', home: null },
+        { employeeId: 'b', name: 'Ana Twin', employeeType: 'sa', home: null },
+      ],
+    ],
+  ])('%s: the plain list and a notice, no row opened', (_case, name, sas) => {
+    setUrl(new URLSearchParams({ sa: name }).toString())
+    // The viewer's own row must not open in its place.
+    render(<TerritoryClient data={data({ viewer: { isAdmin: false, ownEmployeeId: 'a', canSeeHomes: true } }, sas)} today="2027-01-02" />)
+    expect(notice()?.textContent).toBe(`No single SA named "${name}".`)
+    expect(openRows()).toEqual([])
+    expect(map().getAttribute('data-focus')).toBe('')
+    expect(screen.getAllByTestId('pin')).toHaveLength(7)
+  })
+
+  it('opening another row takes sa out of the address and keeps that row open; Back and Forward are followed', () => {
+    setUrl('sa=Ben+Hidden-Home')
+    render(<TerritoryClient data={data()} today="2027-01-02" />)
+    fireEvent.click(openButton('Ana Admin-Visible'))
+    expect(url.query).toBe('')
+    expect(openRows()).toEqual([openButton('Ana Admin-Visible')])
+
+    act(() => setUrl('sa=Ben+Hidden-Home'))
+    expect(openRows()).toEqual([openButton('Ben Hidden-Home')])
+    act(() => setUrl('sa=Zed'))
+    expect(openRows()).toEqual([])
+    expect(notice()).not.toBeNull()
+  })
+
+  it.each<[string, () => void]>([
+    ['closing the row', () => fireEvent.click(openButton('Ben Hidden-Home'))],
+    ['a filter choice', () => fireEvent.change(screen.getByRole('combobox', { name: 'Region' }), { target: { value: 'NCR' } })],
+  ])('%s takes sa out of the address', (_case, act_) => {
+    setUrl('sa=Ben+Hidden-Home')
+    render(<TerritoryClient data={data()} today="2027-01-02" />)
+    act_()
+    expect(url.query).not.toContain('sa=')
+    expect(openRows()).toEqual([])
+  })
+})
+
 describe('hours and guards', () => {
   const withRolls = (d: TerritoryPageData, over: Partial<StoreRollup> = {}) => d.stores.map((c) => roll(c.store.detachmentId, over))
   const openStore = (sa: string) => {

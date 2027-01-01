@@ -4,6 +4,7 @@
 // map, exports and the proposal editor. The filters are client-only URL state (useListFilters, h22): the server never filters
 // by them. Shade, Lines, colour, hidden SAs, the open SA and the open store are plain client state. No clock reads: "today"
 // comes from the server. Hours and guards arrive after the page (useRollup); until then they show as loading, never as 0.
+// `?sa=<name>|none` (a Dashboard link) opens that SA's row; opening or closing a row takes it out of the address.
 //
 // Admin editor (PR B): when the page hands in `proposalEditor`, a Current / Proposed toggle, the ProposalPanel and the store
 // reassign card appear. `?proposal=` is read by the SERVER, so choosing a proposal NAVIGATES (h22); the toggle and the
@@ -21,10 +22,11 @@ import { buildPalette, NEEDS_REVIEW_COLOR, TBD_COLOR, UNASSIGNED_COLOR, UNFILLED
 import { facetFilterToParam } from '@/lib/sa-territories/region'
 import type { PickableSa } from '@/lib/sa-territories/load-proposals'
 import { overlayProposal, statsDelta, type ProposalRow } from '@/lib/sa-territories/proposals'
+import { resolveSaParam } from '@/lib/sa-territories/sa-param'
 import { computeTerritoryStats } from '@/lib/sa-territories/stats'
 import { filterListStores, groupBySa, joinStores, nearestStores, NOT_IN_TERRITORIES_KEY, sortGroups, type SaGroup, type SaGroupSort, type TerritoryListStore } from '@/lib/sa-territories/store-list'
 import { suggestBalance, type BalanceSuggestion } from '@/lib/sa-territories/suggest'
-import type { ClassifiedStore, ProposalSummary, StoreAssignee, TerritoryPageData, TerritoryRollup, TerritorySa } from '@/lib/sa-territories/types'
+import type { ClassifiedStore, ProposalSummary, StoreAssignee, StoreFacts, TerritoryPageData, TerritoryRollup, TerritorySa } from '@/lib/sa-territories/types'
 import { buildTerritoryMapModel, NEEDS_REVIEW_KEY, UNASSIGNED_KEY } from '@/lib/sa-territories/view'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -59,6 +61,8 @@ export interface TerritoryClientProps {
   proposalEditor?: ProposalEditorData | null
   /** Hours, guards and data-quality items, still loading on first render. Never rejects. */
   rollup?: Promise<TerritoryRollup>
+  /** Last inspection and today's sound-offs per store (lib/sa-territories/store-facts.ts). Never rejects. */
+  storeFacts?: Promise<StoreFacts>
   /** The viewer may open SA profiles (human-resources view) / detachment pages (clients view). */
   canViewEmployees?: boolean
   canViewDetachments?: boolean
@@ -119,9 +123,11 @@ export default function TerritoryClient({
   const isMobile = useIsMobile()
   const rollup = useRollup(rollupPromise)
   const filterState = useListFilters(client, data.stores, rollup)
-  const { filters, query } = filterState
-  // An SA viewer lands on their own row, once, on first load, and not when the address already carries a filter.
+  const { filters, query, sa: saParam } = filterState
+  const saTarget = useMemo(() => resolveSaParam(saParam, data.sas, data.stores), [saParam, data.sas, data.stores])
+  // The row a link names; else an SA viewer lands on their own. Once, on first load, and not over a filtered address.
   const [landingKey] = useState(() => {
+    if (saParam !== null) return saTarget.key
     const own = data.viewer.ownEmployeeId
     if (!own || query) return null
     return data.stores.some((c) => c.assignee.kind === 'sa' && c.assignee.employeeId === own && !c.store.needsReview) ? own : null
@@ -149,6 +155,19 @@ export default function TerritoryClient({
   if (facetKey !== seenFacetKey) {
     setSeenFacetKey(facetKey)
     setFocusKey(null)
+  }
+  // `sa` changed by something other than a click here (Back, Forward, a link): follow it.
+  const [seenSa, setSeenSa] = useState(saParam)
+  if (saParam !== seenSa) {
+    setSeenSa(saParam)
+    setFocusKey(saTarget.key)
+    setOpenStoreId(null)
+    if (saTarget.key !== null) setView('sa')
+  }
+  /** A row opened or closed by hand: the address stops naming one. */
+  const leaveSa = () => {
+    setSeenSa(null)
+    filterState.dropSa()
   }
 
   // ---- proposal editor (admin only) ------------------------------------------------------------------------------
@@ -375,12 +394,13 @@ export default function TerritoryClient({
     })
   }, [])
   const showAll = useCallback(() => setHidden(new Set()), [])
-  const toggleKey = useCallback((key: string) => {
+  const toggleKey = (key: string) => {
+    leaveSa()
     setOpenStoreId(null)
     setFocusKey((prev) => (prev === key ? null : key))
     // Opening an SA that was switched off would show an empty map.
     setHidden((prev) => (prev.has(key) ? new Set([...prev].filter((k) => k !== key)) : prev))
-  }, [])
+  }
   const toggleStore = useCallback((id: string) => setOpenStoreId((prev) => (prev === id ? null : id)), [])
   const storeCtx = {
     client,
@@ -568,6 +588,11 @@ export default function TerritoryClient({
       </p>
 
       <div className="order-2 mt-3 min-w-0 min-[760px]:order-none">
+        {saTarget.unknownName !== null ? (
+          <p role="status" className="mb-2 text-sm text-muted-foreground">
+            No single SA named &quot;{saTarget.unknownName}&quot;.
+          </p>
+        ) : null}
         <FilterBar client={client} state={filterState} rollup={rollup} />
         {inProposed ? (
           <label className={cn(TAP_ALWAYS, 'flex items-center gap-2 text-sm')}>
@@ -612,6 +637,7 @@ export default function TerritoryClient({
             ctx={storeCtx}
             view={view}
             onView={(v) => {
+              leaveSa()
               setView(v)
               setFocusKey(null)
               setOpenStoreId(null)

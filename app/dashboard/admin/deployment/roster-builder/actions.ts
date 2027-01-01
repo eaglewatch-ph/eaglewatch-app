@@ -27,16 +27,18 @@ export async function buildRoster(
     })
     if (!limit.allowed) return { error: rateLimitError(limit, 'roster_build').message }
 
-    const target = await loadRosterTarget(detachmentId)
-    if (!target) return { error: 'Detachment not found.' }
+    // A lost read in either load answers a fixed sentence, never its own text.
+    try {
+      const target = await loadRosterTarget(detachmentId)
+      if (!target) return { error: 'Detachment not found.' }
 
-    const plan = await loadCandidatePool(target, { transferMode }).catch((e: unknown) => {
+      const plan = await loadCandidatePool(target, { transferMode })
+      return { ok: true as const, data: plan }
+    } catch (e: unknown) {
       unstable_rethrow(e)
       console.error('[roster-builder] could not build the roster', { error: e })
-      return null
-    })
-    if (!plan) return { error: loadFailedText('the roster') }
-    return { ok: true as const, data: plan }
+      return { error: loadFailedText('the roster') }
+    }
   } catch (err: unknown) {
     if (err instanceof Error && (err as any).digest?.startsWith('NEXT_REDIRECT')) throw err
     return { error: err instanceof Error ? err.message : 'Failed to build roster.' }

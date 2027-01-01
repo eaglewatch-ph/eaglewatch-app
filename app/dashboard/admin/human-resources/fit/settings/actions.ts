@@ -85,7 +85,10 @@ export async function saveFitWeights(weights: FitWeights): Promise<SaveReturn> {
   const { error } = await (supabase as any)
     .from('app_settings')
     .upsert([{ key: FIT_WEIGHTS_KEY, value: serializeFitWeights(weights), updated_at: new Date().toISOString() }], { onConflict: 'key' })
-  if (error) return { error: error.message }
+  if (error) {
+    console.error('[guard-fit] could not save the weights', { error })
+    return { error: "Couldn't save the weights. Try again." }
+  }
   revalidatePath('/dashboard/admin/human-resources/fit')
   revalidatePath('/dashboard/admin/human-resources/fit/settings')
   return { ok: true }

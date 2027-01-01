@@ -257,7 +257,7 @@ export async function loadFitSitesForGuard(
   const supabase = await createClient()
   const [placementSites, weights, exp] = await Promise.all([
     loadPlacementSites(),
-    getFitWeights(),
+    getFitWeights({ strict: true }), // the built-in weights would rank differently without saying so
     (supabase as any)
       .from('v_guard_experience_days')
       .select('ew_days, outside_days, has_usable_start')

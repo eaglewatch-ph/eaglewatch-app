@@ -14,8 +14,8 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 
 const PAGE = 25
 const FAILURE_WORDS: Record<string, string> = { age: 'Age', height: 'Height', education: 'Education' }
-// Three choices in a row do not fit a phone on one line each: the words wrap inside their button.
-const KIND_ITEM = 'h-auto min-w-0 flex-1 whitespace-normal py-1 md:h-8 md:flex-none'
+// Navy when chosen. Three choices do not fit a phone on one line each: the words wrap, and the group stretches all three to one height.
+const KIND_ITEM = 'h-auto min-w-0 flex-1 whitespace-normal py-1 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground md:h-8 md:flex-none'
 
 function chip(r: MismatchRow) {
   return r.kind === 'misfit'
@@ -124,11 +124,11 @@ export function MismatchesClient({ rows, canEdit }: { rows: MismatchRow[]; canEd
         onValueChange={(v) => { if (v) { setKind(v as typeof kind); setPage(0) } }}
         variant="outline"
         size="sm"
-        className="w-full md:w-fit"
+        className="w-full items-stretch md:w-fit"
       >
-        <ToggleGroupItem value="all" className={cn(TAP_MD, KIND_ITEM)}>All&nbsp;<span className="tabular-nums text-muted-foreground">{counts.all}</span></ToggleGroupItem>
-        <ToggleGroupItem value="misfit" className={cn(TAP_MD, KIND_ITEM)}>Doesn&apos;t meet requirements <span className="tabular-nums text-muted-foreground">{counts.misfit}</span></ToggleGroupItem>
-        <ToggleGroupItem value="overqualified" className={cn(TAP_MD, KIND_ITEM)}>Over-qualified <span className="tabular-nums text-muted-foreground">{counts.overqualified}</span></ToggleGroupItem>
+        <ToggleGroupItem value="all" className={cn(TAP_MD, KIND_ITEM)}>All&nbsp;<span className="tabular-nums">{counts.all}</span></ToggleGroupItem>
+        <ToggleGroupItem value="misfit" className={cn(TAP_MD, KIND_ITEM)}>Doesn&apos;t meet requirements <span className="tabular-nums">{counts.misfit}</span></ToggleGroupItem>
+        <ToggleGroupItem value="overqualified" className={cn(TAP_MD, KIND_ITEM)}>Over-qualified <span className="tabular-nums">{counts.overqualified}</span></ToggleGroupItem>
       </ToggleGroup>
 
       <ResponsiveTable

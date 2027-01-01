@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // The failures caught: a lost database read reported as a fact ("no home coordinates", "0 of 0 addresses"), an empty
-// answer for a lost sites read, and the Routes service's own error text put on the user's screen.
+// answer for a lost sites read, and the database's or the Routes service's own error text put on the user's screen.
 const m = vi.hoisted(() => ({
   createAdminClient: vi.fn(),
+  createClient: vi.fn(),
   loadFitSitesForGuard: vi.fn(),
   computeRoute: vi.fn(),
   geocodeEmployees: vi.fn(),
@@ -11,7 +12,7 @@ const m = vi.hoisted(() => ({
 vi.mock('@/lib/admin-rbac/require', () => ({ requireAdminSectionEdit: vi.fn(async () => ({ ok: true })) }))
 vi.mock('@/lib/auth', () => ({ requireUser: vi.fn(async () => ({ id: 'u1' })) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: m.createAdminClient, createAdminClientAs: () => ({}) }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: m.createClient }))
 vi.mock('@/lib/fit/data', () => ({ loadFitSitesForGuard: m.loadFitSitesForGuard }))
 vi.mock('@/lib/geo/routes', () => ({ computeRoute: m.computeRoute }))
 vi.mock('@/lib/geo/geocode-employee', () => ({ employeeAddressQuery: () => null, geocodeEmployees: m.geocodeEmployees }))
@@ -19,7 +20,8 @@ vi.mock('@/lib/rate-limit/wrap', () => ({ gate: vi.fn(async () => ({ allowed: tr
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 
 import { suggestBetterPlacements, roadCheckTopPlacements } from '../actions'
-import { geocodeAssignablePool } from '../settings/actions'
+import { geocodeAssignablePool, saveFitWeights } from '../settings/actions'
+import { parseFitWeights } from '@/lib/fit/weights'
 
 const LOST = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
 
@@ -83,5 +85,12 @@ describe('Guard Fit actions when a read is lost', () => {
     m.createAdminClient.mockReturnValue(admin({ employees: LOST }))
     await expect(geocodeAssignablePool()).resolves.toEqual({ error: "Couldn't load the guard list. Try again." })
     expect(m.geocodeEmployees).not.toHaveBeenCalled()
+  })
+
+  it("weights: the database's own text stays in the log when a save is refused", async () => {
+    const refused = { code: '42501', message: 'new row violates row-level security policy for table "app_settings"' }
+    m.createClient.mockResolvedValue({ from: () => ({ upsert: async () => ({ error: refused }) }) })
+    await expect(saveFitWeights(parseFitWeights(null))).resolves.toEqual({ error: "Couldn't save the weights. Try again." })
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('[guard-fit]'), { error: refused })
   })
 })

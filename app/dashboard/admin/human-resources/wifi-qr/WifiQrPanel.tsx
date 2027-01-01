@@ -94,14 +94,14 @@ export default function WifiQrPanel({
         <div className="mx-auto mt-6 max-w-xs space-y-2 rounded-lg bg-muted p-4 text-left text-sm print:bg-card">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs text-muted-foreground">Network</div>
+              <div className="text-xs uppercase tracking-wide text-muted-foreground">Network</div>
               <div className="break-all font-mono font-semibold text-foreground">{ssid}</div>
             </div>
             <CopyButton value={ssid} what="network name" />
           </div>
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs text-muted-foreground">Password</div>
+              <div className="text-xs uppercase tracking-wide text-muted-foreground">Password</div>
               <div className="break-all font-mono font-semibold text-foreground">{password}</div>
             </div>
             <CopyButton value={password} what="password" />

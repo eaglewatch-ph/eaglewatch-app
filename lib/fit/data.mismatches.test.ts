@@ -44,14 +44,14 @@ describe('loadMismatchedDeployments', () => {
 })
 
 // The failure caught: a lost read answered "Guard not found.", or quietly ranked without the guard's start date at the
-// site or their experience (so the "below the site minimum" warning went missing).
+// site, their experience (so the "below the site minimum" warning went missing) or the saved weights (built-in ones scored instead).
 describe('loadFitSitesForGuard', () => {
   it('answers when every read works', async () => {
     fail.table = ''
     await expect(loadFitSitesForGuard('g1')).resolves.toMatchObject({ inputs: { fullName: 'Pgtap G' } })
   })
 
-  it.each(['employees', 'guard_movement_reports', 'v_guard_experience_days'])('rejects when the %s read fails', async (table) => {
+  it.each(['employees', 'guard_movement_reports', 'v_guard_experience_days', 'app_settings'])('rejects when the %s read fails', async (table) => {
     fail.table = table
     await expect(loadFitSitesForGuard('g1')).rejects.toThrow('timeout')
   })

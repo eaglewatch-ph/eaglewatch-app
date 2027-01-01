@@ -446,3 +446,4 @@ full record.
 - 2027-01-01 · #692 · Client requirements, part 1: one set of requirements per client that detachments can follow · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 806 runs (325 high)
 - 2027-01-01 · #764 · Supervisors tab with one row per person; HR incomplete info and change list (#734) · risk high · rounds 4 · arbiter 4 · merged — prod smoke pending · Codex 7d: 806 runs (325 high)
 - 2027-01-01 · #783 · Applicants line: a second interview asked again never goes back to the table that just saw the person (#769) · risk high · rounds 1 · arbiter 1 · merged · Codex 7d: 840 runs (338 high)
+- 2027-01-01 · #748 · One upload of the 201 tracker sheet loads new dates, then originals; imports keep a corrected renewal date (#595) · risk high · rounds 8 · arbiter 8 (opus 1) · merged · Codex 7d: 849 runs (342 high)

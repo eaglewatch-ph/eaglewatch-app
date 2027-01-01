@@ -39,7 +39,8 @@ function admin(reads: Record<string, { data: unknown; error: unknown }>) {
     },
   }
 }
-const guard = { data: { id: 'g1', latitude: 14.6, longitude: 121, geocode_precision: 'rooftop' }, error: null }
+const GUARD_ID = '00000000-0000-4000-8000-000000000001'
+const guard = { data: { id: GUARD_ID, latitude: 14.6, longitude: 121, geocode_precision: 'rooftop' }, error: null }
 const site = { data: [{ id: 'd1', latitude: 14.5, longitude: 121.1 }], error: null }
 
 let logged: ReturnType<typeof vi.spyOn>
@@ -52,21 +53,21 @@ afterEach(() => { logged.mockRestore() })
 describe('Guard Fit actions when a read is lost', () => {
   it('road check: a lost guard read says it could not be loaded, not that the guard has no coordinates', async () => {
     m.createAdminClient.mockReturnValue(admin({ employees: LOST }))
-    const res = await roadCheckTopPlacements('g1', ['d1'])
+    const res = await roadCheckTopPlacements(GUARD_ID, ['d1'])
     expect(res).toEqual({ ok: false, error: "Couldn't load that guard's record. Try again." })
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining('[guard-fit]'), { guardId: 'g1', error: LOST.error })
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('[guard-fit]'), { guardId: GUARD_ID, error: LOST.error })
   })
 
   it('road check: a lost sites read says so instead of answering with no routes', async () => {
     m.createAdminClient.mockReturnValue(admin({ employees: guard, detachments: LOST }))
-    const res = await roadCheckTopPlacements('g1', ['d1'])
+    const res = await roadCheckTopPlacements(GUARD_ID, ['d1'])
     expect(res).toEqual({ ok: false, error: "Couldn't load the sites to check. Try again." })
   })
 
   it("road check: the Routes service's own text stays in the log", async () => {
     m.createAdminClient.mockReturnValue(admin({ employees: guard, detachments: site }))
     m.computeRoute.mockResolvedValue({ status: 'error', reason: 'HTTP 403 Forbidden' })
-    const res = await roadCheckTopPlacements('g1', ['d1'])
+    const res = await roadCheckTopPlacements(GUARD_ID, ['d1'])
     expect(res).toEqual({ ok: false, error: "Road travel couldn't be checked. Try again." })
     const [message, detail] = logged.mock.calls.at(-1) as [string, { error: Error }]
     expect(message).toContain('[guard-fit]')
@@ -77,8 +78,19 @@ describe('Guard Fit actions when a read is lost', () => {
     m.createAdminClient.mockReturnValue(admin({}))
     const lost = new Error('fit guard read: timeout')
     m.loadFitSitesForGuard.mockRejectedValue(lost)
-    await expect(suggestBetterPlacements({ guardId: 'g1' })).resolves.toEqual({ error: "Couldn't load the site suggestions. Try again." })
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining('[guard-fit]'), { guardId: 'g1', error: lost })
+    await expect(suggestBetterPlacements({ guardId: GUARD_ID })).resolves.toEqual({ error: "Couldn't load the site suggestions. Try again." })
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('[guard-fit]'), { guardId: GUARD_ID, error: lost })
+  })
+
+  // The id is whatever the caller posted, and a bad one is what makes the read fail: a typed name must not reach the log.
+  it('logs no caller text as the guard id', async () => {
+    m.createAdminClient.mockReturnValue(admin({ employees: LOST }))
+    await roadCheckTopPlacements('Demoname', ['d1'])
+    expect(logged).toHaveBeenLastCalledWith(expect.stringContaining('[guard-fit]'), { guardId: 'invalid-id', error: LOST.error })
+    const lost = new Error('fit guard read: invalid input')
+    m.loadFitSitesForGuard.mockRejectedValue(lost)
+    await suggestBetterPlacements({ guardId: 'Demoname' })
+    expect(logged).toHaveBeenLastCalledWith(expect.stringContaining('[guard-fit]'), { guardId: 'invalid-id', error: lost })
   })
 
   it('address look-up: a lost guard list is not "nothing left to look up"', async () => {

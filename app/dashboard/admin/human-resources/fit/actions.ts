@@ -9,6 +9,7 @@ import { routePairKey } from '@/lib/geo/route-pair'
 import { computeRoute } from '@/lib/geo/routes'
 import { routedMinutes } from '@/lib/accessibility/travel-bands'
 import { PRECISE_PRECISIONS } from '@/lib/accessibility/travel-verify'
+import { logId } from '@/lib/uuid'
 
 export interface GeocodeGuardResult { ok: true; precision: string; lat?: number; lng?: number }
 type GeocodeGuardReturn = GeocodeGuardResult | { error: string }
@@ -105,7 +106,7 @@ export async function suggestBetterPlacements(input: SuggestInput): Promise<Sugg
   try {
     view = await loadFitSitesForGuard(input.guardId, { onlyNeed: input.onlyNeed, onlyEligible: input.onlyEligible })
   } catch (e) {
-    console.error('[guard-fit] could not load the suggestions', { guardId: input.guardId, error: e })
+    console.error('[guard-fit] could not load the suggestions', { guardId: logId(input.guardId), error: e })
     return { error: "Couldn't load the site suggestions. Try again." }
   }
   if (!view) return { error: 'Guard not found.' }
@@ -145,7 +146,7 @@ export async function roadCheckTopPlacements(guardId: string, detachmentIds: str
   const { data: guard, error: guardError } = await admin.from('employees')
     .select('id, latitude, longitude, geocode_precision').eq('id', guardId).maybeSingle()
   if (guardError) {
-    console.error('[guard-fit] could not read the guard for the road check', { guardId, error: guardError })
+    console.error('[guard-fit] could not read the guard for the road check', { guardId: logId(guardId), error: guardError })
     return { ok: false, error: "Couldn't load that guard's record. Try again." }
   }
   if (!guard || guard.latitude == null) return { ok: false, error: 'That guard has no home coordinates.' }
@@ -156,7 +157,7 @@ export async function roadCheckTopPlacements(guardId: string, detachmentIds: str
   const { data: dets, error: detsError } = await admin.from('detachments')
     .select('id, latitude, longitude').in('id', targets)
   if (detsError) {
-    console.error('[guard-fit] could not read the sites for the road check', { guardId, error: detsError })
+    console.error('[guard-fit] could not read the sites for the road check', { guardId: logId(guardId), error: detsError })
     return { ok: false, error: "Couldn't load the sites to check. Try again." }
   }
 
@@ -174,7 +175,7 @@ export async function roadCheckTopPlacements(guardId: string, detachmentIds: str
     const outcome = await computeRoute({ lat: guard.latitude, lng: guard.longitude }, { lat: d.latitude!, lng: d.longitude! })
     if (outcome.status === 'error') {
       // The service's own text goes to the log only.
-      console.error('[guard-fit] road check could not run', { guardId, error: new Error(outcome.reason) })
+      console.error('[guard-fit] road check could not run', { guardId: logId(guardId), error: new Error(outcome.reason) })
       return { ok: false, error: "Road travel couldn't be checked. Try again." }
     }
     await admin.from('travel_route_cache').upsert({

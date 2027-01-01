@@ -23,6 +23,7 @@ import FitSettingsPage from '../settings/page'
 import MismatchesPage from '../mismatches/page'
 
 const LOST = { data: null, error: { code: '57014', message: 'timeout' } }
+const GUARD_ID = '00000000-0000-4000-8000-000000000001'
 let logged: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   m.read = { data: null, error: null }
@@ -33,9 +34,17 @@ afterEach(() => { cleanup(); logged.mockRestore() })
 describe('Guard Fit pages when a read is lost', () => {
   it('says the chosen guard name could not be loaded, and logs it', async () => {
     m.read = LOST
-    render(await FitPage({ searchParams: Promise.resolve({ employeeId: 'g1' }) }))
+    render(await FitPage({ searchParams: Promise.resolve({ employeeId: GUARD_ID }) }))
     expect(screen.getByTestId('label').textContent).toBe("Guard name couldn't be loaded")
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining('[guard-fit]'), { guardId: 'g1', error: LOST.error })
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('[guard-fit]'), { guardId: GUARD_ID, error: LOST.error })
+  })
+
+  // ?employeeId= is typed by whoever opens the link: a name there must not reach the log.
+  it('treats an employeeId that is not a uuid as no guard, and logs nothing', async () => {
+    m.read = LOST
+    render(await FitPage({ searchParams: Promise.resolve({ employeeId: 'Demoname' }) }))
+    expect(screen.getByTestId('label').textContent).toBe('')
+    expect(logged).not.toHaveBeenCalled()
   })
 
   it('shows Retry instead of a weights form when the saved weights could not be read', async () => {

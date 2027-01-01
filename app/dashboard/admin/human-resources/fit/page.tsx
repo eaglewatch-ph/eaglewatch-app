@@ -4,6 +4,7 @@ import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { canEditSection } from '@/lib/admin-rbac/access'
 import ReadOnlyNotice from '@/components/master-lists/ReadOnlyNotice'
 import { createClient } from '@/lib/supabase/server'
+import { isUuid } from '@/lib/uuid'
 import { PageHeading } from '@/components/ui/page-heading'
 import { FitSubNav } from './FitSubNav'
 import { FitGuardClient } from './FitGuardClient'
@@ -17,7 +18,9 @@ export default async function FitPage({ searchParams }: { searchParams: Promise<
   // EDIT because it reads guards' home addresses with the service role, so a view-only admin has
   // nothing the page could show: say so instead of mounting a client whose first run would error.
   const canEdit = canEditSection(access, 'human-resources')
-  const { employeeId } = await searchParams
+  // Typed by whoever opens the link: anything but a uuid counts as no guard, so it is never read or logged.
+  const { employeeId: asked } = await searchParams
+  const employeeId = isUuid(asked) ? asked : undefined
   let initialLabel: string | null = null
   if (employeeId && canEdit) {
     const supabase = await createClient()

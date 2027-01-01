@@ -91,7 +91,11 @@ export type PromotedExpected = {
 }
 
 export type PromoteResult =
-  | { ok: true; data: RoleChangeData & { expected: PromotedExpected | null } }
+  | { ok: true; data: RoleChangeData & {
+      expected: PromotedExpected | null
+      /** The person held this position on this site until today, so the position history continues that period with its old start. */
+      periodKept: boolean
+    } }
   | { error: string; uncertain?: true }
 
 // `uncertain: true` = the failure may follow a COMMITTED change (the connection died, house rule S): the text does not claim
@@ -406,10 +410,21 @@ export async function promoteGuardToSupervisor(input: {
   // "Supervisor since" is read before the promotion, which never writes it.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any
-  const profile = slot
-    ? await supabase.from('supervisor_profiles').select('start_date').eq('employee_id', input.employeeId).maybeSingle()
-    : null
+  const [profile, period] = slot
+    ? await Promise.all([
+        supabase.from('supervisor_profiles').select('start_date').eq('employee_id', input.employeeId).maybeSingle(),
+        // The period supervisor_history_move (20270328110000) continues instead of opening one today: still open, or ended today.
+        supabase.from('supervisor_position_history').select('started_on')
+          .eq('employee_id', input.employeeId).eq('detachment_id', slot).eq('position', input.position).eq('merged_away', false)
+          .or(`ended_on.is.null,ended_on.eq.${todayPHT()}`)
+          .order('ended_on', { ascending: false, nullsFirst: true })
+          .order('started_on', { ascending: false, nullsFirst: false })
+          .order('id', { ascending: false })
+          .limit(1).maybeSingle(),
+      ])
+    : [null, null]
   if (profile?.error) console.error('[reclassify] supervisor since read failed', { employeeId: input.employeeId, code: profile.error.code })
+  if (period?.error) console.error('[reclassify] position history read failed', { employeeId: input.employeeId, code: period.error.code })
   const res = await reclassifyCore({
     employeeId: input.employeeId,
     toType: targetType,
@@ -425,13 +440,13 @@ export async function promoteGuardToSupervisor(input: {
   if ('error' in res) return res
   // The rest is what reclassify_employee just wrote (every old slot deleted, the new one inserted with no shift or wording).
   // It is not read back: a later read could pick up another editor's change, which the second step would then overwrite.
-  const expected: PromotedExpected | null = profile && !profile.error
+  const expected: PromotedExpected | null = profile && !profile.error && !period.error
     ? {
         assigned: true, position: input.position, shift: null, promotion_order_label: null,
-        position_since: todayPHT(), supervisor_since: profile.data?.start_date ?? null,
+        position_since: period.data ? period.data.started_on : todayPHT(), supervisor_since: profile.data?.start_date ?? null,
       }
     : null
-  return { ok: true, data: { ...res.data, expected } }
+  return { ok: true, data: { ...res.data, expected, periodKept: !!period?.data } }
 }
 
 export async function demoteSupervisorToGuard(input: {

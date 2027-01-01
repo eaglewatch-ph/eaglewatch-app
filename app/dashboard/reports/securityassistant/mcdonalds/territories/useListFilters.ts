@@ -2,7 +2,7 @@
 
 // The Territories filters as client-only URL state (h22): the server loads every store whatever they say, so they are read
 // from the URL here and written SHALLOW. The search box filters as you type and writes the URL after a pause.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { TerritoryClientConfig } from '@/lib/sa-territories/clients'
 import { groupOptions, regionOptions } from '@/lib/sa-territories/region'
 import { DEFAULT_LIST_FILTERS, listBrands, parseListFilters, writeListFilters, type TerritoryListFilters } from '@/lib/sa-territories/store-list'
@@ -32,10 +32,14 @@ export function useListFilters(client: TerritoryClientConfig, stores: readonly T
   // A stable object per distinct choice, so the memos that filter on it do not re-run every render.
   const filters = useMemo<TerritoryListFilters>(() => JSON.parse(filtersKey) as TerritoryListFilters, [filtersKey])
 
+  // Next hands a shallow write to useSearchParams a moment later; readParams already knows it, so render again at once
+  // (a tick box would otherwise jump back to its old state first).
+  const [, rerender] = useReducer((n: number) => n + 1, 0)
   const write = useCallback(
     (next: TerritoryListFilters) => {
       wroteQ.current = next.q
       writeParams((sp) => writeListFilters(sp, next, client), { shallow: true })
+      rerender()
     },
     [writeParams, client],
   )

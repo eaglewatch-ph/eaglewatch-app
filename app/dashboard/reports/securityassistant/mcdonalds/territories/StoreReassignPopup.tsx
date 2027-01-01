@@ -146,7 +146,7 @@ export default function StoreReassignPopup({
       ) : null}
       {row && stale ? (
         <p className="mt-1 text-xs text-amber-800" data-testid="popup-stale">
-          Today&apos;s cover changed since this move was saved. Use Rebase in the panel above to accept the new starting point.
+          Today&apos;s cover changed since this move was saved. Use Rebase in the proposal panel to accept the new starting point.
         </p>
       ) : null}
 

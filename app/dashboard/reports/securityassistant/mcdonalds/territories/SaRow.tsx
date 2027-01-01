@@ -170,13 +170,20 @@ export default function SaRow({
                 </Link>
               ) : null}
               {dq.length > 0 ? (
-                <ul className="space-y-1 text-xs text-warning-fg" data-testid="sa-to-fix">
-                  {dq.map((d, i) => (
-                    <li key={`${d.detId}-${d.kind}-${d.shift}-${i}`}>
-                      <span className="font-medium">{d.store}</span>: {d.detail}
-                    </li>
-                  ))}
-                </ul>
+                // Folded: a long list would push the stores below it out of sight.
+                <details className="group/fix text-xs text-warning-fg" data-testid="sa-to-fix">
+                  <summary className={cn(TAP_ALWAYS, 'flex cursor-pointer items-center gap-1 font-medium [&::-webkit-details-marker]:hidden')}>
+                    <ChevronDown className="size-4 -rotate-90 transition-transform group-open/fix:rotate-0" aria-hidden="true" />
+                    {dq.length} to fix
+                  </summary>
+                  <ul className="space-y-1 pb-1">
+                    {dq.map((d, i) => (
+                      <li key={`${d.detId}-${d.kind}-${d.shift}-${i}`}>
+                        <span className="font-medium">{d.store}</span>: {d.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               ) : null}
             </div>
           ) : null}

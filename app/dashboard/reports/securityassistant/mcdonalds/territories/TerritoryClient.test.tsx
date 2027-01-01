@@ -175,6 +175,15 @@ describe('TerritoryClient', () => {
     expect(screen.getAllByTestId('pin')).toHaveLength(4)
   })
 
+  it('a filter shows its new value at once, before Next catches up with the URL', () => {
+    // Next applies a shallow write in a transition: useSearchParams still holds the old query when the click ends.
+    vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'NCR' } })
+    expect((screen.getByLabelText('Region') as HTMLSelectElement).value).toBe('NCR')
+    expect(screen.getAllByTestId('pin')).toHaveLength(4)
+  })
+
   it('a region change keeps the legend toggles, Shade and Lines', () => {
     render(<TerritoryClient today="2026-11-12" data={data()} />)
     const legendB = () => eye('b')

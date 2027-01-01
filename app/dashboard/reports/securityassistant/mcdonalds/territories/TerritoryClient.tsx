@@ -500,7 +500,9 @@ export default function TerritoryClient({
   const fitKey = `${facetKey}|${focusKey ?? ''}|${inProposed && onlyChanged ? 'moved' : ''}|${needsRollup && rollup?.ok ? 'ready' : ''}`
 
   return (
-    <div className="px-4 pt-4 pb-6 md:px-6 md:pt-6">
+    // Under 760 px the map comes first, then the filters and the proposal tools, then the list: one column ordered by `order-*`
+    // (the map / list frame is `contents` there, so its two halves take part in it).
+    <div className="flex flex-col px-4 pt-4 pb-6 md:px-6 md:pt-6">
       <PageHeading
         title="Territories"
         caption={
@@ -562,46 +564,46 @@ export default function TerritoryClient({
         the home is not visible to you or unknown.
       </p>
 
-      <div className="mt-3">
+      <div className="order-2 mt-3 min-w-0 min-[760px]:order-none">
         <FilterBar client={client} state={filterState} rollup={rollup} />
+        {inProposed ? (
+          <label className={cn(TAP_ALWAYS, 'flex items-center gap-2 text-sm')}>
+            <input type="checkbox" checked={onlyChanged} onChange={(e) => setOnlyChanged(e.target.checked)} className="h-5 w-5 md:h-4 md:w-4" />
+            Only stores that change SA
+          </label>
+        ) : null}
+
+        {editor ? (
+          <ProposalSection
+            client={client}
+            editor={editor}
+            stores={data.stores}
+            overlay={overlay}
+            proposals={proposals}
+            setProposals={setProposals}
+            serverSelectedProposal={serverSelected?.proposal ?? null}
+            selectedId={selectedId}
+            navigating={navigating}
+            selectProposal={selectProposal}
+            proposalRows={proposalRows}
+            balance={balance}
+            saNames={saNames}
+            onAdd={addSuggestion}
+            onAddAll={addSuggestions}
+            importOpen={importOpen}
+            setImportOpen={setImportOpen}
+            closeCard={() => setPopupId(null)}
+          />
+        ) : null}
+        {inProposed ? (
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="proposed-note">
+            Showing the proposal. Nothing here changes real assignments. Click a store pin to move it to another SA.
+          </p>
+        ) : null}
       </div>
-      {inProposed ? (
-        <label className={cn(TAP_ALWAYS, 'flex items-center gap-2 text-sm')}>
-          <input type="checkbox" checked={onlyChanged} onChange={(e) => setOnlyChanged(e.target.checked)} className="h-5 w-5 md:h-4 md:w-4" />
-          Only stores that change SA
-        </label>
-      ) : null}
 
-      {editor ? (
-        <ProposalSection
-          client={client}
-          editor={editor}
-          stores={data.stores}
-          overlay={overlay}
-          proposals={proposals}
-          setProposals={setProposals}
-          serverSelectedProposal={serverSelected?.proposal ?? null}
-          selectedId={selectedId}
-          navigating={navigating}
-          selectProposal={selectProposal}
-          proposalRows={proposalRows}
-          balance={balance}
-          saNames={saNames}
-          onAdd={addSuggestion}
-          onAddAll={addSuggestions}
-          importOpen={importOpen}
-          setImportOpen={setImportOpen}
-          closeCard={() => setPopupId(null)}
-        />
-      ) : null}
-      {inProposed ? (
-        <p className="mt-2 text-xs text-muted-foreground" data-testid="proposed-note">
-          Showing the proposal. Nothing here changes real assignments. Click a store pin to move it to another SA.
-        </p>
-      ) : null}
-
-      <div className="mt-3 flex flex-col border min-[760px]:h-[calc(100dvh-1rem)] min-[760px]:min-h-[480px] min-[760px]:flex-row">
-        <div className="order-2 flex min-w-0 flex-col min-[760px]:order-1 min-[760px]:min-h-0 min-[760px]:w-[clamp(400px,34%,500px)] min-[760px]:flex-none min-[760px]:border-r">
+      <div className="contents min-[760px]:mt-3 min-[760px]:flex min-[760px]:h-[calc(100dvh-1rem)] min-[760px]:min-h-[480px] min-[760px]:flex-row min-[760px]:border">
+        <div className="order-3 mt-3 flex min-w-0 flex-col border min-[760px]:order-1 min-[760px]:mt-0 min-[760px]:min-h-0 min-[760px]:w-[clamp(400px,34%,500px)] min-[760px]:flex-none min-[760px]:border-0 min-[760px]:border-r">
           <SaList
             rows={rowModels}
             ctx={storeCtx}
@@ -626,7 +628,7 @@ export default function TerritoryClient({
             landingKey={landingKey}
           />
         </div>
-        <div className="order-1 flex min-w-0 flex-col min-[760px]:order-2 min-[760px]:min-h-0 min-[760px]:flex-1">
+        <div className="order-1 mt-3 flex min-w-0 flex-col border min-[760px]:order-2 min-[760px]:mt-0 min-[760px]:min-h-0 min-[760px]:flex-1 min-[760px]:border-0">
           <MapPanel
             map={{ model, fitKey, focusKey, onPinClick: inProposed ? openPopup : undefined }}
             shade={shade}
@@ -642,7 +644,7 @@ export default function TerritoryClient({
         </div>
       </div>
 
-      <div className="mt-4 space-y-4">
+      <div className="order-4 mt-4 space-y-4 min-[760px]:order-none">
         <NeedsReviewList stores={stats.needsReview.stores} savedMoveIds={reviewMoveIds} onOpen={openPopup} />
         <UnmappedStoresList stores={unmapped} onOpen={openPopup} />
       </div>

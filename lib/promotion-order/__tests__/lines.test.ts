@@ -36,15 +36,17 @@ describe('buildOrderLines', () => {
   })
 
   it.each([
-    ['position', { position: 'Assistant Detachment Commander', label: 'ADC' }],
-    ['shift', { shift: 'NS' }],
-    ['wording', { label: 'T1 - DS' }],
-  ] as const)('gives one line per site when the %s differs', (_, over) => {
+    ['position', { position: 'Assistant Detachment Commander', label: 'ADC' }, [['Site b', '1500.00'], ['Site a', null]]],
+    ['shift', { shift: 'NS' }, [['Site a', '1500.00'], ['Site b', null]]],
+    ['wording', { label: 'T1 - DS' }, [['Site a', '1500.00'], ['Site b', null]]],
+  ] as const)('gives one line per site when the %s differs, with the same amount once', (_, over, expected) => {
     const built = buildOrderLines([
       factSite('a', [factLine('a', 'e1', { recorded: '1500.00' })]),
       factSite('b', [factLine('b', 'e1', { recorded: '1500.00', ...over })]),
     ], noStandard)
-    expect(built.printed.map((l) => l.siteName).sort()).toEqual(['Site a', 'Site b'])
+    expect(built.printed.map((l) => [l.siteName, l.amount])).toEqual(expect.arrayContaining(expected.map((e) => [...e])))
+    expect(built.printed).toHaveLength(2)
+    expect(sumAmounts(built.printed)).toBe('1500.00')
   })
 
   it('prints the standard once when nothing is recorded, on the highest position', () => {

@@ -16,8 +16,8 @@ const sameRole = (entries: readonly Entry[]) =>
   entries.every(({ line: l }) => l.position === entries[0].line.position && l.shift === entries[0].line.shift && l.label === entries[0].line.label)
 
 /** One person's rows on an order. Same position, shift and wording with at most one recorded amount = one line; else one line
- *  per site, each with its own recorded amount. With nothing recorded on any site, the standard prints once: on the line of the
- *  highest position, then the first site. */
+ *  per site, and each different amount (or, with nothing recorded, the standard) prints once: on the line of the highest position,
+ *  then the first site. */
 function personGroups(entries: Entry[], standard: () => CanonicalAmount): Group[] {
   const recorded = [...new Set(entries.map((e) => e.line.recorded).filter((a): a is string => a !== null))]
   const fallback = recorded.length === 0 ? standard() : null
@@ -29,10 +29,11 @@ function personGroups(entries: Entry[], standard: () => CanonicalAmount): Group[
     return [group(entries, fallback, fallback === null ? 'none' : 'standard')]
   }
   // Stable sort: the earlier site stays first among equal positions.
-  const anchor = [...entries].sort((a, b) => positionRank(a.line.position) - positionRank(b.line.position))[0]
+  const ranked = [...entries].sort((a, b) => positionRank(a.line.position) - positionRank(b.line.position))
   return entries.map((e) => {
-    if (e.line.recorded !== null) return group([e], e.line.recorded, 'recorded')
-    if (e === anchor && fallback !== null) return group([e], fallback, 'standard')
+    const own = e.line.recorded
+    if (own !== null && e === ranked.find((r) => r.line.recorded === own)) return group([e], own, 'recorded')
+    if (e === ranked[0] && fallback !== null) return group([e], fallback, 'standard')
     return group([e], null, 'none')
   })
 }

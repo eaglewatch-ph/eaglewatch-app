@@ -101,6 +101,8 @@ type Reply = {
   undone?: number
   id?: string
   request?: string
+  /** A save's batch id already had its lines: the first answer again, nothing written. */
+  repeat?: boolean
 }
 type Outcome = { reply: Reply } | { error: string }
 
@@ -202,14 +204,7 @@ export const saveDays = withRateLimit(
       call('timesheet_save_days', {
         p_actor: gate.actor, p_detachment: detachmentId, p_half_start: halfStart, p_stamp, p_days, p_over, p_batch: batchId,
       })
-    // The database answers a used batch id with its first result before it looks at anything else, so any send can be the same press again.
-    // Save lines that were there before this one say so.
-    const used = await auditRead<unknown[]>(() => createAdminClient()
-      .from('timesheet_log').select('id').eq('batch_id', batchId).eq('action', 'save').limit(1))
-    /** The answer was to the same press again. */
-    let repeat = false
     const out = await press(async () => {
-      repeat = false
       const at = await readOne(gate.actor, detachmentId, halfStart)
       if (!at) return { error: CANNOT_CHANGE }
       const built = buildDays(at.state, at.read, intent)
@@ -217,9 +212,7 @@ export const saveDays = withRateLimit(
       // The same press again reads its own days as saved. The database answers a used batch id before it looks at anything else; with
       // a stamp that matches nothing, an unused one writes nothing.
       const first = await send('', intent.map((i) => ({ guard_id: i.guardId, work_date: i.date, kind: 'worked', how: 'changed' })), [])
-      if (!('reply' in first && first.reply.status === 'ok')) return built
-      repeat = true
-      return first
+      return 'reply' in first && first.reply.status === 'ok' ? first : built
     })
     if ('error' in out) return out
     const { saved = 0, waiting = 0 } = out.data
@@ -228,13 +221,9 @@ export const saveDays = withRateLimit(
     const lines = await auditRead<{ guard_id: string; work_date: string; how: string; reason: string | null }[]>(() => createAdminClient()
       .from('timesheet_log').select('guard_id, work_date, how:new->>how, reason:new->>reason')
       .eq('batch_id', batchId).eq('action', 'save').order('guard_id').order('work_date'))
-    // A first press still on its way had no lines to find: its days are then not the days sent this time. A read that failed says nothing.
-    const sent = new Set(intent.map((i) => `${i.guardId.toLowerCase()}|${i.date}`))
-    if (used?.length || (lines && (lines.length !== sent.size || lines.some((l) => !sent.has(`${l.guard_id.toLowerCase()}|${l.work_date}`))))) {
-      repeat = true
-    }
+    // Only the database can tell a repeat: two identical presses at once both find no lines before they send.
     await audit(AUDIT_ACTIONS.timesheet.save, detachmentId, {
-      half_start: halfStart, batch_id: batchId, saved, waiting, ...(repeat ? { repeat: true } : {}),
+      half_start: halfStart, batch_id: batchId, saved, waiting, ...(out.data.repeat === true ? { repeat: true } : {}),
       ...(lines ? { days: lines.map((l) => ({ guard_id: l.guard_id, work_date: l.work_date, how: l.how, reason: l.reason })) } : {}),
     })
     return { ok: true, data: { saved, waiting, batch: batchId, store: await viewAfter(gate.actor, detachmentId, halfStart) } }

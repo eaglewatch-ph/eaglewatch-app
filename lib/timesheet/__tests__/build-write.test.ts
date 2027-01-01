@@ -356,7 +356,7 @@ describe('the audit entries say what the database wrote', () => {
   // Catches: a retry is logged with the days the browser sent the second time, which were never written.
   it('logs the days of the history when a used batch id comes with another list', async () => {
     db.tables = { timesheet_log: [saveLine(), saveLine({ batch_id: OTHER_BATCH, guard_id: G3 })] }
-    replies = [ok({ saved: 1, waiting: 0, batch: BATCH })]
+    replies = [ok({ saved: 1, waiting: 0, batch: BATCH, repeat: true })]
     await save([{ ...keep(), guardId: G2, date: '2026-12-02' }])
     expect(logged().metadata).toEqual({
       half_start: HALF, batch_id: BATCH, saved: 1, waiting: 0, repeat: true,
@@ -364,15 +364,16 @@ describe('the audit entries say what the database wrote', () => {
     })
   })
 
-  // Catches: a used batch id sent again with another day that still fits is logged as a second fresh save.
+  // Catches: a press the database had already taken is logged as a second fresh save. With the same days twice at once, both read an empty
+  // history and only the database's answer tells them apart.
   it.each([
-    ['was saved before this press', true],
-    ['was still on its way when this press was sent', false],
-  ])('marks a used batch id sent with another valid day, when the first press %s', async (_name, saved) => {
+    ['another valid day', G2],
+    ['the same day, while the first press was still on its way', G1],
+  ])('marks a used batch id sent with %s, when the database says repeat', async (_name, guard) => {
     reads = { [STORE]: read([G1, G2], { idofs: [idof(2)], records: [rec(G1, 10), rec(G2, 10)] }) }
-    if (saved) db.tables = { timesheet_log: [saveLine()] }
-    else lands([saveLine()])
-    await save([press(reads[STORE], G2, { reason: 'left_early' })])
+    replies = [ok({ saved: 1, waiting: 0, batch: BATCH, repeat: true })]
+    lands([saveLine()])
+    await save([press(reads[STORE], guard, { reason: 'left_early' })])
     // The ordinary send, with the store's own stamp.
     expect(writes().map(([, args]) => args.p_stamp)).toEqual(['stamp-0001'])
     expect(logged().metadata).toEqual({

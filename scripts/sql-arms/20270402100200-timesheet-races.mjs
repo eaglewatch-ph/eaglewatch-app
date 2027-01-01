@@ -13,13 +13,15 @@
 //       then puts both days back
 //   R10 one batch id pressed for two half months at once: the second waits for the id, then 22023; a second session in REPEATABLE READ, its snapshot taken
 //       before the wait, is refused for its isolation level
+//   R11 one batch id and the same days pressed twice at once: both ok, only the one that waited says repeat, one set of history lines
+//       (supabase/migrations/20270422100000_timesheet_save_says_repeat.sql, loaded after the writes migration)
 // Every interleaving is forced: the holder commits only after the other session is SEEN waiting on it (or, for R7, seen finished), never after a fixed sleep,
 // and each arm asserts what the waiter waited on.
 //
 // THE WORLD is the one the merge_detachment spec builds (20270119100200-merge-detachment-locks: every table and column the real merge body names, the real
 // foreign keys to detachments), plus the columns and tables the three timesheet migrations read, the foreign keys from a sound-off and a time record to the
 // guard and the store, and the real sound-off insert triggers (guard lock, store stamp, time record upsert). The merge body is the newest one, cut out of its
-// migration with the later cover-up review patch applied. The three timesheet migrations run as they are. Stubbed: shift arithmetic, the source-conflict and
+// migration with the later cover-up review patch applied. The timesheet migrations run as they are. Stubbed: shift arithmetic, the source-conflict and
 // refusal writers and the flag recompute of the time record upsert (none of them locks a guard or a store).
 import fs from 'node:fs'
 import { id, slice } from './lib/kit.mjs'
@@ -28,6 +30,7 @@ import mergeLocks from './20270119100200-merge-detachment-locks.mjs'
 const M = (name) => `supabase/migrations/${name}.sql`
 const read = (name) => fs.readFileSync(M(name), 'utf8')
 const WRITES = read('20270402100200_timesheet_writes')
+const SAYS_REPEAT = read('20270422100000_timesheet_save_says_repeat')
 
 // one function's text, from its CREATE line to the ';' after its dollar-quoted body
 const fnOf = (file, name) => {
@@ -462,12 +465,25 @@ ${daysAre(`A ${D2} worked 12`)}\n${logLines(1)}`,
 ${daysAre(`A ${D2} worked 12`)}\n${logLines(1)}`,
     expect: 'pass',
   },
+
+  // ── R11: the same press twice ──────────────────────────────────────────────
+  {
+    name: 'R11: one batch id and the same days pressed twice at once: the second waits for the id, both answer ok, only the second says repeat; one set of history lines',
+    race: race({
+      hold: record('s1', save(LOGIN_A, A, 'A', [day(D2), day(D3)], HALF, ONE_ID)),
+      other: record('s2', save(LOGIN_A, A, 'A', [day(D2), day(D3)], HALF, ONE_ID)),
+    }),
+    check: `${waitedOn('advisory')}\n${answered('s1', 'ok')}\n${answered('s2', 'ok')}
+${is(`SELECT string_agg(concat_ws(' ', session, coalesce(outcome::jsonb ->> 'repeat', 'fresh')), ', ' ORDER BY session) FROM public.race_results WHERE session IN ('s1', 's2')`, 's1 fresh, s2 true', 'who says repeat')}
+${daysAre(`A ${D2} worked 12, A ${D3} worked 12`)}\n${logLines(2)}`,
+    expect: 'pass',
+  },
 ]
 
 export default {
   fixture: `${mergeLocks.fixture}\n${WORLD}`,
   template,
-  payload: WRITES,
+  payload: `${WRITES}\n${SAYS_REPEAT}`,
   arms,
   // a session can wait through two windows in a row (its own start and the other session's); the runner's 60 s cap would kill it first and hide what it was doing
   sessionTimeoutMs: 120_000,

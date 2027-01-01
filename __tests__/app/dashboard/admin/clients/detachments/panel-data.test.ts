@@ -1,7 +1,19 @@
 import { describe, it, expect, vi } from 'vitest'
 
 // The loader-level tests below drive loadDetachmentPanel with a fake client; its pool / on-duty / contact readers are stubbed.
-const h = vi.hoisted(() => ({ entry: null as unknown }))
+const h = vi.hoisted(() => ({ entry: null as unknown, site: null as unknown }))
+// The site row (with its phone) is read with the server's client.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
+      const b: Record<string, unknown> = {}
+      for (const m of ['select', 'eq']) b[m] = () => b
+      b.maybeSingle = async () => ({ data: h.site, error: null })
+      return b
+    },
+  }),
+}))
 vi.mock('@/lib/detachments/coverage', async (orig) => ({
   ...(await orig<typeof import('@/lib/detachments/coverage')>()),
   getCoverageForDetachments: async (_s: unknown, ids: string[]) => new Map([[ids[0], h.entry]]),
@@ -216,13 +228,15 @@ const permanentLine = Object.fromEntries([
 ])
 // idof_entries is read twice: today's lines (awaited) and the date-free permanent coverage read (paged with .range()).
 function fakePanelClient(store: Record<string, unknown>, opts: { todayLines?: unknown[]; permanentLines?: unknown[] } = {}) {
+  h.site = store
   return {
     from(table: string) {
+      if (table === 'detachments') throw new Error('unexpected read of detachments on the login client')
       const b: Record<string, unknown> = {}
       for (const m of ['select', 'eq', 'in', 'not', 'lte', 'or', 'order', 'limit', 'is']) b[m] = () => b
       const rows = (): unknown[] => (table === 'idof_entries' ? opts.todayLines ?? [] : [])
       b.range = async () => ({ data: table === 'idof_entries' ? opts.permanentLines ?? [] : [], error: null })
-      b.maybeSingle = async () => ({ data: table === 'detachments' ? store : null, error: null })
+      b.maybeSingle = async () => ({ data: null, error: null })
       b.then = (res: (v: unknown) => unknown) => res({ data: rows(), count: 0, error: null })
       return b
     },

@@ -258,6 +258,7 @@ export async function listDarRows(filters: ListDarRowsFilters): Promise<DarDashb
   // 1. Detachments — filter by enrollment + optional client + optional ids
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let detsQuery = (supabase as any)
+    // pii-read: open-columns — the filter is built from status, end date and other open columns
     .from('detachments')
     .select('id, status, end_date, name, batch_id, is_dar_enabled, dar_owns_hours_from, client_id, ds_count, ns_count, duty_ds_start, duty_ns_start, store_group, parent_detachment_id, clients!client_id(name, gapless_store_groups)');
   // A past date also lists the stores that were served on it and are closed now (coarse DB filter, made exact below); today and

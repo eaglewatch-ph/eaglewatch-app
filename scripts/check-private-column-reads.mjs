@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Static guard: a login's client may name only the OPEN columns of `profiles` and `mcdo_stores`.
+// Static guard: a login's client may name only the OPEN columns of `profiles`, `mcdo_stores`, `detachments` and `clients`.
 //
 // Contact columns are read by the server behind the screen's gate; a login's client gets permission denied (42501).
 // Such a read typechecks, and where `.error` is not looked at it fails silently. A column grant counts for every place
@@ -12,6 +12,12 @@
 //   // pii-read: service-role — <which gate>
 // If any branch can be a login's client the read is refused, marker or not. A marker on a read that needs none is
 // refused too. A read on a client recognised as service-role is accepted whatever it names, runtime text included.
+//
+// WHAT CANNOT BE READ. A filter built at runtime, or a table name kept as data, is refused because the guard cannot see
+// what it names. Where a person has checked that only open columns can be meant, a second marker says so, directly above:
+//   // pii-read: open-columns — <why>
+// It is refused when the guard does see a closed column (a login's client cannot read it; any other client takes the
+// service-role marker), and when there is nothing unreadable to vouch for.
 //
 // ADDING A COLUMN. A column that is not in OPEN below is refused, new ones included, until someone decides: list it here
 // only when the migration that adds it also grants it to logins.
@@ -51,6 +57,43 @@ export const TABLES = {
     ],
     fkColumns: ['mcdo_store_id'],
   },
+  detachments: {
+    open: [
+      'id', 'name', 'status', 'area', 'city', 'client_id', 'batch_id', 'ds_count', 'ns_count', 'out_count',
+      'augment_count', 'reliever_ratio', 'auth_ds_mon', 'auth_ds_tue', 'auth_ds_wed', 'auth_ds_thu', 'auth_ds_fri',
+      'auth_ds_sat', 'auth_ds_sun', 'auth_ns_mon', 'auth_ns_tue', 'auth_ns_wed', 'auth_ns_thu', 'auth_ns_fri',
+      'auth_ns_sat', 'auth_ns_sun', 'red_ds_mon', 'red_ds_tue', 'red_ds_wed', 'red_ds_thu', 'red_ds_fri', 'red_ds_sat',
+      'red_ds_sun', 'red_ns_mon', 'red_ns_tue', 'red_ns_wed', 'red_ns_thu', 'red_ns_fri', 'red_ns_sat', 'red_ns_sun',
+      'height_req', 'education_req', 'uniform_type', 'iot_required', 'additional_req', 'ojt_days',
+      'final_interview_done', 'remarks', 'created_at', 'detachment_id', 'address_1', 'address_2', 'photo_url',
+      'shift_cutoff_time', 'start_date', 'end_date', 'map_embed_url', 'store_type', 'store_group', 'store_code',
+      'has_parking', 'has_cctv', 'has_alarm', 'sa_name_raw', 'duty_time_ds', 'duty_time_ns', 'duty_hrs_override',
+      'duty_ds_start', 'duty_ds_end', 'duty_ns_start', 'duty_ns_end', 'allows_consecutive_do', 'timekeeping_mode',
+      'md_bdo_pattern', 'dar_submit_deadline_minutes', 'relief_travel_buffer_minutes', 'dc_day_off', 'adc_day_off',
+      'supervisor_day_off', 'is_dar_enabled', 'dar_enabled_at', 'dar_enabled_by_user_id', 'is_arrival_soundoff_enabled',
+      'arrival_grace_minutes', 'arrival_reminder_minutes', 'arrival_escalation_tier1_minutes',
+      'arrival_escalation_tier2_minutes', 'latitude', 'longitude', 'geocode_precision', 'geocode_source', 'geocoded_at',
+      'geocode_stale', 'geocode_query', 'drift_reconciled_at', 'drift_reconciled_by', 'ddo_shift_hours',
+      'ddo_email_paused', 'ddo_auto_email_enabled', 'ddo_email_day', 'promotion_order_date', 'min_years_experience',
+      'dtr_filing_start_date', 'dtr_filing_start_source', 'dar_owns_hours_from', 'parent_detachment_id',
+      'is_main_office', 'ppe_exposed', 'ojt_allowance', 'lady_guard_required', 'lg_height_req', 'final_interview_by',
+    ],
+    fkColumns: [
+      'admin_assigned_detachment_id', 'borrowed_to_detachment_id', 'detachment_a_id', 'detachment_b_id',
+      'detachment_id', 'main_id', 'other_detachment_id', 'parent_detachment_id', 'prior_detachment_id',
+      'related_detachment_id', 'source_detachment_id', 'store_id', 'sub_id',
+    ],
+  },
+  clients: {
+    open: [
+      'id', 'name', 'created_at', 'is_dmc_enabled', 'signature_mode', 'logo_url', 'logo_public', 'partner_since',
+      'sectors', 'ddo_email_paused', 'ddo_auto_email_enabled', 'ddo_email_day', 'gapless_store_groups', 'client_number',
+      'client_group_id', 'uirs_required', 'uirs_required_since',
+    ],
+    fkColumns: [
+      'client_id', 'mcdo_client_id',
+    ],
+  },
 }
 
 const ROOT_DIRS = ['app', 'components', 'hooks', 'lib', 'types']
@@ -61,7 +104,7 @@ const SKIP_DIRS = new Set(['node_modules', '.next', '__tests__', 'dist', 'build'
 
 /** Stands for a part of a string that is only known at runtime. */
 const HOLE = '\u0000'
-const MARKER = /^\s*\/\/\s*pii-read:\s*service-role\b(.*)$/
+const MARKER = /^\s*\/\/\s*pii-read:\s*(service-role|open-columns)\b(.*)$/
 
 const COLUMN_FIRST = new Set([
   'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike', 'likeAllOf', 'likeAnyOf', 'ilikeAllOf', 'ilikeAnyOf',
@@ -73,6 +116,7 @@ const LOGIC_OPERATORS = new Set([
   'nxl', 'nxr', 'adj', 'ov', 'fts', 'plfts', 'phfts', 'wfts', 'not',
 ])
 
+const ALL_TABLES = Object.keys(TABLES).join(' / ')
 const isTable = (name) => Object.hasOwn(TABLES, name)
 const targetTable = (name) => (isTable(name) ? name : Object.keys(TABLES).find((t) => TABLES[t].fkColumns.includes(name)) ?? null)
 
@@ -783,7 +827,7 @@ export function scanSources(sources) {
       const m = MARKER.exec(text.replace(/\r?\n$/, ''))
       if (!m) return null
       if (inString(file, start + text.indexOf('//'))) return null
-      return { gate: m[1].replace(/^[\s—:-]+/, '') }
+      return { kind: m[1], gate: m[2].replace(/^[\s—:-]+/, '') }
     }).find(Boolean)
 
   const report = (file, line, table, columns, reason, why) => violations.push({ file: file.rel, line: line + 1, table, columns, reason, why })
@@ -793,12 +837,19 @@ export function scanSources(sources) {
     if (!touches) return
     reads++
     const line = lineAt(file.sf, ts.isPropertyAccessExpression(anchor) ? anchor.name.getStart() : anchor.getStart())
-    const marker = marked(file, [line, lineAt(file.sf, anchor.getStart())])
+    const found = marked(file, [line, lineAt(file.sf, anchor.getStart())])
+    // `open-columns` vouches only for what cannot be read; `service-role` is the marker about the client.
+    const vouch = found?.kind === 'open-columns' ? found : null
+    const marker = vouch ? null : found
     const needs = bad.size > 0 || unclear.size > 0
-    const who = needs || marker ? client(ctx, receiver) : null
-    const tables = bad.size ? [...bad.keys()] : [root ?? 'profiles / mcdo_stores']
+    const who = needs || found ? client(ctx, receiver) : null
+    const tables = bad.size ? [...bad.keys()] : [root ?? ALL_TABLES]
     const columnsOf = (t) => [...(bad.get(t) ?? [])]
-    if (needs && who === 'login') {
+    if (vouch && (!needs || who === 'service') && !env) {
+      report(file, line, root ?? ALL_TABLES, [], 'needless-marker', needs ? 'the client is built here as service-role' : 'nothing here is unreadable to the guard')
+    } else if (vouch && needs && !bad.size) {
+      if (!vouch.gate) for (const t of tables) report(file, line, t, [], 'no-gate', 'the marker gives no reason')
+    } else if (needs && who === 'login') {
       for (const t of tables) report(file, line, t, columnsOf(t), 'login-client', [...unclear].join('; ') || "a login's client may not name these: permission denied (42501)")
     } else if (needs && who === 'unknown' && !marker) {
       for (const t of tables) report(file, line, t, columnsOf(t), 'no-marker', [...unclear].join('; ') || 'the client is not built here, so it may be a login\'s')
@@ -812,8 +863,11 @@ export function scanSources(sources) {
 
   const unclearTable = (file, literal) => {
     reads++
-    report(file, lineAt(file.sf, literal.getStart()), literal.text, [], 'unclear-table',
-      'the table name is passed as data to a `.from()` this guard cannot resolve')
+    const line = lineAt(file.sf, literal.getStart())
+    const marker = marked(file, [line])
+    if (marker?.kind !== 'open-columns') {
+      report(file, line, literal.text, [], 'unclear-table', 'the table name is passed as data to a `.from()` this guard cannot resolve')
+    } else if (!marker.gate) report(file, line, literal.text, [], 'no-gate', 'the marker gives no reason')
   }
 
   /** One `.from()` chain (`anchor` is where it is reported). */
@@ -889,7 +943,7 @@ export function scanSources(sources) {
           if (result.touches) {
             reads++
             const line = lineAt(file.sf, n.getStart())
-            if (result.bad.size && !marked(file, [line])) {
+            if (result.bad.size && marked(file, [line])?.kind !== 'service-role') {
               for (const [table, columns] of result.bad) report(file, line, table, [...columns], 'loose-embed', 'this embed is not tied to a query the guard can see, so its client is unknown')
             }
           }
@@ -934,6 +988,8 @@ How to clear these:
   no-marker        Check EVERY caller passes the service-role client, then write on the line directly above the read:
                    // pii-read: service-role — <which gate>
   needless-marker  Remove the marker.
+  runtime text     Where only open columns can be meant, write on the line directly above the read:
+                   // pii-read: open-columns — <why>
   loose-embed      Put the select text in the query that uses it, or mark it as above.
   unclear-table    Name the table in the .from() call.
   A column that logins should read is added to TABLES in scripts/check-private-column-reads.mjs, in the same PR as its grant.

@@ -170,6 +170,7 @@ export default function ClientRequirementsFields({
           <OptionListCombobox
             listKey="uniform_type"
             id={column}
+            // pii-read: open-columns — names the record an option undo restored; nothing is queried with it
             boundRecord={detachmentId ? { table: 'detachments', id: detachmentId } : undefined}
             name={column}
             ariaLabel="Uniform Type"

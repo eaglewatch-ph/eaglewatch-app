@@ -3,10 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // The map must resolve the Client Group filter exactly like the list / export / bulk: through the paged,
 // error-checked client read, with a JS post-filter on client_id — and a failed read must REJECT.
 
-const mocks = vi.hoisted(() => ({ from: vi.fn(), pinned: vi.fn(async (): Promise<string[]> => []) }))
+const mocks = vi.hoisted(() => ({ from: vi.fn(), serverFrom: vi.fn(), pinned: vi.fn(async (): Promise<string[]> => []) }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin' })) }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: vi.fn(async () => ({})), canViewSection: () => true }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ from: mocks.from })) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ from: mocks.serverFrom })) }))
 vi.mock('@/lib/dashboard/actions/my-sites', () => ({ readPinnedDetachmentIds: mocks.pinned }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-20' }))
 
@@ -18,7 +19,7 @@ const calls: [string, string, unknown[]][] = []
 function fakeDb(tables: Tables) {
   const ranges: [string, number, number][] = []
   calls.length = 0
-  mocks.from.mockImplementation((table: string) => {
+  const query = (table: string) => {
     const t = tables[table] ?? { rows: [] }
     const b: Record<string, unknown> = {}
     for (const m of ['select', 'not', 'order', 'in', 'eq', 'or']) b[m] = (...args: unknown[]) => { calls.push([table, m, args]); return b }
@@ -28,6 +29,21 @@ function fakeDb(tables: Tables) {
     }
     // the HEAD count of terminated rows
     b.then = (res: (v: unknown) => unknown) => res({ count: t.count ?? 0, error: null })
+    return b
+  }
+  // The sites (with their phones) are served by the server's client fake; the login's fake serves only their HEAD count.
+  mocks.serverFrom.mockImplementation((table: string) => {
+    if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
+    return query(table)
+  })
+  mocks.from.mockImplementation((table: string) => {
+    const b = query(table)
+    if (table !== 'detachments') return b
+    const select = b.select as (...args: unknown[]) => unknown
+    b.select = (...args: unknown[]) => {
+      if (!(args[1] as { head?: boolean } | undefined)?.head) throw new Error('unexpected read of detachments on the login client')
+      return select(...args)
+    }
     return b
   })
   return ranges

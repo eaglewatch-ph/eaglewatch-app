@@ -5,6 +5,7 @@ const B = '1b4e28ba-2fa1-11d2-883f-0016d3cca427'
 const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   from: vi.fn(),
+  serverFrom: vi.fn(),
   gate: vi.fn(),
   audit: vi.fn(),
 }))
@@ -26,6 +27,7 @@ vi.mock('@/lib/datetime/pht', async () => ({
 }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-07', getRequestNow: () => Date.parse('2026-10-07T04:00:00Z') }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ rpc: mocks.rpc, from: mocks.from })) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ from: mocks.serverFrom })) }))
 
 import { updateDetachmentStatus } from '../actions'
 import { getCloseStoreActivity } from '../close-warning-actions'
@@ -189,7 +191,8 @@ describe('countDatedTerminated', () => {
     expect(mocks.from).toHaveBeenCalledWith('detachments')
   })
 
-  // A fake detachments table behind fetchAllRows: .order().range(from, to) slices a fixed row list.
+  // A fake detachments table behind fetchAllRows: .order().range(from, to) slices a fixed row list. A filter is resolved
+  // with the server's client (some presets filter on contact fields).
   function pagedTable(rows: { id: string; status: string; end_date: string | null }[]) {
     const ranges: [number, number][] = []
     const b: Record<string, unknown> = {}
@@ -198,7 +201,8 @@ describe('countDatedTerminated', () => {
       ranges.push([from, to])
       return { data: rows.slice(from, to + 1), error: null }
     })
-    mocks.from.mockReturnValue(b)
+    mocks.serverFrom.mockReturnValue(b)
+    mocks.from.mockImplementation(() => { throw new Error('unexpected read of detachments on the login client') })
     return { ranges, order: b.order as ReturnType<typeof vi.fn> }
   }
 

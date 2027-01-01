@@ -42,6 +42,7 @@ async function stampOne(
   if (docErr) return 'unreadable'
   if (!doc || doc.voided_at || doc.signed_at) return 'skipped'
 
+  // pii-read: service-role — no login: both callers pass createAdminClient() after validating the signing token
   const { data: client } = await admin
     .from('clients')
     .select('name, dmc_portal_signatory_name')

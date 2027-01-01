@@ -79,6 +79,7 @@ export async function getAllowanceReview(asOf: string): Promise<AllowanceReviewR
   // coarse DB filter; isServedOn over the store's closed periods is the exact one.
   const detachmentsRaw = await fetchAllRows<DetRow>(() =>
     (supabase as any)
+      // pii-read: open-columns — the filter is built from status, end date and other open columns
       .from('detachments')
       .select('id, name, client_id, city, area, status, end_date, clients(name)')
       .or(servedOrFilter(asOf)),

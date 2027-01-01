@@ -650,7 +650,8 @@ export async function updateDetachment(
   // decision and the per-field audit diff (after the update). geocode_source is included for the geocode check but is
   // not part of UPDATE_TRACKED_KEYS (it's a system column).
   const preUpdateSelect = [...UPDATE_TRACKED_KEYS, 'geocode_source'].join(', ')
-  const { data: currentData, error: currentError } = await (supabase as any)
+  // The stored contact fields are read by the server, after requireAdmin() and the Clients edit gate above.
+  const { data: currentData, error: currentError } = await (createAdminClient() as any)
     .from('detachments')
     .select(preUpdateSelect)
     .eq('id', id)

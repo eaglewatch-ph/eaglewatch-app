@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Fragment } from 'react'
 import { Plus } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
+import { DETACHMENT_OPEN_COLUMNS } from '@/lib/detachments/open-columns'
 import { requireAdmin } from '@/lib/auth'
 import { logSlug } from '@/lib/monitoring/log-slug'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
@@ -116,7 +117,7 @@ export default async function McDonaldsPage({ searchParams }: {
     phoneLoad,
   ] = mcdoId
     ? await Promise.all([
-        supabase.from('detachments').select('*, clients(name)').eq('client_id', mcdoId)
+        supabase.from('detachments').select(`${DETACHMENT_OPEN_COLUMNS}, clients(name)`).eq('client_id', mcdoId)
           .order('store_group', { ascending: true, nullsFirst: false }).order('name', { ascending: true }),
         // Phone columns are closed to the session client: read the names here, merge the phones from the gated RPCs below.
         readAll<Record<string, unknown>>(() => supaAny.from('branch_guard_slots').select('detachment_id, slot_number, guard_name, employee_id')),

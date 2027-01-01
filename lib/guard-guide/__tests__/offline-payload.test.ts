@@ -16,12 +16,23 @@ const db = vi.hoisted(() => ({
   position: {} as Res,
   emp: {} as Res,
   where: {} as Res,
+  site: {} as Res,
   sups: {} as Res,
   queries: 0,
 }))
 const loadGuardProfile = vi.hoisted(() => vi.fn())
 const loadEmployeePii = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii }))
+
+// The server's client, faked apart from the login's: the only one that answers the site phone.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
+      return { select: () => ({ eq: () => ({ maybeSingle: async () => db.site }) }) }
+    },
+  }),
+}))
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -34,6 +45,8 @@ vi.mock('@/lib/supabase/server', () => ({
       // employees: the one employee read selects 'user_id, id, position' (and may be ordered); the profile reads are by id
       return {
         select: (cols: string) => {
+          // The login has no grant on the contact column.
+          if (cols.includes('contact_number')) return { eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: 'permission denied' }, status: 403 }) }) }
           if (!cols.includes('position')) return { eq: () => ({ maybeSingle: async () => (cols.includes('shift') ? db.where : db.emp) }) }
           let ordered = false
           const chain: Record<string, unknown> = {
@@ -75,10 +88,11 @@ beforeEach(() => {
   db.position = positionRow('Security Guard')
   db.emp = { data: { full_name: 'Test Guard One', last_name: 'One', detachments: { name: 'Sample Site' } }, error: null, status: 200 }
   db.where = {
-    data: { shift: 'DS', detachment_id: 'd1', detachments: { id: 'd1', name: 'Sample Site', address_1: null, address_2: null, city: null, latitude: null, longitude: null, contact_number: null } },
+    data: { shift: 'DS', detachment_id: 'd1', detachments: { id: 'd1', name: 'Sample Site', address_1: null, address_2: null, city: null, latitude: null, longitude: null } },
     error: null,
     status: 200,
   }
+  db.site = { data: { contact_number: '0280000000' }, error: null, status: 200 }
   db.sups = {
     data: [{ position: 'Detachment Commander', employees: { id: 's1', full_name: 'SO Sample', status: 'active', is_placeholder: false } }],
     error: null,

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   logAudit: vi.fn(async (..._args: unknown[]) => undefined),
   screeningError: null as null | Error,
   from: vi.fn(),
+  serverFrom: vi.fn(),
   insert: vi.fn(),
   update: vi.fn(),
   eq: vi.fn(),
@@ -44,6 +45,15 @@ vi.mock('@/lib/screening/data', () => ({
   },
 }))
 vi.mock('@/lib/experience/load', () => ({ loadExperienceData: vi.fn() }))
+// The pre-update snapshot holds the recipient lists and is read with the server's client.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      mocks.serverFrom(table)
+      return { select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: mocks.beforeRow, error: mocks.beforeError }) }) }) }
+    },
+  }),
+}))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: (table: string) => {
@@ -60,9 +70,12 @@ vi.mock('@/lib/supabase/server', () => ({
           return chain
         },
         delete: () => ({ eq: (...a: unknown[]) => { mocks.eq(...a); return Promise.resolve(mocks.writeResult) } }),
-        select: () => ({
+        select: (cols: string) => ({
           eq: (col: string) => ({
-            single: () => Promise.resolve({ data: mocks.beforeRow, error: mocks.beforeError }),
+            // A select naming the recipient lists is not served by this client.
+            single: () => Promise.resolve(cols.includes('client_email_')
+              ? { data: null, error: { message: 'unexpected read of recipient lists on the login client' } }
+              : { data: mocks.beforeRow, error: mocks.beforeError }),
             maybeSingle: () => Promise.resolve(col === 'client_number' ? { data: mocks.holder, error: mocks.holderError } : { data: mocks.reread }),
           }),
         }),
@@ -122,6 +135,7 @@ describe.each([
     mocks.requireSectionEdit.mockResolvedValue({ ok: false, error: 'Read-only access' })
     await expect(run()).resolves.toEqual({ error: 'Read-only access' })
     expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.serverFrom).not.toHaveBeenCalled()
   })
 })
 

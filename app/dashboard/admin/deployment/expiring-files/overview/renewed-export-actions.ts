@@ -72,6 +72,7 @@ export const exportRenewedRows = withRateLimit(null, async (
   if (docTypeIds && docTypeIds.length === 0) return []
   const raw = await fetchAllRows<any>(() => {
     const base = (supabase as any)
+      // pii-read: open-columns — the ordering options name the events table and its employee join only
       .from('employee_document_events')
       .select(
         'id, employee_id, document_type_id, kind, old_expiry, new_expiry, created_at, submission_id, employees!employee_id!inner(full_name, guard_code, status, detachments!detachment_id(name))',

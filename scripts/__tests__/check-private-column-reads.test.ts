@@ -1,5 +1,6 @@
 // Unit tests for scripts/check-private-column-reads.mjs, the guard behind `npm run lint:private-columns`: a login's client
-// may name only the open columns of `profiles` and `mcdo_stores`; anything else is refused with 42501 at runtime.
+// may name only the open columns of `profiles`, `mcdo_stores`, `detachments` and `clients`; anything else is refused with
+// 42501 at runtime.
 // Each row plants one shape and is named by what would slip through without it.
 import { describe, it, expect } from 'vitest'
 import { TABLES, scanSources } from '../check-private-column-reads.mjs'
@@ -23,6 +24,9 @@ const found = (sources: Sources) => scan(sources).violations.map((v) => `${v.rea
 
 const P = (cols: string) => [`login-client profiles ${cols}`.trim()]
 const M = (cols: string) => [`login-client mcdo_stores ${cols}`.trim()]
+const D = (cols: string) => [`login-client detachments ${cols}`.trim()]
+const C = (cols: string) => [`login-client clients ${cols}`.trim()]
+const OPEN_MARKER = '// pii-read: open-columns — the search names open columns only'
 
 const REFUSED: Array<[string, Sources, string[]]> = [
   // select texts
@@ -108,6 +112,19 @@ const REFUSED: Array<[string, Sources, string[]]> = [
   ['a marker naming no gate', given(`// pii-read: service-role\n await db.from('profiles').select('email')`), ['no-gate profiles email']],
   ['a marker on a read of open columns only', given(`// pii-read: service-role — gate\n await db.from('profiles').select('full_name')`), ['needless-marker profiles']],
   ['a marker where the client is already seen to be service-role', body(`// pii-read: service-role — gate\n await admin.from('profiles').select('email')`), ['needless-marker profiles']],
+  // sites and companies
+  ['a site contact column', body(`await sb.from('detachments').select('id, contact_number')`), D('contact_number')],
+  ['a company recipient list', body(`await sb.from('clients').select('id, client_email_bcc')`), C('client_email_bcc')],
+  ['a whole site row', body(`await sb.from('detachments').select('*').eq('id', x)`), D('*')],
+  ['a site embed by a foreign-key column name', body(`await sb.from('t').select('store:store_id(name, email)')`), D('email')],
+  ['a company embed inside a site embed', body(`await sb.from('t').select('detachments(name, clients(dmc_portal_email))')`), C('dmc_portal_email')],
+  // the open-columns marker
+  ['an open-columns marker on a read that names a closed column', body(`${OPEN_MARKER}\n await sb.from('detachments').select('id, contact_name').or(x)`), D('contact_name')],
+  ['an open-columns marker standing in for the service-role one', given(`${OPEN_MARKER}\n await db.from('detachments').select('email')`), ['no-marker detachments email']],
+  ['an open-columns marker with no reason', body(`// pii-read: open-columns\n await sb.from('detachments').select('id').or(x)`), ['no-gate detachments']],
+  ['an open-columns marker where nothing is unreadable', body(`${OPEN_MARKER}\n await sb.from('detachments').select('id')`), ['needless-marker detachments']],
+  ['an open-columns marker on a service-role client', body(`${OPEN_MARKER}\n await admin.from('detachments').select('id').or(x)`), ['needless-marker detachments']],
+  ['a service-role marker on runtime text a login reads', body(`// pii-read: service-role — gate\n await sb.from('detachments').select('id').or(x)`), D('')],
 ]
 
 const ALLOWED: Array<[string, Sources]> = [
@@ -127,6 +144,10 @@ const ALLOWED: Array<[string, Sources]> = [
   ['a marked multi-line read', given(`const { data } = await db\n // pii-read: service-role — requireAdmin() in the page\n .from('profiles')\n .select('email')`)],
   ['the employees guard marker on an employees read that embeds open profile columns', given(`// pii-read: service-role — requireAdmin()\n await db.from('employees').select('sss_number, profiles(full_name)')`)],
   ['Array.from and a storage bucket', body(`Array.from(x); await sb.storage.from('profiles').list()`)],
+  ['every open site and company column', body(`await sb.from('detachments').select('${TABLES.detachments.open.join(', ')}')\n await sb.from('clients').select('${TABLES.clients.open.join(', ')}')`)],
+  ['a runtime filter a person vouches for', body(`${OPEN_MARKER}\n await sb.from('detachments').select('id').or(x)`)],
+  ['a runtime filter on a handed client that a person vouches for', given(`${OPEN_MARKER}\n await db.from('detachments').select('id').or(x)`)],
+  ['a table name kept as data that a person vouches for', body(`const cfg = [\n ${OPEN_MARKER}\n { table: 'detachments' }]\n await sb.from(cfg[0].table).select('id')`)],
 ]
 
 describe('check-private-column-reads', () => {

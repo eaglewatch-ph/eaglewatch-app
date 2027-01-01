@@ -22,7 +22,16 @@ vi.mock('@/lib/admin-rbac/require', () => ({
   requireAdminSectionEdit: async () => ({ ok: true, access: { userId: 'admin' } }),
 }))
 vi.mock('@/lib/allowance/tier-crossing-orchestrator', () => ({ snapshotStandards: async () => [], notifyAfterIDOFWrite: vi.fn() }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: async () => ({ data: [], error: null }) }) }))
+// The stored row, contact fields included, is read with the server's client.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    rpc: async () => ({ data: [], error: null }),
+    from: (table: string) => {
+      if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
+      return { select: () => ({ eq: () => ({ single: async () => ({ data: mocks.current.value, error: null }) }) }) }
+    },
+  }),
+}))
 vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: mocks.audit,
   AUDIT_ACTIONS: { detachment: { update: 'du', status_update: 'su', bulk_status: 'bs', bulk_status_undo: 'bsu', bulk_min_years: 'bm' } },
@@ -37,7 +46,8 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (table: string) => {
       if (table === 'detachments') {
         return {
-          select: () => ({ eq: () => ({ single: async () => ({ data: mocks.current.value, error: null }) }) }),
+          // The stored row is not served here: a pre-save read on this client fails the save.
+          select: () => ({ eq: () => ({ single: async () => ({ data: null, error: { message: 'unexpected read of detachments on the login client' } }) }) }),
           // Chainable like the real builder: the write runs when it is awaited.
           update: (payload: unknown) => {
             const write = {

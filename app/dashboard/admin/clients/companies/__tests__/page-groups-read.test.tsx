@@ -9,11 +9,27 @@ const mocks = vi.hoisted(() => ({
   tables: {} as Record<string, { id: string; name?: string }[]>,
   failTable: null as string | null,
   clientGroupCalls: [] as string[],
+  noClientsSection: false,
+}))
+vi.mock('next/navigation', () => ({ redirect: (to: string) => { throw new Error(`redirect ${to}`) } }))
+
+// The company rows (with their contact details) are read with the server's client.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: vi.fn(() => ({
+    from: (table: string) => {
+      if (table !== 'clients') throw new Error(`unexpected server read of ${table}`)
+      const q: Record<string, unknown> = {}
+      q.select = () => q
+      q.order = async () => ({ data: mocks.tables.clients ?? [], error: null })
+      return q
+    },
+  })),
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({
     from: (table: string) => {
+      if (table === 'clients') throw new Error('unexpected read of clients on the login client')
       const rows = () => mocks.tables[table] ?? []
       const q: Record<string, unknown> = {}
       q.select = () => q
@@ -35,11 +51,13 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin' })) }))
 vi.mock('@/lib/admin-rbac/access', () => ({
-  getAdminAccess: vi.fn(async () => ({ isAdmin: true })), canEditSection: () => true, canViewSection: () => true,
+  getAdminAccess: vi.fn(async () => ({ isAdmin: true })), canEditSection: () => true,
+  canViewSection: (_access: unknown, section: string) => !(mocks.noClientsSection && section === 'clients'),
 }))
 vi.mock('../load-head-sas', () => ({ loadHeadSasByClient: vi.fn(async () => ({})) }))
 vi.mock('../ClientsTable', () => ({ default: () => null }))
 
+import { createAdminClient } from '@/lib/supabase/admin'
 import ClientsPage from '../page'
 import ClientsTable from '../ClientsTable'
 
@@ -60,6 +78,8 @@ beforeEach(() => {
   mocks.tables = {}
   mocks.failTable = null
   mocks.clientGroupCalls = []
+  mocks.noClientsSection = false
+  vi.mocked(createAdminClient).mockClear()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -79,5 +99,13 @@ describe('Companies page reads client groups through the paged reader', () => {
     expect(props?.groupsUnavailable).toBe(true)
     expect(props?.groups).toEqual([])
     expect(console.error).toHaveBeenCalledWith('[companies] client groups read failed', expect.anything())
+  })
+})
+
+describe('Companies page checks the Clients section itself', () => {
+  it('redirects an admin without the section and never asks the server client for a row', async () => {
+    mocks.noClientsSection = true
+    await expect(ClientsPage()).rejects.toThrow('redirect /dashboard')
+    expect(createAdminClient).not.toHaveBeenCalled()
   })
 })

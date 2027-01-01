@@ -44,6 +44,7 @@ import { collectDriftingStores, expectedShiftWindows, driftForShift } from '@/ap
 import { BulkResolveDriftBanner } from '@/app/dashboard/admin/master-lists/stores/BulkResolveDrift'
 import { reconciledLabels } from '@/app/dashboard/admin/master-lists/stores/ReconciledChip'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
+import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { loadPostStoreType } from '@/lib/mcdo-stores/post-store-type'
 import { createNudgeText } from '../new/create-nudge'
 import type { Detachment, IdofEntry } from '@/types/master-lists'
@@ -84,7 +85,7 @@ function ManhoursSkeleton() {
 }
 
 /** Is TODAY DAR-owned at this site? The rule lives only in SQL (dar_owned_dates, service-role
- *  only), so this runs on the admin client AFTER the page's requireAdmin(). A failed read
+ *  only), so this runs on the admin client AFTER the page's requireAdmin() and Clients section check. A failed read
  *  logs and answers false: a start date on or before today still reads as "in effect" (with
  *  Stop), but a just-stopped / restart state degrades to its plain reading. */
 async function readDarOwnedToday(id: string, today: string): Promise<boolean> {
@@ -108,9 +109,12 @@ export default async function EditDetachmentPage({
   searchParams?: Promise<{ period?: string; fr_year?: string; created?: string; nudge?: string }>
 }) {
   await requireAdmin()
+  await requireAdminSection('clients')
   const { id } = await params
   const sp = (await searchParams) ?? {}
   const supabase = await createClient()
+  // Site and company contact details are read by the server, after requireAdmin() and the Clients section check above.
+  const contactsDb = createAdminClient()
 
   // Active DAR coverage: revoked_at IS NULL AND covering_until >= today.
   // Filters out already-expired coverage so the UI only lists currently
@@ -154,9 +158,9 @@ export default async function EditDetachmentPage({
     { data: subRowsRaw, error: subRowsError },
     mcdoStoreTypeLoaded,
   ] = await Promise.all([
-    supabase.from('detachments').select('*').eq('id', id).single(),
+    contactsDb.from('detachments').select('*').eq('id', id).single(),
     // client_number + client_groups: the Client ID / Group chips under the title (nested embed, not a second read).
-    (supabase as any).from('clients').select('id, name, client_email_recipients, client_number, client_groups(id, name)').order('name'),
+    (contactsDb as any).from('clients').select('id, name, client_email_recipients, client_number, client_groups(id, name)').order('name'),
     supabase.from('payroll_batches').select('id, batch_number').eq('active', true).order('batch_number'),
     getPinnedDetachmentIds(),
     // DAR coverage section: primary supervisors with employee name + status,

@@ -36,6 +36,7 @@ export async function runManhourPeriodSnapshot(admin: any): Promise<PeriodSnapsh
   const [detRows, idofRows, tempIdofRows, existingRows] = await Promise.all([
     // Coarse filter (active, or closed on/after the window start); the per-bucket rule below is exact on end_date.
     fetchAllRows<{ id: string; status: string; end_date: string | null }>(() =>
+      // pii-read: open-columns — the filter is built from status, end date and other open columns
       admin.from('detachments').select('id, status, end_date').or(servedOrFilter(windowStart)),
     ),
     // Permanent-baseline IDOF rows overlapping the 8-bucket window (period-delta parity).

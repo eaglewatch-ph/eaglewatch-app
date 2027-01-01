@@ -202,6 +202,7 @@ export function isReservedSpClientName(name: string | null | undefined): boolean
 // clients.name is not unique. The store trigger (20270102100100) resolves it the same way; the two actions and the four pages share this one query.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spInspectionClient(supabase: any, name: (typeof SP_INSPECTION_CLIENT_NAMES)[number]) {
+  // pii-read: open-columns — selects id and filters by name and age only
   return supabase.from('clients').select('id').eq('name', name)
     .order('created_at', { ascending: true }).order('id', { ascending: true }).limit(1).maybeSingle()
 }

@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { requireAdmin } from '@/lib/auth'
 import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { loadDdoDashboard } from '@/lib/ddo/dashboard-data'
 import { filterDdoRows, sortDdoRows, parseEmailPauseParam, parseAutoEmailParam, type DdoDashboardFilter, type DdoStatus, type DdoDashboardRow } from '@/lib/ddo/dashboard'
@@ -28,6 +29,7 @@ const COLUMNS: CsvColumn<DdoDashboardRow>[] = [
 ]
 
 export async function GET(req: NextRequest) {
+  await requireAdmin()
   await requireAdminSection('materials')
   const supabase = await createClient()
   const sp = req.nextUrl.searchParams

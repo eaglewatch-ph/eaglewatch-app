@@ -1,7 +1,9 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin } from '@/lib/auth'
-import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
+import { canEditSection, canViewSection } from '@/lib/admin-rbac/access'
+import { requireAdminSection } from '@/lib/admin-rbac/require'
 import MasterListShell from '@/components/master-lists/MasterListShell'
 import ReadOnlyNotice from '@/components/master-lists/ReadOnlyNotice'
 import ClientsTable from './ClientsTable'
@@ -20,7 +22,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function ClientsPage() {
   await requireAdmin()
-  const access = await getAdminAccess()
+  const access = await requireAdminSection('clients')
   const canEdit = canEditSection(access, 'clients')
   // Guard tenure is HR data on a clients-gated page — same pairing the sibling
   // Total-experience panel on the detachment profile uses (PR #939). This is
@@ -28,7 +30,8 @@ export default async function ClientsPage() {
   const canSeeExperience = canViewSection(access, 'deployment') || canViewSection(access, 'human-resources')
   const supabase = await createClient()
   const [{ data }, { data: criteriaRows }, headSasByClient, { data: groupRows, error: groupsError }, detachmentRows] = await Promise.all([
-    supabase.from('clients').select('*').order('name'),
+    // Company contact details are read by the server, after requireAdmin() and the Clients section check above.
+    createAdminClient().from('clients').select('*').order('name'),
     (supabase as any)
       .from('screening_criteria')
       .select('id, client_id, detachment_id, min_age, max_age, min_height_cm, min_education, extra')

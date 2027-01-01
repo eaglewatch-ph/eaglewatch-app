@@ -4,8 +4,10 @@ import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vites
 // q=53 finds fewer sites there than on the list. The fake APPLIES the filters each loader builds (eq/in/is/not/or),
 // and projects `clients` rows to the selected columns, so a loader that forgets client_number really gets fewer rows.
 // It also honours .order(), so each loader reads its client list in its own real order (final review B1-3).
+// The sites are read with the server's client; the login's fake serves only their HEAD count and no recipient list.
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => fakeDb()) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => fakeDb('server')) }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin' })) }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: vi.fn(async () => ({})), canViewSection: vi.fn(() => true) }))
 vi.mock('@/lib/dashboard/actions/my-sites', () => ({ readPinnedDetachmentIds: vi.fn(async (): Promise<string[]> => []) }))
@@ -40,9 +42,10 @@ function orPredicate(expr: string): (r: Row) => boolean {
   })
   return (r) => parts.some((p) => p(r))
 }
-function fakeDb() {
+function fakeDb(kind: 'login' | 'server' = 'login') {
   return {
     from(table: string) {
+      if (kind === 'server' && table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
       const filters: ((r: Row) => boolean)[] = []
       let cols = '*'
       let range: [number, number] | null = null
@@ -50,7 +53,10 @@ function fakeDb() {
       let head = false
       const orderBy: [string, boolean][] = []
       const b: any = {
-        select(c: string, opts?: { count?: string; head?: boolean }) { cols = c; count = opts?.count === 'exact'; head = !!opts?.head; (selects[table] ??= []).push(c); return b },
+        select(c: string, opts?: { count?: string; head?: boolean }) {
+          if (kind === 'login' && ((table === 'detachments' && !opts?.head) || c.includes('client_email_recipients'))) throw new Error(`unexpected read of ${table} on the login client`)
+          cols = c; count = opts?.count === 'exact'; head = !!opts?.head; (selects[table] ??= []).push(c); return b
+        },
         // A dotted column ("detachment_supervisors.position") filters the EMBEDDED rows of a left-join embed, never the
         // parent rows (map-actions.ts relies on that to keep sites with no commander). Parent filters only below.
         eq(c: string, v: unknown) { if (!c.includes('.')) filters.push((r) => r[c] === v); return b },
@@ -100,7 +106,8 @@ const LOADERS: { name: string; run: (q: string) => Promise<string[]>; expected: 
     run: async (q) => {
       const db = fakeDb()
       const clientList = await loadClientListForSearch(db)
-      const rows = await loadFilteredDetachmentRows<{ id: string }>(db, parseDetachmentFilterFromParams({ q }), { clientList, pinnedIds: [], qTokens: tokenizeDetachmentSearch(q) })
+      // As DetachmentsContent does: the client list with the login's client, the rows with the server's.
+      const rows = await loadFilteredDetachmentRows<{ id: string }>(fakeDb('server'), parseDetachmentFilterFromParams({ q }), { clientList, pinnedIds: [], qTokens: tokenizeDetachmentSearch(q) })
       return rows.map((r) => r.id)
     },
     expected: ['d1', 'd2'],

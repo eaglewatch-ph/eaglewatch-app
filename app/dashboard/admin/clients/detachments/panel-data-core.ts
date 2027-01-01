@@ -12,6 +12,7 @@ import { loadMainOfficeId, loadOverdueGuardIds } from '@/lib/staffing/on-duty-lo
 import type { StaffRow } from '@/lib/staffing/on-duty'
 import { bucketsFromStatuses, contactLookupIds, panelPoolFrom, supervisorContactsFromRows, type SupervisorRow } from './panel-data-helpers'
 import type { DetachmentPanelData } from './panel-data'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function loadDetachmentPanel(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase client boundary
@@ -81,8 +82,8 @@ export async function loadDetachmentPanel(
       .eq('detachment_id', detachmentId)
       .is('voided_at', null),
 
-    // Site phone for the contacts quick view.
-    (supabase as any)
+    // Site phone for the contacts quick view, read by the server: both callers admit the admin tier with the Clients view.
+    (createAdminClient() as any)
       .from('detachments')
       .select('contact_number, ds_count, ns_count, status, start_date')
       .eq('id', detachmentId)

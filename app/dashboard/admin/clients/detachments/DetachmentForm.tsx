@@ -714,6 +714,7 @@ export default function DetachmentForm({
                 <OptionListCombobox
                   listKey="city"
                   id="detachment-city"
+                  // pii-read: open-columns — names the record an option undo restored; nothing is queried with it
                   boundRecord={dv.id ? { table: 'detachments', id: dv.id } : undefined}
                   name="city"
                   required

@@ -1,6 +1,7 @@
 import { photoHref } from '@/lib/storage/media-href'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { withSiteContacts } from '@/lib/critical-incidents/site-contacts'
 import { getAuthUser } from '@/lib/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { hasSuperAdminRole, isAdminRole, activeRolesOf } from '@/lib/roles'
@@ -50,13 +51,22 @@ export default async function SACriticalIncidentDetailPage({
   if (!isElevated && !roles.includes('sa')) redirect('/dashboard')
 
   const adminSb = createAdminClient()
-  const [{ data }, { data: notifData }, { data: liveTok }, assignableUsers, uirsBefore, showSaCoaching, nudgeStatus] = await Promise.all([
+  const [{ data, contacts }, { data: notifData }, { data: liveTok }, assignableUsers, uirsBefore, showSaCoaching, nudgeStatus] = await Promise.all([
+    // Only an admin's recipient preview needs the site and company recipient lists: the server reads them behind the role
+    // check above, and they are kept apart from the incident row that goes to the client component.
     supabase
       .from('sa_critical_incidents')
-      .select('*, detachments(name, client_id, client_email_recipients, clients(client_email_recipients)), security_assistants:employees(full_name), owner:profiles!assigned_to(full_name)')
+      .select('*, detachments(id, name, client_id), security_assistants:employees(full_name), owner:profiles!assigned_to(full_name)')
       .eq('id', id)
       .is('deleted_at', null)
-      .single(),
+      .single()
+      .then(async (res) => {
+        if (!isAdminRole(roles)) return { data: res.data, contacts: null }
+        const merged = await withSiteContacts(res)
+        // A failed contact read is an error of the page, never a preview without recipients.
+        if (!res.error && merged.error) throw new Error('Could not load the report. Try again.')
+        return { data: res.data, contacts: merged.data?.detachments ?? null }
+      }),
     // Saved recipient defaults. `notification_settings` is admin-only at the RLS
     // layer (its one policy is the `'admin' = any(profiles.roles)` check), and
     // this route also admits supervisors and SAs — so ask only when the answer
@@ -88,15 +98,15 @@ export default async function SACriticalIncidentDetailPage({
   if (!data) notFound()
 
   const incident = data as unknown as SaCriticalIncident & {
-    detachments: {
-      name: string
-      client_id: string | null
-      client_email_recipients: string[] | null
-      clients: { client_email_recipients: string[] | null } | null
-    } | null
+    detachments: { name: string; client_id: string | null } | null
     security_assistants: { full_name: string } | null
     owner: { full_name: string | null } | null
   }
+  // Admins only, and never part of the `incident` prop.
+  const siteContacts = contacts as unknown as {
+    client_email_recipients: string[] | null
+    clients: { client_email_recipients: string[] | null } | null
+  } | null
 
   const isAdmin = isAdminRole(activeRolesOf(profileData))
   // Auto-added To recipients (SA + ops mailbox), resolved server-side so the
@@ -108,8 +118,8 @@ export default async function SACriticalIncidentDetailPage({
   // Client-level CI email recipients for this site (site override → client fallback).
   // Read-only preview so a reviewer can see who will be added before a (re)send.
   const clientRecipients = isAdmin ? resolveCiRecipients({
-    site: incident.detachments?.client_email_recipients,
-    client: incident.detachments?.clients?.client_email_recipients,
+    site: siteContacts?.client_email_recipients,
+    client: siteContacts?.clients?.client_email_recipients,
   }) : []
 
   // Remembered recipient group preferences (which auto-groups are on/off, To vs CC).

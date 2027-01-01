@@ -7,6 +7,7 @@ import { applyDetachmentFilters, resolveAndApplyPreset, readRowsOrThrow, type Fi
 import { loadDetachmentDrift, driftingIdSet, type DriftInput } from '@/lib/detachments/drift'
 import { todayPHT } from '@/lib/datetime/pht'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 /**
  * Re-resolve a detachment filter to its matching rows, server-side, through the SAME shared helpers the list
@@ -15,6 +16,8 @@ import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
  * every preset (dar_off, no_supervisor, no_commander, understaffed, critically_short, no_client_emails, no_phone, drifting).
  * data_gap is a map-only lens: the list page does not filter on it, so neither does bulk.
  * Returns id+status so callers can build the before-map. No id-array filter beyond the small my_sites pin set.
+ * Every caller has already run requireAdmin() and the Clients edit gate: the contact presets filter on columns that
+ * only the server reads.
  */
 export async function resolveDetachmentRows(
   supabase: any, // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -42,9 +45,10 @@ export async function resolveDetachmentRows(
   // A FRESH query per page (builders are single-use). PostgREST caps every response at 1,000 rows, so a filter
   // matching more than that (BULK_CAP allows 2,000) is paged with fetchAllRows (unique id tiebreak) — a single
   // read would silently truncate the selection.
+  const contactsDb = createAdminClient()
   const buildQuery = () =>
     applyDetachmentFilters(
-      supabase.from('detachments').select('id, status, end_date, name, client_id, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end, shift_cutoff_time'),
+      contactsDb.from('detachments').select('id, status, end_date, name, client_id, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end, shift_cutoff_time'),
       f,
       { clientList, pinnedIds, qTokens },
     )
@@ -54,7 +58,7 @@ export async function resolveDetachmentRows(
 
   // JS anti-join / snapshot presets (no_supervisor, no_commander, understaffed, critically_short, no_client_emails 2nd pass) —
   // the page's own helper, so the two can't drift.
-  rows = await resolveAndApplyPreset(supabase, rows, f, clientList)
+  rows = await resolveAndApplyPreset(supabase, rows, f, clientList, contactsDb)
 
   if (f.preset === 'drifting') {
     const inputs: DriftInput[] = rows.map((r) => ({

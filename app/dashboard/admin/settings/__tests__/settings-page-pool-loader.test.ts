@@ -16,7 +16,11 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined, getAuthUser: async () => ({ id: 'u1' }) }))
-vi.mock('@/lib/supabase/admin', () => ({ hasAdminClient: () => false }))
+// The count of sites without CI recipients filters on a contact column and is made with the server's client.
+vi.mock('@/lib/supabase/admin', () => ({
+  hasAdminClient: () => false,
+  createAdminClient: () => ({ from: () => chain({ data: [], count: 0, error: null }) }),
+}))
 vi.mock('../impersonation-actions', () => ({ loadImpersonatableUsers: async () => [] }))
 vi.mock('@/lib/employee-search', () => ({ getEmployeeById: async () => null }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => null, canEditSettings: () => true }))

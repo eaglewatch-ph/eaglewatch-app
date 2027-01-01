@@ -1,6 +1,8 @@
 import 'server-only'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { requireAdmin } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { resolveScreeningCriteria } from '@/lib/screening/resolve'
 import type { RawScreeningCriteria } from '@/lib/screening/types'
@@ -36,10 +38,12 @@ function composeAddress(r: { address_1: string | null; address_2: string | null;
 }
 
 export async function loadPlacementSites(): Promise<PlacementSite[]> {
+  await requireAdmin()
   const supabase = await createClient()
 
   // 1) Candidate detachments: active + geocoded. One query; client name embedded.
-  const { data: dets, error: detsError } = await (supabase as any)
+  // The site contact is read by the server, after requireAdmin() above; the callers gate the HR section (see below).
+  const { data: dets, error: detsError } = await (createAdminClient() as any)
     .from('detachments')
     .select('id, name, client_id, city, area, address_1, address_2, latitude, longitude, reliever_ratio, md_bdo_pattern, contact_name, contact_number, min_years_experience, clients!client_id(name)')
     .in('status', DETACHMENT_ACTIVE_STATUSES)

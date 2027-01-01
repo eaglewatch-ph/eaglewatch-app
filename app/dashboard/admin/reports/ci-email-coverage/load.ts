@@ -2,6 +2,8 @@
 // clients / ~308 active sites / <100 incidents) — three parallel reads, then
 // the pure model does the thinking. Shared by page.tsx and export/route.ts.
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { requireAdmin } from '@/lib/auth'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import {
@@ -16,6 +18,9 @@ export const COVERAGE_PATH = '/dashboard/admin/reports/ci-email-coverage'
 
 export async function loadCoverage() {
   const supabase = await createClient()
+  // The recipient lists and site addresses are read by the server, for the admin tier only (page and CSV route).
+  await requireAdmin()
+  const contactsDb = createAdminClient()
   // All three reads go through fetchAllRows, not a plain .select(), even
   // though today's totals (~91 clients / ~308 active sites / <100 incidents)
   // sit well under PostgREST's 1000-row page cap. The cap is silent — the
@@ -29,13 +34,13 @@ export async function loadCoverage() {
   // on a DB error itself, so no separate {error} check is needed below.
   const [clients, sites, incidents] = await Promise.all([
     fetchAllRows<CoverageClientInput>(() =>
-      supabase
+      contactsDb
         .from('clients')
         .select('id, name, client_email_recipients, client_email_cc, client_email_bcc')
         .order('name'),
     ),
     fetchAllRows<CoverageSiteInput>(() =>
-      supabase
+      contactsDb
         .from('detachments')
         .select('id, name, status, client_id, email, client_email_recipients')
         .in('status', DETACHMENT_ACTIVE_STATUSES)

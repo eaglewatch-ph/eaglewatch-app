@@ -257,6 +257,7 @@ export async function loadDmcScope(
   const [detachmentsRaw, groupSnapshot] = await Promise.all([
     !clientId ? Promise.resolve({ data: [] as DmcDetachment[] }) : (() => {
       const q = supabase
+        // pii-read: open-columns — the filter is built from status, end date and other open columns
         .from('detachments')
         .select('id, name, store_group, batch_id, duty_ds_start, duty_ds_end, duty_ns_end, duty_ns_start, shift_cutoff_time, ds_count, ns_count, start_date, status, end_date')
         .eq('client_id', clientId)

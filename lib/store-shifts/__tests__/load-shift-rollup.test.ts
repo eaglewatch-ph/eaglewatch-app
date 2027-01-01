@@ -5,6 +5,28 @@ import { loadShiftRollup } from '../load-shift-rollup'
 import { MCDO_CONFIG } from '../clients'
 import type { AuthAsOfView } from '../auth-view'
 
+// The rollup reads `detachments` with the server's client: each fake below answers the table there, and the client it
+// hands to the loader throws on it.
+const server = vi.hoisted(() => ({ from: null as null | ((table: string) => unknown) }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
+      return server.from!(table)
+    },
+  }),
+}))
+function splitClients<T extends { from: (table: string) => unknown }>(db: T): T {
+  server.from = db.from
+  return {
+    ...db,
+    from: (table: string) => {
+      if (table === 'detachments') throw new Error('unexpected read of detachments on the login client')
+      return db.from(table)
+    },
+  }
+}
+
 /** A permanent day-shift IDOF row with a flat count on every weekday. */
 function idof(count: number, start: string, detachmentId = 'd1'): IdofEntry & { detachment_id: string } {
   const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
@@ -29,7 +51,7 @@ const DET = {
  * table resolve `{ data: null, error }` like supabase-js does.
  */
 function fakeSupabase(tables: Record<string, unknown[]>, errors: Record<string, string> = {}, onFrom?: (table: string, calls: [string, unknown[]][]) => void, rpcs: Record<string, unknown[] | { error: string }> = {}) {
-  return {
+  return splitClients({
     // The gated guard-phone RPCs (migration F2); an unlisted RPC answers no rows, `{ error }` makes it fail.
     rpc: (fn: string) => {
       const b: Record<string, unknown> = {}
@@ -52,7 +74,7 @@ function fakeSupabase(tables: Record<string, unknown[]>, errors: Record<string, 
           : { data: tables[table] ?? [], error: null })
       return b
     },
-  }
+  })
 }
 
 // ledger: 1 guard since 2020, +2 more from 2026-10-01 (after the as-of date below)
@@ -253,7 +275,7 @@ describe('loadShiftRollup — as-of store cohort', () => {
         return b
       },
     }
-    const roll = await loadShiftRollup(client, MCDO_CONFIG)
+    const roll = await loadShiftRollup(splitClients(client), MCDO_CONFIG)
     expect(roll.perStore).toHaveLength(1200)
     expect(new Set(roll.perStore.map((p) => p.id)).size).toBe(1200)
     expect(orders.slice(0, 3)).toEqual(['area', 'name', 'id']) // the caller's order first, the unique key last

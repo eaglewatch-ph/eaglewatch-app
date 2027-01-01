@@ -129,8 +129,10 @@ export function readRowsOrThrow<T>(what: string, build: () => any, tiebreak = 'i
 // their error state, and the bulk resolver maps it to "Could not read the selection".
 // Also applies the Client Group filter, which needs `clientList` (carrying client_group_id): a caller that sets
 // filter.clientGroup but passes no list THROWS rather than returning the unfiltered set.
+// `contactsDb` reads the companies' recipient lists, which only the server reads: every caller passes the service-role
+// client, built after its own gate.
 export async function resolveAndApplyPreset<T extends { id: string; client_id?: string | null }>(
-  supabase: any, rows: T[], filter: DetachmentFilter, clientList?: FilterClient[],
+  supabase: any, rows: T[], filter: DetachmentFilter, clientList?: FilterClient[], contactsDb: any = supabase,
 ): Promise<T[]> {
   if (filter.clientGroup) {
     if (!clientList) throw new Error('Could not read the client list: it was not loaded for the Client Group filter')
@@ -153,7 +155,8 @@ export async function resolveAndApplyPreset<T extends { id: string; client_id?: 
   if (filter.preset === 'no_client_emails') {
     const clients = await readRowsOrThrow<{ id: string; client_email_recipients: string[] | null }>(
       'the client email recipients',
-      () => supabase.from('clients').select('id, client_email_recipients'),
+      // pii-read: service-role — every caller passes the admin client after requireAdmin() on the Clients screens
+      () => contactsDb.from('clients').select('id, client_email_recipients'),
       'id',
     )
     const clientsWithRecipients = new Set<string>(

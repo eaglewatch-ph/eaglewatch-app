@@ -1,10 +1,10 @@
 // app/(showcase)/dashboard/admin/showcase/load.ts
 //
 // Server-side data assembly for the showcase. NOT 'use server' — a plain
-// server module called from the page (server component). RBAC: the pin loader
-// gates itself (requireAdmin + canViewSection 'clients' → empty result when
-// denied) and the route-group layout gates the page; this module adds nothing
-// user-controllable.
+// server module called from the page (server component). RBAC: this loader
+// demands the admin role and the Clients section itself (a layout gate is not run
+// again on a partial navigation); the pin loader gates itself too. It adds
+// nothing user-controllable.
 //
 // Stat definitions (spec fold #5 — MUST match the admin dashboard):
 // • guardsOnDuty — live form of the `idof_deployed_total` KPI
@@ -15,6 +15,9 @@
 // • clients — distinct client_id across those active detachments.
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { requireAdmin } from '@/lib/auth'
+import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { EMPLOYEE_ON_DUTY_COUNTED_STATUSES } from '@/lib/employee-statuses'
 import { getDetachmentMapPins } from '@/app/dashboard/admin/clients/detachments/map/map-actions'
@@ -83,6 +86,8 @@ export type ShowcaseData = {
 }
 
 export async function loadShowcaseData(): Promise<ShowcaseData> {
+  await requireAdmin()
+  await requireAdminSection('clients')
   const supabase = await createClient()
 
   const [pinResult, clientsRes, guardsRes, terminatedRes, tickerRes, timelineRes, idofRes, pagasaStatus] = await Promise.all([
@@ -100,7 +105,8 @@ export async function loadShowcaseData(): Promise<ShowcaseData> {
     // Terminated toggle. No coverage-health/commander embeds (terminated sites
     // have none → health defaults to grey); .not(...is null) keeps unmapped
     // terminated rows out (they can't plot anyway).
-    (supabase as any)
+    // The site phone is read by the server, after the two gates at the top of this loader.
+    (createAdminClient() as any)
       .from('detachments')
       .select(
         'id, name, status, detachment_id, client_id, clients(name), city, area, contact_number, latitude, longitude, geocode_precision, geocode_source',

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // "Select all N matching" must resolve the SAME set the list page shows: status, presets and the
 // no_client_emails second pass all go through the page's shared helpers (apply-filters.ts).
 
-const mocks = vi.hoisted(() => ({ from: vi.fn(), gate: vi.fn(), pins: vi.fn() }))
+const mocks = vi.hoisted(() => ({ from: vi.fn(), serverFrom: vi.fn(), gate: vi.fn(), pins: vi.fn() }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin' })) }))
@@ -11,6 +11,7 @@ vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: mocks.gate }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(), AUDIT_ACTIONS: { detachment: {} } }))
 vi.mock('@/lib/dashboard/actions/my-sites', () => ({ readPinnedDetachmentIds: mocks.pins }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ rpc: vi.fn(), from: mocks.from })) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ from: mocks.serverFrom })) }))
 
 import { recountDetachmentFilter, recountDetachmentSelection, countDatedTerminated, bulkSetDetachmentMinYears } from '../bulk-actions'
 
@@ -37,9 +38,20 @@ function pagedTable(rows: unknown[], error?: { message: string }) {
   return q
 }
 
+/** `clients` on the login's client fake: no recipient list in its rows, and a select naming it throws. */
+function loginClientsTable(rows: ClientRow[], error?: { message: string }) {
+  const q = pagedTable(rows.map((r) => ({ id: r.id, name: r.name, client_group_id: r.client_group_id })), error)
+  q.select = (cols: string) => {
+    if (cols.includes('client_email_recipients')) throw new Error('unexpected read of client_email_recipients on the login client')
+    return q
+  }
+  return q
+}
+
 /**
  * A fake database: `detachments` applies .eq() and the no_client_emails .or() for real (so the QUERY narrows the
- * rows, not just a recorded call); `detachment_coverage_health` and `clients` return fixed rows.
+ * rows, not just a recorded call); `detachment_coverage_health` and `clients` return fixed rows. The sites and the
+ * companies' recipient lists are served by the server's client fake; the login's `detachments` only takes the write.
  */
 function fakeDb(opts: {
   health?: HealthRow[]; clients?: ClientRow[]; sites?: Site[]; supervised?: string[]
@@ -48,8 +60,14 @@ function fakeDb(opts: {
   const calls = { eq: [] as [string, unknown][], order: [] as unknown[][], ranges: [] as [number, number][], update: vi.fn() }
   mocks.from.mockImplementation((table: string) => {
     if (table === 'detachment_coverage_health') return pagedTable(opts.health ?? [], opts.healthError)
-    if (table === 'clients') return pagedTable(opts.clients ?? [], opts.clientsError)
+    if (table === 'clients') return loginClientsTable(opts.clients ?? [], opts.clientsError)
     if (table === 'detachment_supervisors') return pagedTable((opts.supervised ?? []).map((id) => ({ detachment_id: id })), opts.supervisedError)
+    if (table === 'detachments') return { update: calls.update }
+    throw new Error(`unexpected table ${table}`)
+  })
+  mocks.serverFrom.mockImplementation((table: string) => {
+    if (table === 'clients') return pagedTable(opts.clients ?? [], opts.clientsError)
+    if (table !== 'detachments') throw new Error(`unexpected server read of ${table}`)
     let rows = [...(opts.sites ?? SITES)]
     const b: Record<string, unknown> = {}
     b.select = vi.fn(() => b)
@@ -71,7 +89,6 @@ function fakeDb(opts: {
         || (!!r.client_id && clientIds.includes(r.client_id)))
       return b
     })
-    b.update = calls.update
     b.in = vi.fn(() => b)
     b.order = vi.fn((...a: unknown[]) => { calls.order.push(a); return b })
     b.range = vi.fn(async (from: number, to: number) => {
@@ -129,6 +146,7 @@ describe('resolveDetachmentRows (via recountDetachmentFilter) mirrors the page f
     fakeDb()
     expect(await recountDetachmentFilter({ mySites: true })).toBe(0)
     expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.serverFrom).not.toHaveBeenCalled()
   })
 
   it('still pages past 1,000 rows with a fresh builder and the unique id tiebreak', async () => {
@@ -156,6 +174,7 @@ describe('recountDetachmentSelection counts the REAL selection (same resolver as
     fakeDb()
     expect(await recountDetachmentSelection({ mode: 'ids', ids: ['x', 'y', 'z'] })).toBe(3)
     expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.serverFrom).not.toHaveBeenCalled()
   })
 
   it('is gated like its sibling: a denied section edit throws before any read', async () => {
@@ -163,6 +182,7 @@ describe('recountDetachmentSelection counts the REAL selection (same resolver as
     mocks.gate.mockResolvedValue({ ok: false, error: 'Not allowed' })
     await expect(recountDetachmentSelection({ mode: 'filter', filter: {}, excludedIds: [] })).rejects.toThrow('Not allowed')
     expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.serverFrom).not.toHaveBeenCalled()
   })
 })
 

@@ -8,6 +8,7 @@
 // DDO…) and calling it with a partial FormData would wipe those fields.
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin } from '@/lib/auth'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
@@ -55,8 +56,9 @@ export async function updateClientCiEmails(
 
   // Pre-update snapshot for the per-field audit diff (field NAMES only are
   // ever logged — no-PII rule in lib/audit-log.ts).
+  // The stored recipient lists are read by the server, after requireAdmin() above.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: before } = await (supabase as any)
+  const { data: before } = await (createAdminClient() as any)
     .from('clients').select(EMAIL_KEYS.join(', ')).eq('id', id).single()
 
   const payload = {

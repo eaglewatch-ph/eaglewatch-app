@@ -101,11 +101,14 @@ async function applyDetachmentPatch(
   // geoExtraCols are needed for locationFieldsChanged even when not being patched.
   const geoExtraCols = ['name', 'address_2', 'city', 'area', 'geocode_source']
   const selectCols = [...new Set([...diffKeys, ...geoExtraCols])].join(', ')
-  const { data: cur } = await (supabase as any)
+  // The patched fields can be contact fields, which the server reads: every caller has passed the Clients edit gate.
+  const { data: cur, error: curError } = await (createAdminClient() as any)
     .from('detachments')
     .select(selectCols)
     .eq('id', id)
     .single()
+
+  if (curError) return { error: dbErrorText(curError) }
 
   // If the street address changed and the row isn't manually pinned, mark it stale
   // so the batch geocoder re-resolves it (mirrors updateDetachment's behaviour).
@@ -284,7 +287,7 @@ export async function bulkPatchDetachmentFields(
   // after the update. Chunked ≤50 to avoid URL-length limits.
   const beforeRows = await selectInChunks(
     uniqueIds,
-    (chunk) => (supabase as any)
+    (chunk) => (createAdminClient() as any)
       .from('detachments')
       .select(['id', ...diffKeys].join(', '))
       .in('id', chunk),

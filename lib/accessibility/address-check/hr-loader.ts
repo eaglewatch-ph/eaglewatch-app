@@ -107,6 +107,7 @@ export async function loadAddressCheckHistory(
   const names = new Map<string, string>()
   if (actorIds.length > 0) {
     // at most HISTORY_LIMIT distinct ids: under the 100-id rule
+    // pii-read: service-role — callers pass createAdminClient() behind their admin gate
     const { data: profs, error: pErr } = await admin.from('profiles').select('id, full_name, email').in('id', actorIds)
     if (pErr) {
       console.error('[accessibility/address-check] history names read failed', { code: pErr.code })

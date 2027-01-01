@@ -10,7 +10,7 @@ const STEPS = {
   idof_line: { tab: 'manhours', text: 'the authorized manhours line (Authorized Manhours tab; add it if it is missing).' },
   supervisors: { tab: 'supervisors', text: 'the supervisors (Supervisors tab; add them if they are missing).' },
   start_dates: { tab: 'supervisors', text: "the supervisors' Start Dates (Supervisors tab; correct them and save)." },
-  screening: { tab: 'requirements', text: 'the screening requirements (Requirements tab; fill them in and save).' },
+  screening: { tab: 'requirements', text: 'the screening requirements (Client requirements tab; fill them in and save).' },
 } as const
 
 export type CreateStep = keyof typeof STEPS

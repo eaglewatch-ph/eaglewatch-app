@@ -207,10 +207,10 @@ async function findEmployeeByGuardCode(
 // step's snapshot use what the permission gate read. A failed read must abort:
 // the database step would otherwise move the login but leave its address behind.
 async function readLinkTargetProfile(
-  supabase: Awaited<ReturnType<typeof createClient>>,
   userId: string,
 ): Promise<{ prof: LinkProfileRow } | { error: string }> {
-  const { data, error } = await supabase
+  // Read by the server: authorizeUserEdit(userId) in readLinkDecision has passed.
+  const { data, error } = await createAdminClient()
     .from('profiles')
     .select('first_name, middle_name, last_name, suffix, contact_number, email, full_name, profile_form_submitted_at, guard_code_input')
     .eq('id', userId)
@@ -270,7 +270,7 @@ async function readLinkDecision(
   const supabase = await createClient()
   const found = await findEmployeeByGuardCode(supabase, code, expectedEmployeeId)
   if ('error' in found) return found
-  const profRead = await readLinkTargetProfile(supabase, userId)
+  const profRead = await readLinkTargetProfile(userId)
   if ('error' in profRead) return profRead
   const { emp } = found
 
@@ -648,8 +648,8 @@ export type LinkDetails = {
 async function readExistingLogins(emp: LinkEmployeeRow, userId: string): Promise<LinkDetails['logins']> {
   const ids = [...new Set([emp.user_id, ...(emp.linked_user_ids ?? [])])].filter((id): id is string => !!id && id !== userId)
   if (ids.length === 0) return { rows: [], missing: 0 }
-  const supabase = await createClient()
-  const { data, error } = await supabase.from('profiles').select('id, email, status, last_seen_at').in('id', ids)
+  // Read by the server: only the preview calls this, after authorizeUserEdit(userId) in readLinkDecision.
+  const { data, error } = await createAdminClient().from('profiles').select('id, email, status, last_seen_at').in('id', ids)
   if (error || !data) return null
   const rows = (data as Array<{ id: string; email: string | null; status: string | null; last_seen_at: string | null }>)
     .map((p) => ({ id: p.id, email: p.email, accountStatus: p.status, lastSeenAt: p.last_seen_at }))

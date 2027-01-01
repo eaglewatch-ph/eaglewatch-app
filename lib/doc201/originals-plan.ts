@@ -72,6 +72,8 @@ export type OriginalsAlready = Pick<OriginalsToMark, 'employeeId' | 'docKey' | '
   sheetExpiry: string
   passed: string
   appExpiry: string | null
+  /** Another sheet row of this paper lists a different expiry than the one kept here. */
+  otherSheetExpiry?: string
 }
 
 /** A guard the sheet lists under their own name, with or without papers: what it does not say about them is settled too (#596). */
@@ -215,6 +217,8 @@ export function planOriginals(input: {
       const held = already.get(key)
       if (!held || (held.sheetExpiry !== held.appExpiry && expiry === record.expiryDate)) {
         already.set(key, { ...who, sheetExpiry: expiry, passed, appExpiry: record.expiryDate })
+      } else if (held.sheetExpiry !== expiry) {
+        held.otherSheetExpiry = expiry
       }
       return
     }

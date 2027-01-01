@@ -831,6 +831,18 @@
     },
     {
       "schema": "public",
+      "table": "client_requirements",
+      "name": "client_requirements_select_admin",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "( SELECT is_admin_tier() AS is_admin_tier)",
+      "check": null
+    },
+    {
+      "schema": "public",
       "table": "clients",
       "name": "clients: admin_delete",
       "cmd": "DELETE",
@@ -1636,18 +1648,6 @@
     {
       "schema": "public",
       "table": "detachment_supervisor_allowance",
-      "name": "dsa: admin write",
-      "cmd": "ALL",
-      "permissive": "PERMISSIVE",
-      "roles": [
-        "authenticated"
-      ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))",
-      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))"
-    },
-    {
-      "schema": "public",
-      "table": "detachment_supervisor_allowance",
       "name": "dsa: authenticated read",
       "cmd": "SELECT",
       "permissive": "PERMISSIVE",
@@ -1656,42 +1656,6 @@
       ],
       "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT is_admin_tier() AS is_admin_tier) OR is_my_employee(employee_id)))",
       "check": null
-    },
-    {
-      "schema": "public",
-      "table": "detachment_supervisors",
-      "name": "detachment_supervisors: admin_delete",
-      "cmd": "DELETE",
-      "permissive": "PERMISSIVE",
-      "roles": [
-        "authenticated"
-      ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))",
-      "check": null
-    },
-    {
-      "schema": "public",
-      "table": "detachment_supervisors",
-      "name": "detachment_supervisors: admin_insert",
-      "cmd": "INSERT",
-      "permissive": "PERMISSIVE",
-      "roles": [
-        "authenticated"
-      ],
-      "using": null,
-      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))"
-    },
-    {
-      "schema": "public",
-      "table": "detachment_supervisors",
-      "name": "detachment_supervisors: admin_update",
-      "cmd": "UPDATE",
-      "permissive": "PERMISSIVE",
-      "roles": [
-        "authenticated"
-      ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))",
-      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))"
     },
     {
       "schema": "public",
@@ -4294,7 +4258,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "true",
+      "using": "( SELECT is_active_user() AS is_active_user)",
       "check": null
     },
     {

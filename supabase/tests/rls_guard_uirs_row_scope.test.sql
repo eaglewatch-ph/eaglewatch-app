@@ -8,7 +8,7 @@
 --   707 host detachment B with HOME store S (SA2 must NOT see it) · 708 B 11-11 filed by the guard user (own row)
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(63);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -262,6 +262,37 @@ select is(pg_temp.ref(5), 'UIR-20261220-0700', 'a service_role insert keeps the 
 update public.guard_uirs set uir_ref = 'UIR-20261220-0701' where id = '26200002-0000-4000-8000-000000000005';
 select is(pg_temp.ref(5), 'UIR-20261220-0701', 'a service_role update can change uir_ref');
 reset role;
+
+-- ---- uir_ref past 9999 (#762, migration 20270412110000) ------------------------------------------------------------------------------------------
+-- Failure caught: the 4-character padding cutting a longer number. Past 9999 the numbers come out cut, and the loop's 100 tries reach only a
+-- few cut ones (after 99999: 1000 and 1001), so the THIRD filing of the 99999 day is refused (23505 guard_uirs_uir_ref_key).
+insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text, uir_ref) values
+  ('26200002-0000-4000-8000-000000000006', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-21 08:00+08', 'ref at 9999', 'UIR-20261221-9999'),
+  ('26200002-0000-4000-8000-000000000009', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-22 08:00+08', 'ref at 99999', 'UIR-20261222-99999'),
+  ('26200002-0000-4000-8000-000000000013', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-23 08:00+08', 'ref at 9999 again', 'UIR-20261223-9999'),
+  -- A report of ANOTHER day that holds the next number of the 23rd: the filing below finds it taken and has to try again.
+  ('26200002-0000-4000-8000-000000000014', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-24 08:00+08', 'ref of the 23rd', 'UIR-20261223-10000');
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0007","role":"authenticated"}', true);
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000007', pg_temp.e(30), pg_temp.u(7), pg_temp.d(1), '2026-12-21 09:00+08', 'ref after 9999') $$), 'ok', 'a guard files on a day that holds number 9999');
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000010', pg_temp.e(30), pg_temp.u(7), pg_temp.d(1), '2026-12-22 09:00+08', 'ref after 99999') $$), 'ok', 'a guard files on a day that holds number 99999');
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0016","role":"authenticated"}', true);
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000008', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-21 10:00+08', 'ref after 10000') $$), 'ok', 'the next filing of that day lands too');
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000011', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-22 10:00+08', 'ref after 100000') $$), 'ok', 'the next filing of the 99999 day lands too');
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000012', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-22 11:00+08', 'ref after 100001') $$), 'ok', 'the third filing of the 99999 day is not refused');
+insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000015', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-23 09:00+08', 'ref after a taken 10000');
+reset role;
+select is(array[pg_temp.ref(7), pg_temp.ref(8)], array['UIR-20261221-10000', 'UIR-20261221-10001'], 'after 9999 the numbers are 10000 and 10001, not cut to 4 digits');
+select is(array[pg_temp.ref(10), pg_temp.ref(11)], array['UIR-20261222-100000', 'UIR-20261222-100001'], 'after 99999 the numbers are 100000 and 100001, not cut to 4 digits');
+-- Failure caught: only the retry's padding still cutting, which no filing above reaches (10001 would be stored as 1000).
+select is(pg_temp.ref(15), 'UIR-20261223-10001', 'when 10000 is already taken the next try is 10001, not cut to 4 digits');
 
 select * from finish();
 rollback;

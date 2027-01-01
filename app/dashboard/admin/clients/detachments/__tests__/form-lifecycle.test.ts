@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   geocode: vi.fn(),
   screening: vi.fn(),
   current: { value: null as Record<string, unknown> | null },
+  updateFilters: vi.fn(),
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -36,7 +37,15 @@ vi.mock('@/lib/supabase/server', () => ({
       if (table === 'detachments') {
         return {
           select: () => ({ eq: () => ({ single: async () => ({ data: mocks.current.value, error: null }) }) }),
-          update: (payload: unknown) => ({ eq: async () => mocks.update(payload) }),
+          // Chainable like the real builder: the write runs when it is awaited.
+          update: (payload: unknown) => {
+            const write = {
+              eq: (column: string, value: unknown) => { mocks.updateFilters(column, value); return write },
+              select: () => write,
+              then: (done: (r: unknown) => unknown, failed: (e: unknown) => unknown) => Promise.resolve(mocks.update(payload)).then(done, failed),
+            }
+            return write
+          },
           insert: (payload: unknown) => ({ select: () => ({ single: async () => mocks.insert(payload) }) }),
         }
       }
@@ -50,11 +59,16 @@ vi.mock('@/lib/supabase/server', () => ({
 import { createDetachment, updateDetachment } from '../actions'
 import { TERMINATION_COPY as C } from '@/lib/detachments/termination'
 import { POOL_COPY } from '@/lib/detachments/pool-copy'
+import type { RequirementValues } from '@/lib/client-requirements/fields'
+import { readRequirementValues } from '@/lib/client-requirements/parse'
 
 const ID = 'det-1'
+// The requirement values an edit form opened with, and the all-blank answer a save returns for a row that stores none.
+const openedWith = (over: Partial<RequirementValues> = {}) => JSON.stringify({ ...NONE_STORED, ...over })
+const NONE_STORED: RequirementValues = readRequirementValues(() => null)
 const fdOf = (o: Record<string, string>) => {
   const f = new FormData()
-  const base: Record<string, string> = { name: 'Alpha', area: 'NCR', city: 'Manila', batch_id: 'batch-1', status: 'operational', start_date: '', end_date: '', ...o }
+  const base: Record<string, string> = { name: 'Alpha', area: 'NCR', city: 'Manila', batch_id: 'batch-1', status: 'operational', start_date: '', end_date: '', requirements_opened: openedWith(), ...o }
   for (const [k, v] of Object.entries(base)) f.set(k, v)
   return f
 }
@@ -69,8 +83,6 @@ const newFd = (o: Record<string, string>) => {
   for (const [k, v] of Object.entries(SETUP)) f.set(k, v)
   return f
 }
-// The supervisor path only runs when the Supervisors tab posted its roster marker (#3487).
-const withRoster = (f: FormData) => { f.set('supervisors_loaded', '1'); return f }
 const row = (over: Record<string, unknown> = {}) => ({
   name: 'Alpha', client_id: null, status: 'operational', start_date: null, end_date: null,
   contact_number: null, dmc_signatory_phone: null, geocode_source: 'manual', ...over,
@@ -81,7 +93,7 @@ const lifecycleCall = () => mocks.rpc.mock.calls.filter((c) => c[0] === 'save_de
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.gate.mockResolvedValue({ ok: true })
-  mocks.update.mockResolvedValue({ error: null })
+  mocks.update.mockResolvedValue({ data: [{ id: ID }], error: null })
   mocks.insert.mockResolvedValue({ data: { id: 'new-1' }, error: null })
   mocks.supRows.mockResolvedValue({ data: [], error: null })
   mocks.screening.mockResolvedValue(undefined)
@@ -96,7 +108,7 @@ describe('updateDetachment lifecycle (P5)', () => {
     mocks.current.value = row({ status: 'terminated' })
     const r = await updateDetachment(ID, {}, fdOf({ name: 'Alpha 2', status: 'terminated',
       initial_status: 'terminated', initial_start_date: '', initial_end_date: '' }))
-    expect(r).toEqual({ ok: true })
+    expect(r).toEqual({ ok: true, requirements: NONE_STORED })
     expect(lifecycleCall()).toHaveLength(0)
     expect(mocks.update).toHaveBeenCalledTimes(1)
     const payload = mocks.update.mock.calls[0][0] as Record<string, unknown>
@@ -113,7 +125,7 @@ describe('updateDetachment lifecycle (P5)', () => {
       p_id: ID, p_status: 'terminated', p_end_date: '2026-10-01', p_reopen: null,
       p_expected_status: 'terminated', p_expected_start_date: null, p_expected_end_date: null,
     }))
-    expect(r).toEqual({ ok: true, lifecycle: { status: 'terminated', startDate: null, endDate: '2026-10-01' } })
+    expect(r).toEqual({ ok: true, lifecycle: { status: 'terminated', startDate: null, endDate: '2026-10-01' }, requirements: NONE_STORED })
   })
 
   it('a start-date-only edit calls the RPC with the new start and the status/end it already had', async () => {
@@ -174,6 +186,15 @@ describe('updateDetachment lifecycle (P5)', () => {
     })
   })
 
+  // Failure caught: a save whose pre-update read failed writing and saying it saved without knowing what was stored.
+  it('a detachment that cannot be read before the save writes nothing and says so', async () => {
+    mocks.current.value = null
+    const r = await updateDetachment(ID, {}, fdOf({ name: 'Alpha 2', initial_status: 'operational' }))
+    expect(r).toEqual({ error: 'Could not read this detachment, so nothing was saved. Reload and try again.' })
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
   it('terminating without a date asks for one and writes nothing', async () => {
     const r = await updateDetachment(ID, {}, fdOf({ status: 'terminated', initial_status: 'operational' }))
     expect(r).toEqual({ error: C.needDate })
@@ -188,7 +209,7 @@ describe('updateDetachment lifecycle (P5)', () => {
       p_expected_status: 'operational', p_expected_start_date: null, p_expected_end_date: null,
     }))
     expect(mocks.update).toHaveBeenCalledTimes(1)
-    expect(r).toEqual({ ok: true, lifecycle: { status: 'terminated', startDate: null, endDate: '2026-10-01' } })
+    expect(r).toEqual({ ok: true, lifecycle: { status: 'terminated', startDate: null, endDate: '2026-10-01' }, requirements: NONE_STORED })
   })
 
   it('stale: refuses with the changed-since copy and does not run the field update', async () => {
@@ -243,7 +264,7 @@ describe('updateDetachment lifecycle (P5)', () => {
       mocks.rpc.mockClear()
       const r2 = await updateDetachment(ID, {}, retry({ name: 'Alpha fixed' }))
       expect(lifecycleCall()).toHaveLength(0)
-      expect(r2).toEqual({ ok: true })
+      expect(r2).toEqual({ ok: true, requirements: NONE_STORED })
     })
 
     it('a second failure still carries the committed triple, and the third call with that baseline succeeds', async () => {
@@ -254,7 +275,7 @@ describe('updateDetachment lifecycle (P5)', () => {
       // unchanged vs the baseline: the lifecycle was not re-saved, so a plain error here is a plain field-update failure
       expect(r2.error).toBe('boom again')
       const r3 = await updateDetachment(ID, {}, retry())
-      expect(r3).toEqual({ ok: true })
+      expect(r3).toEqual({ ok: true, requirements: NONE_STORED })
       expect(lifecycleCall()).toHaveLength(1)
     })
 
@@ -267,21 +288,6 @@ describe('updateDetachment lifecycle (P5)', () => {
         initial_status: 'terminated', initial_start_date: '', initial_end_date: '2026-10-01' }))
       expect(b.error).toMatch(/^The status and dates were saved, but the other changes were not: /)
       expect(b.lifecycle).toEqual({ status: 'operational', startDate: null, endDate: null })
-    })
-
-    it('supervisor verification failure after a saved lifecycle returns the lifecycle too', async () => {
-      mocks.supRows.mockResolvedValue({ data: null, error: { message: 'x' } })
-      const r = await updateDetachment(ID, {}, withRoster(first()))
-      expect(r.error).toMatch(/could not be verified/)
-      expect(r.lifecycle).toEqual(committed)
-    })
-
-    it('supervisor sync failure after a saved lifecycle returns the lifecycle too', async () => {
-      mocks.rpc.mockImplementation(async (fn: string) =>
-        fn === 'save_detachment_lifecycle' ? rpcSaved() : { data: null, error: { message: 'sync down' } })
-      const r = await updateDetachment(ID, {}, withRoster(first()))
-      expect(r.error).toMatch(/Could not save supervisor assignments/)
-      expect(r.lifecycle).toEqual(committed)
     })
 
     it('screening failure after a saved lifecycle returns the lifecycle too', async () => {
@@ -440,5 +446,77 @@ describe('createDetachment lifecycle (P5)', () => {
     expect(await createDetachment({}, newFd({ status: 'terminated', end_date: '2026-10-01' }))).toEqual({ error: C.future })
     mocks.insert.mockResolvedValueOnce({ data: null, error: { message: 'value too long for type character varying(5)' } })
     expect(await createDetachment({}, newFd({}))).toEqual({ error: 'value too long for type character varying(5)' })
+  })
+})
+
+describe('updateDetachment client requirements', () => {
+  const written = () => mocks.update.mock.calls[0][0] as Record<string, unknown>
+  const audited = () => mocks.audit.mock.calls.flatMap((c) => (c[0] as { metadata: { fields: string[] } }).metadata.fields)
+  const edit = (o: Record<string, string>) => updateDetachment(ID, {}, fdOf({ initial_status: 'operational', ...o }))
+
+  // Failure caught: a form opened before another editor's switch to "follow" (or before their new value) writing its old copy back.
+  it('writes and audits only the units the editor changed', async () => {
+    mocks.current.value = row({ ojt_days: null, height_req: "5'4", lady_guard_required: null, iot_required: false })
+    const r = await edit({ name: 'Alpha 2', remarks: 'note', ojt_days: '3',
+      requirements_opened: openedWith({ ojt_days: 3, lady_guard_required: true, lg_height_req: "5'3" }),
+      lady_guard_required: 'true', lg_height_req: "5'3" })
+    expect(r.error).toBeUndefined()
+    for (const column of ['ojt_days', 'height_req', 'lady_guard_required', 'lg_height_req', 'iot_required']) {
+      expect(column in written()).toBe(false)
+      expect(audited()).not.toContain(column)
+    }
+    expect(written()).toMatchObject({ remarks: 'note' })
+  })
+
+  // Failure caught: a page loaded before the deploy (checkboxes, no baseline) saving blanks over every stored requirement.
+  it('refuses a post without the opened-with values and writes nothing', async () => {
+    const fd = fdOf({ name: 'Alpha 2', initial_status: 'operational' })
+    fd.delete('requirements_opened')
+    expect(await updateDetachment(ID, {}, fd)).toEqual({ error: 'This page is out of date. Reload it and save again.' })
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: the stored 45325 blocking every other edit of that site; or a new out-of-range number reaching the database.
+  it('an untouched stored 45325 saves, a new 61 is refused', async () => {
+    mocks.current.value = row({ ojt_days: 45325 })
+    const kept = await edit({ name: 'Alpha 2', ojt_days: '45325', requirements_opened: openedWith({ ojt_days: 45325 }) })
+    expect(kept.ok).toBe(true)
+    expect('ojt_days' in written()).toBe(false)
+    mocks.update.mockClear()
+    const r = await edit({ ojt_days: '61', requirements_opened: openedWith({ ojt_days: 45325 }) })
+    expect(r).toEqual({ error: 'OJT days must be a whole number from 0 to 60.' })
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: only one of flag and height written, leaving a height under a No.
+  it('lady guard and its height are written together', async () => {
+    mocks.current.value = row({ lady_guard_required: true, lg_height_req: "5'3" })
+    await edit({ lady_guard_required: 'false', requirements_opened: openedWith({ lady_guard_required: true, lg_height_req: "5'3" }) })
+    expect(written()).toMatchObject({ lady_guard_required: false, lg_height_req: null })
+    expect(audited()).toEqual(expect.arrayContaining(['lady_guard_required', 'lg_height_req']))
+  })
+
+  // Failure caught: the form's "opened with" not moving after a save (also a partial one), so a change back reads as untouched.
+  it('returns the stored values after a full save and after a partial one', async () => {
+    mocks.update.mockResolvedValueOnce({ data: [{ ojt_days: 5, uniform_type: 'Type A' }], error: null })
+    const saved = await edit({ ojt_days: '5', uniform_type: 'type a' })
+    expect(saved.requirements).toEqual({ ...NONE_STORED, ojt_days: 5, uniform_type: 'Type A' })
+
+    mocks.current.value = row({ ojt_days: 5 })
+    mocks.update.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ data: null, error: { message: 'boom' } })
+    const partial = await edit({ parent_detachment_id: 'main-1', ojt_days: '3', requirements_opened: openedWith({ ojt_days: 5 }) })
+    expect(partial.error).toMatch(/link was saved/)
+    expect(partial.requirements).toEqual({ ...NONE_STORED, ojt_days: 5 })
+  })
+
+  // Failure caught: a new site given 61 OJT days, or a blank unit inserted as a value instead of "same as client".
+  it('createDetachment checks every unit and inserts blanks as unset', async () => {
+    expect(await createDetachment({}, newFd({ ojt_days: '61' }))).toEqual({ error: 'OJT days must be a whole number from 0 to 60.' })
+    expect(mocks.insert).not.toHaveBeenCalled()
+    await createDetachment({}, newFd({ ojt_days: '', iot_required: 'false' }))
+    const p = mocks.insert.mock.calls[0][0] as Record<string, unknown>
+    expect([p.ojt_days, p.iot_required, p.lady_guard_required, p.uniform_type]).toEqual([null, false, null, null])
+    expect('final_interview_done' in p).toBe(false)
   })
 })

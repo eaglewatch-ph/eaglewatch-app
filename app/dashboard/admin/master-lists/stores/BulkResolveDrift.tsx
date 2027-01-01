@@ -1,8 +1,10 @@
 'use client'
 
-import { useState, useEffect, useRef, useTransition } from 'react'
+import { useState, useTransition } from 'react'
 import { toast } from 'sonner'
-import { useFocusTrap } from '@/lib/use-focus-trap'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { bulkResolveDrift, undoBulkResolveDrift, undoMatchIdofHours, type UndoWindowItem, type UndoIdofItem } from './bulk-drift-actions'
 import { fmtHrs, addHoursToTime, type DriftingStore } from './duty-utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -11,6 +13,7 @@ import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { StatusChip } from '@/components/ui/status-chip'
 
 function keyOf(s: DriftingStore): string { return `${s.detachmentId}:${s.shift}` }
 
@@ -20,21 +23,21 @@ const UNDO_CONNECTION_ERROR = 'Undo failed — check your connection and try aga
 const REFRESHED_SENTENCE = ' The list has been refreshed.'
 const RESOLVE_CONNECTION_ERROR = 'Resolve failed — check your connection and try again. Some shifts may already be updated.'
 
-/** Yellow banner shown above the Manpower tables when an admin has drifting
+/** Warning banner shown above the Manpower tables when an admin has drifting
  *  store-shifts to reconcile. Opens the bulk modal. */
 export function BulkResolveDriftBanner({ stores, clientLabel }: { stores: DriftingStore[]; clientLabel: string }) {
   const [open, setOpen] = useState(false)
   if (stores.length === 0) return null
   return (
     <>
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-yellow-300 bg-yellow-50 px-4 py-3">
-        <div className="text-sm text-yellow-900">
-          <b>{stores.length}</b> shift{stores.length === 1 ? '' : 's'} have a duty window that disagrees with the signed IDOF.
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-border bg-warning-surface px-4 py-3">
+        <div className="min-w-0 flex-1 basis-56 text-sm text-warning-fg-strong">
+          <b>{stores.length}</b>{' '}
+          {stores.length === 1 ? 'shift has a duty window that disagrees with the signed IDOF.' : 'shifts have duty windows that disagree with the signed IDOF.'}
         </div>
-        <button type="button" onClick={() => setOpen(true)}
-          className={cn(TAP_MD, 'shrink-0 text-sm font-medium bg-yellow-600 text-white rounded-lg px-3 py-1.5 hover:bg-yellow-700')}>
+        <Button type="button" size="sm" onClick={() => setOpen(true)} className={TAP_MD}>
           Resolve all drift
-        </button>
+        </Button>
       </div>
       {open && <BulkResolveDriftModal stores={stores} clientLabel={clientLabel} onClose={() => setOpen(false)} />}
     </>
@@ -45,8 +48,8 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
   stores: DriftingStore[]; clientLabel: string; onClose: () => void
 }) {
   const safeRefresh = useSafeRefresh()
-  const dialogRef = useRef<HTMLDivElement>(null)
-  useFocusTrap(true, dialogRef) // modal only mounts while open → always active
+  // The window only mounts while open and has no Radix trigger, so what had the focus is read now and given it back by hand.
+  const [opener] = useState(() => (typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)))
   // Default to the non-destructive direction (reshape windows; leave signed IDOFs untouched).
   const [direction, setDirection] = useState<'idof' | 'window'>('window')
   const [checked, setChecked] = useState<Record<string, boolean>>(
@@ -56,23 +59,11 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
   const [isPending, startTransition] = useTransition()
   const [result, setResult] = useState<{ updated: number; failed: number; error?: string } | null>(null)
 
-  // Escape-to-close + body-scroll lock — matches the app's bulk-modal pattern
-  // (components/arrival-soundoff/BulkRecordArrivalModal.tsx).
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !isPending) onClose()
-    }
-    const prevOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.body.style.overflow = prevOverflow
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [isPending, onClose])
-
   const selected = stores.filter((s) => checked[keyOf(s)] && (direction === 'idof' || s.canReshapeWindow))
   const done = !!result && !result.error && result.failed === 0
+  // Same comparison as matchIdofHours: a row already at the window hours is not rewritten. A Set, as one row can serve both shifts.
+  const signedCount = new Set(selected.flatMap((s) => s.idofRows.filter((r) => Number(r.currentHours) !== s.windowHours).map((r) => r.id))).size
+  const mixedCount = stores.filter((s) => !s.canReshapeWindow).length
 
   // Restore the prior duty windows for a window-direction resolve (Undo from the
   // toast). Runs outside the transition — the modal may have already unmounted
@@ -221,80 +212,96 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
   })
 
   return (
-    // tap-ok: full-screen backdrop — the dialog panel inside is the real target
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 overflow-y-auto" onClick={() => { if (!isPending) onClose() }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="bulk-drift-dialog-title" className="bg-white rounded-xl shadow-xl border border-gray-200 w-full max-w-2xl my-8" onClick={(e) => e.stopPropagation()}>
-        <div className="px-5 py-4 border-b border-gray-100">
-          <h2 id="bulk-drift-dialog-title" className="text-base font-bold text-gray-900">Resolve all drift · {clientLabel}</h2>
-          <p className="text-xs text-gray-500 mt-0.5">
-            {stores.length} shift{stores.length === 1 ? '' : 's'} disagree with their signed IDOF. Pick which side is correct, then confirm.
-          </p>
-        </div>
+    // Nothing closes it while the batch runs: a later failure would have nowhere to show.
+    <Dialog open onOpenChange={(next) => { if (!next && !isPending) onClose() }}>
+      <DialogContent
+        showCloseButton={false}
+        onClick={(e) => e.stopPropagation()}
+        // The toasts (Undo, Restore, Retry) sit over this window: they stay clickable, and clicking one does not close it.
+        onInteractOutside={(e) => { if ((e.target as Element).closest?.('[data-sonner-toaster]')) e.preventDefault() }}
+        onCloseAutoFocus={(e) => { e.preventDefault(); opener?.focus() }}
+        className="flex max-h-[90dvh] flex-col gap-0 p-0 text-left sm:max-w-2xl [body:has(&)_[data-sonner-toaster]]:pointer-events-auto"
+      >
+        <DialogHeader className="gap-1 border-b px-4 py-3 text-left">
+          <DialogTitle className="break-words text-base leading-snug">Resolve all drift · {clientLabel}</DialogTitle>
+          <DialogDescription className="text-xs">
+            {stores.length === 1 ? '1 shift disagrees with its signed IDOF.' : `${stores.length} shifts disagree with their signed IDOF.`}{' '}
+            Pick which side is correct, then confirm.
+          </DialogDescription>
+        </DialogHeader>
 
-        <div className="px-5 py-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <label className={`flex gap-2 items-start border rounded-lg p-3 text-xs cursor-pointer ${direction === 'window' ? 'border-blue-300 bg-blue-50' : 'border-gray-200'}`}>
+        <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-3">
+          <div role="radiogroup" aria-label="Which side is correct" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className={cn('flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-xs', direction === 'window' && 'border-primary bg-info-bg')}>
               {/* tap-ok: wrapped by this label's own multi-line p-3 card (title
                   + description, comfortably >44px tall) — the whole card is
                   the tap target, not the 16px dot */}
-              <input type="radio" name="bulk-dir" checked={direction === 'window'} onChange={() => setDirection('window')} className="mt-0.5" />
+              <input type="radio" name="bulk-dir" checked={direction === 'window'} onChange={() => setDirection('window')} className="mt-0.5 accent-primary" />
               <span>
                 <b>Trust IDOFs → update duty windows</b>
-                <span className="block text-gray-500">Reshapes each duty window to its authorized IDOF length (keeps the start). No signed records change.</span>
+                <span className="block text-muted-foreground">Reshapes each duty window to its authorized IDOF length (keeps the start). No signed records change.</span>
               </span>
             </label>
-            <label className={`flex gap-2 items-start border rounded-lg p-3 text-xs cursor-pointer ${direction === 'idof' ? 'border-orange-300 bg-orange-50' : 'border-gray-200'}`}>
+            <label className={cn('flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-xs', direction === 'idof' && 'border-destructive bg-danger-bg')}>
               {/* tap-ok: wrapped by this label's own multi-line p-3 card (title
                   + description, comfortably >44px tall) — the whole card is
                   the tap target, not the 16px dot */}
-              <input type="radio" name="bulk-dir" checked={direction === 'idof'} onChange={() => setDirection('idof')} className="mt-0.5" />
+              <input type="radio" name="bulk-dir" checked={direction === 'idof'} onChange={() => setDirection('idof')} className="mt-0.5 accent-primary" />
               <span>
-                <b>Trust duty windows → update IDOFs</b> <span className="text-[10px] font-semibold text-red-700">signed records</span>
-                <span className="block text-gray-500">Rewrites every contributing IDOF row to the window length. Audited; changes billing &amp; deviation.</span>
+                <b>Trust duty windows → update IDOFs</b> <StatusChip tone="danger">signed records</StatusChip>
+                <span className="block text-muted-foreground">Rewrites every contributing IDOF row to the window length. Audited; changes billing &amp; deviation.</span>
               </span>
             </label>
           </div>
 
-          {direction === 'window' && stores.some((s) => !s.canReshapeWindow) && (
-            <div className="text-[11px] text-amber-700 bg-amber-50 rounded px-2 py-1">
-              {stores.filter((s) => !s.canReshapeWindow).length} shift{stores.filter((s) => !s.canReshapeWindow).length === 1 ? '' : 's'} have multiple IDOF rates and can&apos;t be matched by one window — switch to &ldquo;update IDOFs&rdquo; to resolve them.
+          {direction === 'window' && mixedCount > 0 && (
+            <div className="rounded-md bg-warning-bg px-2 py-1 text-xs text-warning-fg">
+              {mixedCount === 1
+                ? <>1 shift has multiple IDOF rates and can&apos;t be matched by one window — switch to &ldquo;update IDOFs&rdquo; to resolve it.</>
+                : <>{mixedCount} shifts have multiple IDOF rates and can&apos;t be matched by one window — switch to &ldquo;update IDOFs&rdquo; to resolve them.</>}
             </div>
           )}
 
-          <div className="border border-gray-200 rounded-lg overflow-auto max-h-[45dvh]">
-            <table className="w-full text-xs">
-              <thead className="bg-gray-50 sticky top-0">
-                <tr className="text-left text-gray-500">
-                  <th className="px-2 py-2 w-8"></th>
+          <div className="max-h-[45dvh] overflow-auto rounded-lg border">
+            {/* Below `sm` each row stacks beside its checkbox: four columns do not fit a phone. */}
+            <table className="w-full text-xs max-sm:block">
+              <thead className="sticky top-0 bg-muted max-sm:hidden">
+                <tr className="text-left text-muted-foreground">
+                  <th className="w-8 px-2 py-2"><span className="sr-only">Include</span></th>
                   <th className="px-2 py-2">Branch</th>
                   <th className="px-2 py-2">Shift</th>
                   <th className="px-2 py-2">Now</th>
                   <th className="px-2 py-2">Result</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y max-sm:block">
                 {stores.map((s) => {
                   const k = keyOf(s)
                   const windowBlocked = direction === 'window' && !s.canReshapeWindow
-                  const resultText = direction === 'idof'
-                    ? `IDOF → ${fmtHrs(s.windowHours)}h`
-                    : (s.canReshapeWindow ? `Window → ${fmtHrs(s.idofHours)}h` : 'Use IDOF (mixed rates)')
+                  const picked = !!checked[k] && !windowBlocked
+                  // Said in words: a row left out must not rest on its shading alone.
+                  const resultText = windowBlocked
+                    ? 'Use IDOF (mixed rates)'
+                    : !picked ? 'Not included'
+                      : direction === 'idof' ? `IDOF → ${fmtHrs(s.windowHours)}h` : `Window → ${fmtHrs(s.idofHours)}h`
+                  const cell = 'px-2 py-1.5 max-sm:block max-sm:py-0.5'
                   return (
-                    <tr key={k} className={(checked[k] && !windowBlocked) ? '' : 'opacity-40'}>
-                      <td className="px-2 py-1.5">
+                    <tr key={k} className={cn('max-sm:grid max-sm:grid-cols-[auto_1fr] max-sm:py-1', !picked && 'bg-muted text-muted-foreground')}>
+                      <td className="px-2 py-1.5 max-sm:row-span-4">
                         <label className={cn(TAP_MD, 'flex items-center justify-center')}>
                           {/* tap-ok: native checkbox wrapped by this <label>,
                               which carries TAP_MD — the label IS the 44px row */}
-                          <input type="checkbox" disabled={windowBlocked}
+                          <input type="checkbox" disabled={windowBlocked} className="size-4 accent-primary"
+                            aria-label={`Include ${s.name}, ${s.shift === 'ds' ? 'day shift' : 'night shift'}`}
                             title={windowBlocked ? "Multiple IDOF rates — switch to the 'update IDOFs' direction to include this shift" : undefined}
-                            checked={!!checked[k] && !windowBlocked}
+                            checked={picked}
                             onChange={(e) => setChecked((c) => ({ ...c, [k]: e.target.checked }))} />
                         </label>
                       </td>
-                      <td className="px-2 py-1.5 font-medium text-gray-900">{s.name}</td>
-                      <td className="px-2 py-1.5 uppercase text-gray-600">{s.shift}</td>
-                      <td className="px-2 py-1.5 text-gray-600">{fmtHrs(s.windowHours)}h ≠ {s.idofRates.map((r) => `${fmtHrs(r)}h`).join(', ')}</td>
-                      <td className="px-2 py-1.5 font-semibold text-gray-900">{resultText}</td>
+                      <td className={cn(cell, 'break-words font-medium')}>{s.name}</td>
+                      <td className={cell}>{s.shift === 'ds' ? 'Day shift' : 'Night shift'}</td>
+                      <td data-label="Now: " className={cn(cell, 'max-sm:before:content-[attr(data-label)]')}>{fmtHrs(s.windowHours)}h ≠ {s.idofRates.map((r) => `${fmtHrs(r)}h`).join(', ')}</td>
+                      <td data-label="Result: " className={cn(cell, 'font-semibold max-sm:before:content-[attr(data-label)]')}>{resultText}</td>
                     </tr>
                   )
                 })}
@@ -303,13 +310,14 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
           </div>
 
           {direction === 'idof' && (
-            <input value={reason} onChange={(e) => setReason(e.target.value)}
+            <Input value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason"
               placeholder="Reason (optional, written to the audit log)"
-              className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1.5 text-base md:text-xs')} />
+              className={TAP_MD} />
           )}
 
           {result && (
-            <div className={`text-xs rounded-lg px-3 py-2 ${result.error ? 'bg-red-50 text-red-700' : result.failed > 0 ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
+            <div role={result.error ? 'alert' : 'status'}
+              className={cn('rounded-lg px-3 py-2 text-xs', result.error ? 'bg-danger-bg text-danger-fg' : result.failed > 0 ? 'bg-warning-bg text-warning-fg' : 'bg-success-bg text-success-fg')}>
               {result.error
                 ? result.error
                 : `Updated ${result.updated} shift${result.updated === 1 ? '' : 's'}.${result.failed > 0 ? ` ${result.failed} failed.` : ''}`}
@@ -317,21 +325,22 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
           )}
         </div>
 
-        <div className="px-5 py-3 border-t border-gray-100 flex items-center justify-between gap-2">
-          <span className="text-xs text-gray-500">{selected.length} of {stores.length} selected</span>
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose}
-              className={cn(TAP_MD, 'text-sm bg-gray-100 text-gray-700 rounded-lg px-3 py-1.5 hover:bg-gray-200')}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
+          <span className="text-xs text-muted-foreground">{selected.length} of {stores.length} selected</span>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" disabled={isPending} onClick={onClose} className={TAP_MD}>
               {done ? 'Close' : 'Cancel'}
-            </button>
-            <button type="button" disabled={isPending || selected.length === 0 || done} onClick={submit}
-              className={cn(TAP_MD, 'text-sm bg-blue-600 text-white rounded-lg px-3 py-1.5 hover:bg-blue-700 disabled:opacity-50')}>
-              {isPending ? 'Resolving…' : `Resolve ${selected.length}`}
-            </button>
+            </Button>
+            <Button type="button" size="sm" variant={direction === 'idof' ? 'destructive' : 'default'}
+              disabled={isPending || selected.length === 0 || done} onClick={submit} className={TAP_MD}>
+              {isPending ? 'Resolving…'
+                : direction === 'idof' ? `Update ${signedCount} signed IDOF${signedCount === 1 ? '' : 's'}`
+                  : `Resolve ${selected.length}`}
+            </Button>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -342,14 +351,10 @@ export function ResolveDriftRowButton({ store }: { store: DriftingStore }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label={`Resolve drift for ${store.name} ${store.shift === 'ds' ? 'Day Shift' : 'Night Shift'}`}
-        className={cn(TAP_MD, 'shrink-0 text-xs font-medium text-yellow-800 bg-yellow-100 border border-yellow-300 rounded px-2 py-1 hover:bg-yellow-200')}
-      >
+      <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)} className={TAP_MD}
+        aria-label={`Resolve drift for ${store.name} ${store.shift === 'ds' ? 'Day Shift' : 'Night Shift'}`}>
         Resolve
-      </button>
+      </Button>
       {open && <BulkResolveDriftModal stores={[store]} clientLabel={store.name} onClose={() => setOpen(false)} />}
     </>
   )

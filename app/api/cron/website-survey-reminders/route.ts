@@ -49,6 +49,7 @@ export const GET = withCronHealth(websiteSurveyReminders, async (sb) => {
     // assignee email (fallback: client-list inboxes)
     let assigneeEmail: string | null = null
     if (inq.assigned_to) {
+      // pii-read: service-role — cron route: withCronHealth checks the cron secret and passes the service-role client
       const { data: prof } = await sb.from('profiles').select('email').eq('id', inq.assigned_to).maybeSingle()
       assigneeEmail = prof?.email ?? null
     }

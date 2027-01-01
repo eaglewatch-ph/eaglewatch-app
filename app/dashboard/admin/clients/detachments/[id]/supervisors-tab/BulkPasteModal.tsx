@@ -1,7 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import { bulkPasteAllowance, type BulkPasteRow } from './actions'
+import { useState } from 'react'
+import type { ComputedSupervisorRow } from '@/lib/allowance/compute'
+import { saveSupervisorAmounts, type AmountRow } from './mutations'
+import { useRecordWrite } from '@/lib/ui/use-record-write'
 import {
   Dialog,
   DialogContent,
@@ -15,19 +17,20 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
-interface GuardLookup {
-  employee_id: string
-  full_name: string
+interface PastedRow {
+  guard_code: string
+  client_subsidized: string | null
+  agency_subsidized: string | null
 }
 
 interface Props {
   detachmentId: string
-  guardCodeMap: Map<string, GuardLookup>
+  /** The people on this detachment, with the amounts on screen. */
+  rows: ComputedSupervisorRow[]
   onClose: () => void
-  onSuccess: () => void
 }
 
-function parseLines(text: string): BulkPasteRow[] {
+function parseLines(text: string): PastedRow[] {
   return text
     .split('\n')
     .map((line) => line.trim())
@@ -43,72 +46,53 @@ function parseLines(text: string): BulkPasteRow[] {
     .filter((r) => r.guard_code)
 }
 
-interface PreviewRow extends BulkPasteRow {
-  matched: boolean
+interface PreviewRow extends PastedRow {
   full_name: string | null
+  /** Null = no one here has that guard code. */
+  save: AmountRow | null
 }
 
-export default function BulkPasteModal({ detachmentId, guardCodeMap, onClose, onSuccess }: Props) {
+export default function BulkPasteModal({ detachmentId, rows: people, onClose }: Props) {
   const [text, setText] = useState('')
   const [preview, setPreview] = useState<PreviewRow[] | null>(null)
-  const [resultMsg, setResultMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
-  const [, startTransition] = useTransition()
+  const [saved, setSaved] = useState<string | null>(null)
+  const { write, pending, error, setError } = useRecordWrite()
 
   function handlePreview() {
-    const rows = parseLines(text)
-    if (!rows.length) {
-      setPreview([])
-      return
-    }
-    const enriched: PreviewRow[] = rows.map((r) => {
-      const lookup = guardCodeMap.get(r.guard_code)
+    const byCode = new Map(people.filter((r) => r.guard_code).map((r) => [r.guard_code as string, r]))
+    setPreview(parseLines(text).map((r) => {
+      const person = byCode.get(r.guard_code)
       return {
         ...r,
-        matched: !!lookup,
-        full_name: lookup?.full_name ?? null,
+        full_name: person?.full_name ?? null,
+        // What the preview showed is what the save compares against.
+        save: person ? {
+          employee_id: person.employee_id, client_subsidized: r.client_subsidized, agency_subsidized: r.agency_subsidized,
+          expected_client_subsidized: person.client_subsidized, expected_agency_subsidized: person.agency_subsidized,
+        } : null,
       }
-    })
-    setPreview(enriched)
-    setResultMsg(null)
+    }))
+    setError(null)
+    setSaved(null)
   }
 
   function handleConfirm() {
-    if (!preview) return
-    const matchedRows = preview.filter((r) => r.matched)
-    if (!matchedRows.length) {
-      setResultMsg({ kind: 'error', text: 'No matched rows to save.' })
-      return
-    }
-    setResultMsg(null)
-    startTransition(async () => {
-      const result = await bulkPasteAllowance({
-        detachment_id: detachmentId,
-        rows: matchedRows.map((r) => ({
-          guard_code: r.guard_code,
-          client_subsidized: r.client_subsidized,
-          agency_subsidized: r.agency_subsidized,
-        })),
-      })
-      if ('error' in result) {
-        setResultMsg({ kind: 'error', text: result.error })
-      } else {
-        setResultMsg({ kind: 'ok', text: `Saved ${result.updated} row${result.updated !== 1 ? 's' : ''}.` })
-        setTimeout(() => {
-          onSuccess()
-          onClose()
-        }, 1200)
-      }
+    // The last line wins for a person pasted twice.
+    const rows = [...new Map((preview ?? []).flatMap((r) => (r.save ? [[r.save.employee_id, r.save] as const] : []))).values()]
+    write(() => saveSupervisorAmounts(detachmentId, rows), () => {
+      setSaved(`Saved ${rows.length} row${rows.length !== 1 ? 's' : ''}.`)
+      setTimeout(onClose, 1200)
     })
   }
 
-  const matchedCount = preview ? preview.filter((r) => r.matched).length : 0
-  const unmatchedCount = preview ? preview.filter((r) => !r.matched).length : 0
+  const matchedCount = preview ? preview.filter((r) => r.save).length : 0
+  const unmatchedCount = preview ? preview.filter((r) => !r.save).length : 0
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent className="sm:max-w-2xl flex flex-col max-h-[90dvh]">
         <DialogHeader>
-          <DialogTitle>Bulk Paste Allowances</DialogTitle>
+          <DialogTitle>Paste many allowances</DialogTitle>
           <DialogDescription>
             Paste rows from a spreadsheet. Each line:{' '}
             <code className="bg-gray-100 px-1 rounded text-xs">guard_code[TAB or comma]client[TAB or comma]agency</code>.
@@ -119,7 +103,7 @@ export default function BulkPasteModal({ detachmentId, guardCodeMap, onClose, on
         <div className="flex-1 overflow-y-auto space-y-4 py-2">
           <Textarea
             value={text}
-            onChange={(e) => { setText(e.target.value); setPreview(null); setResultMsg(null) }}
+            onChange={(e) => { setText(e.target.value); setPreview(null); setError(null); setSaved(null) }}
             rows={6}
             placeholder={"15654\t1500\t500\n#15655\t2000\t\n15656,,1000"}
             className="w-full font-mono text-sm resize-y"
@@ -152,13 +136,13 @@ export default function BulkPasteModal({ detachmentId, guardCodeMap, onClose, on
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                       {preview.map((r, i) => (
-                        <tr key={i} className={r.matched ? '' : 'bg-red-50'}>
+                        <tr key={i} className={r.save ? '' : 'bg-red-50'}>
                           <td className="px-3 py-1.5 font-mono">{r.guard_code}</td>
                           <td className="px-3 py-1.5 text-gray-700">{r.full_name ?? <span className="text-gray-400 italic">—</span>}</td>
                           <td className="px-3 py-1.5 text-right">{r.client_subsidized ?? <span className="text-gray-400">—</span>}</td>
                           <td className="px-3 py-1.5 text-right">{r.agency_subsidized ?? <span className="text-gray-400">—</span>}</td>
                           <td className="px-3 py-1.5 text-center">
-                            {r.matched ? (
+                            {r.save ? (
                               <span className="text-green-600 font-medium">Matched</span>
                             ) : (
                               <span className="text-red-600 font-medium">No match</span>
@@ -173,11 +157,8 @@ export default function BulkPasteModal({ detachmentId, guardCodeMap, onClose, on
             </div>
           )}
 
-          {resultMsg && (
-            <p className={`text-sm font-medium ${resultMsg.kind === 'ok' ? 'text-green-700' : 'text-red-700'}`}>
-              {resultMsg.text}
-            </p>
-          )}
+          {error && <p role="alert" className="text-sm font-medium text-danger-fg">{error}</p>}
+          {saved && <p role="status" className="text-sm font-medium text-success-fg">{saved}</p>}
         </div>
 
         <DialogFooter>
@@ -193,7 +174,7 @@ export default function BulkPasteModal({ detachmentId, guardCodeMap, onClose, on
             Preview
           </Button>
           {preview !== null && matchedCount > 0 && (
-            <Button onClick={handleConfirm} className={TAP_MD}>
+            <Button onClick={handleConfirm} disabled={pending || !!saved} className={TAP_MD}>
               Save {matchedCount} row{matchedCount !== 1 ? 's' : ''}
             </Button>
           )}

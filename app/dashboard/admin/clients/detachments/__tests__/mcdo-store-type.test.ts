@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   rpc: vi.fn(async (..._a: unknown[]): Promise<{ error: unknown }> => ({ error: null })),
   adminRpc: vi.fn(),
   inserts: [] as Record<string, unknown>[],
+  updates: [] as Record<string, unknown>[],
   notifyAccounting: vi.fn(),
   screening: vi.fn(),
 }))
@@ -64,6 +65,7 @@ function builder(table: string) {
     b[verb] = (arg?: unknown) => {
       if (verb !== 'select' || op === 'select') op = verb
       if (verb === 'insert') m.inserts.push(arg as Record<string, unknown>)
+      if (verb === 'update') m.updates.push(arg as Record<string, unknown>)
       return b
     }
   }
@@ -85,6 +87,8 @@ vi.mock('@/lib/supabase/server', () => ({
 
 import { createDetachment, updateDetachment } from '../actions'
 import { resolveLocation } from '@/lib/detachments/resolve-location'
+import { logAuditEvent } from '@/lib/audit-log'
+import { readRequirementValues } from '@/lib/client-requirements/parse'
 
 // A first manhours line and one supervisor, which createDetachment requires for an active store.
 const SETUP: Record<string, string> = {
@@ -97,6 +101,7 @@ function form(over: Record<string, string | null> = {}) {
   const base: Record<string, string> = {
     name: 'Synthetic Post', city: 'Quezon City', area: 'NCR', status: 'single_post', reliever_ratio: '5:1', client_email_recipients: 'ops@example.com',
     client_id: MCDO, batch_id: '00000000-0000-4000-8000-0000000000b1', mcdo_store_type: 'franchise', mcdo_store_type_expected: '',
+    requirements_opened: JSON.stringify(readRequirementValues(() => null)),
   }
   for (const [k, v] of Object.entries({ ...base, ...over })) if (v !== null) fd.set(k, v)
   return fd
@@ -110,6 +115,7 @@ beforeEach(() => {
   m.denied.clear()
   m.core.mockResolvedValue({ ok: true, changed: true })
   m.inserts.length = 0
+  m.updates.length = 0
   m.rpc.mockResolvedValue({ error: null })
   m.screening.mockResolvedValue(undefined)
   m.adminRpc.mockResolvedValue({ data: [{ outcome: 'saved', id: 'idof-1', store_status: 'single_post', store_end_date: null }], error: null })
@@ -266,9 +272,13 @@ describe('createDetachment — first manhours line and supervisors', () => {
     nothingWritten()
   })
 
-  it('refuses a second Security Assistant employee, which the database trigger would reject after the insert', async () => {
-    m.results['employees.select'] = { data: [{ id: 'sa-1', employee_type: 'sa' }, { id: 'sa-2', employee_type: 'sa' }], error: null }
-    const fd = appended(form({ ...SETUP, supervisor_ids: null, supervisor_positions: null }), [['sa-1', 'Security Assistant'], ['sa-2', 'Supervisor']])
+  // By position too: the per-person save refuses a second one, and the first list must not get past it.
+  it.each([
+    ['employee type', 'sa', 'Supervisor'],
+    ['position', 'supervisor', 'Security Assistant'],
+  ])('refuses a second Security Assistant by %s before any write', async (_by, type, secondPosition) => {
+    m.results['employees.select'] = { data: [{ id: 'sa-1', employee_type: type }, { id: 'sa-2', employee_type: type }], error: null }
+    const fd = appended(form({ ...SETUP, supervisor_ids: null, supervisor_positions: null }), [['sa-1', 'Security Assistant'], ['sa-2', secondPosition]])
     expect((await createDetachment({}, fd)).error).toMatch(/only one Security Assistant/)
     expect(m.inserts).toEqual([])
   })
@@ -301,10 +311,30 @@ describe('createDetachment — first manhours line and supervisors', () => {
   })
 
   // Failure caught: with the comparison read failed, a cleared date looks unchanged and is reported as saved.
-  it('names the Start Dates when the stored ones cannot be read', async () => {
-    m.results['supervisor_profiles.select'] = { data: null, error: { message: 'boom' } }
-    await expect(create()).rejects.toThrow(`${PAGE}&nudge=start_dates&tab=supervisors`)
+  // "Supervisor since" is one date per person across every store: it goes with the date the form showed, and a blank one is
+  // not sent. Failure caught: an old form undoing a date set elsewhere, or a blank row clearing one.
+  const sinceCalls = () => m.rpc.mock.calls.filter((c) => c[0] === 'set_supervisor_since').map((c) => c[1])
+
+  it.each<[string, string, string, unknown]>([
+    ['a new date, with the one the form showed', '2026-11-20', '2020-01-05', [{ employee_id: 'sup-1', expected: '2020-01-05', date: '2026-11-20' }]],
+    ['a first date', '2026-11-20', '', [{ employee_id: 'sup-1', expected: null, date: '2026-11-20' }]],
+    ['a blank date', '', '2020-01-05', null],
+    ['an unchanged date', '2020-01-05', '2020-01-05', null],
+  ])('saves %s', async (_case, date, shown, rows) => {
+    m.rpc.mockImplementation(async (...a: unknown[]) =>
+      (a[0] === 'set_supervisor_since' ? { data: [{ employee_id: 'sup-1', result: 'saved' }], error: null } : { error: null }) as never)
+    await expect(create({ supervisor_start_dates: date, supervisor_since_expected: shown })).rejects.toThrow('REDIRECT:')
+    expect(m.redirect.mock.calls[0][0]).not.toContain('start_dates')
+    expect(sinceCalls()).toEqual(rows ? [{ p_rows: rows }] : [])
     expect(m.upserts).toEqual([])
+  })
+
+  it.each<[string, unknown]>([
+    ['the date changed elsewhere meanwhile', { data: [{ employee_id: 'sup-1', result: 'stale' }], error: null }],
+    ['the write fails', { data: null, error: { message: 'boom' } }],
+  ])('names the Start Dates when %s', async (_case, answer) => {
+    m.rpc.mockImplementation(async (...a: unknown[]) => (a[0] === 'set_supervisor_since' ? answer : { error: null }) as never)
+    await expect(create({ supervisor_start_dates: '2026-11-20' })).rejects.toThrow(`${PAGE}&nudge=start_dates&tab=supervisors`)
   })
 
   it('a terminated (historical) store needs neither and saves neither', async () => {
@@ -338,100 +368,31 @@ describe('createDetachment — first manhours line and supervisors', () => {
   })
 })
 
-// #3487: the Supervisors tab loads lazily, so a save from Basic Info never posts the roster inputs. sync_detachment_supervisors is a
-// wipe-and-replace; running it with nothing posted deleted every supervisor and SA of the post.
-describe('updateDetachment — supervisors roster save-guard (#3487)', () => {
-  const syncCalls = () => m.rpc.mock.calls.filter((c) => c[0] === 'sync_detachment_supervisors')
-
-  it('a save without the Supervisors tab marker leaves the roster untouched', async () => {
-    const r = await updateDetachment(POST, {}, form())
-    expect(r).toMatchObject({ ok: true })
-    expect(syncCalls()).toHaveLength(0)
-  })
-
-  it('a save with the tab loaded and zero rows still replaces the roster with an empty one', async () => {
-    const r = await updateDetachment(POST, {}, form({ supervisors_loaded: '1' }))
-    expect(r).toMatchObject({ ok: true })
-    expect(syncCalls()).toHaveLength(1)
-    expect(syncCalls()[0][1]).toMatchObject({ p_detachment_id: POST, p_rows: [] })
+// The Supervisors tab saves per person. A form opened before that still posts its whole roster, and answering "Saved" would drop
+// those changes without a word.
+describe('updateDetachment — a form that posts a roster is refused', () => {
+  it.each<[string, string[]]>([['with people', ['sup-1']], ['emptied', []]])('writes nothing (%s)', async (_case, ids) => {
+    const fd = form({ supervisors_loaded: '1' })
+    for (const id of ids) fd.append('supervisor_ids', id)
+    expect(await updateDetachment(POST, {}, fd)).toEqual({ error: 'This page is out of date. Nothing was saved. Reload the page and try again.' })
+    expect(m.calls).toEqual([])
+    expect(m.rpc).not.toHaveBeenCalled()
+    expect(m.screening).not.toHaveBeenCalled()
   })
 })
 
-// #452: a form left open while someone was marked permanently out (their assignment is removed by a DB trigger) must not
-// put them back on the roster when it is saved.
-describe('updateDetachment — stale roster save (#452)', () => {
-  const [GONE, STAYS, NEW] = ['gone-1', 'stays-1', 'new-1']
-  const syncedIds = () => m.rpc.mock.calls
-    .filter((c) => c[0] === 'sync_detachment_supervisors')
-    .flatMap((c) => (c[1] as { p_rows: { employee_id: string }[] }).p_rows.map((r) => r.employee_id))
-  const onRoster = (employee_id: string, status: string) =>
-    ({ employee_id, position: null, shift: null, promotion_order_label: null, employees: { status } })
-  function rosterForm(ids: string[]) {
-    const fd = form({ supervisors_loaded: '1' })
-    for (const id of ids) {
-      fd.append('supervisor_ids', id)
-      fd.append('supervisor_start_dates', '2026-01-05')
-    }
-    return fd
-  }
-
-  it('does not put back someone marked out since the form loaded, and says so', async () => {
-    m.results['detachment_supervisors.select'] = { data: [onRoster(STAYS, 'on_duty')], error: null }
-    m.results['employees.select'] = { data: [{ id: GONE, full_name: 'Synthetic Gone', status: 'resigned' }], error: null }
-    const r = await updateDetachment(POST, {}, rosterForm([GONE, STAYS]))
-    expect(syncedIds()).toEqual([STAYS])
-    expect(r).toMatchObject({
-      ok: true,
-      warning: "Synthetic Gone is marked permanently out, so they were not put back on this store's Supervisors list. Reload the page to see the current list.",
-    })
-    const written = m.upserts.flatMap((u) => (u.rows as { employee_id: string }[]).map((row) => row.employee_id))
-    expect(written).toEqual([STAYS])
-  })
-
-  it('keeps permanently-out people still on the roster and saves a newly added active one', async () => {
-    m.results['detachment_supervisors.select'] = { data: [onRoster(GONE, 'resigned'), onRoster(STAYS, 'dismissed')], error: null }
-    m.results['employees.select'] = {
-      data: [{ id: STAYS, full_name: 'Synthetic Stays', status: 'dismissed' }, { id: NEW, full_name: 'Synthetic New', status: 'on_duty' }],
+// The day-off is saved on its own, so a Save Detachment that does not post it must not blank it.
+describe('updateDetachment — supervisor day-off', () => {
+  it.each<[string, string | null]>([['not posted', null], ['posted by an old form', 'friday']])('is never written or logged (%s)', async (_case, posted) => {
+    m.results['detachments.select'] = {
+      data: { name: 'Synthetic Post', client_id: MCDO, status: 'single_post', start_date: null, end_date: null, supervisor_day_off: ['monday'] },
       error: null,
     }
-    const r = await updateDetachment(POST, {}, rosterForm([STAYS, NEW]))
-    expect(syncedIds()).toEqual([STAYS, NEW, GONE])
-    expect(r).toMatchObject({ ok: true })
-    expect(r.warning).toBeUndefined()
-  })
-
-  // A network failure can resolve with no error and no (or too few) rows: read as "nobody is out", it writes them back.
-  it.each([
-    ['a null employees reply', 'employees.select', null],
-    ['a short employees reply', 'employees.select', [{ id: NEW, full_name: 'Synthetic New', status: 'on_duty' }]],
-    ['a null current-roster reply', 'detachment_supervisors.select', null],
-  ])('writes nothing about the roster on %s without an error', async (_case, read, data) => {
-    m.results['employees.select'] = {
-      data: [{ id: GONE, full_name: 'Synthetic Gone', status: 'on_duty' }, { id: NEW, full_name: 'Synthetic New', status: 'on_duty' }],
-      error: null,
-    }
-    m.results[read] = { data, error: null }
-    const r = await updateDetachment(POST, {}, rosterForm([GONE, NEW]))
-    expect(r.error).toBe('Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.')
-    expect(m.rpc).not.toHaveBeenCalled()
-    expect(m.upserts).toEqual([])
-  })
-
-  // Failure caught: the edit page says "Saved" while the typed Start Dates were never written.
-  it('says so when the Start Dates could not be saved', async () => {
-    m.results['detachment_supervisors.select'] = { data: [onRoster(STAYS, 'on_duty')], error: null }
-    m.results['supervisor_profiles.select'] = { data: null, error: { message: 'boom' } }
-    const r = await updateDetachment(POST, {}, rosterForm([STAYS]))
-    expect(r.error).toBe("Detachment saved, but the supervisors' Start Dates could not be saved. Please save again.")
-    expect(m.upserts).toEqual([])
-    expect(m.screening).toHaveBeenCalled()
-  })
-
-  it('changes no assignment when the added people cannot be checked', async () => {
-    m.results['employees.select'] = { data: null, error: { message: 'boom' } }
-    const r = await updateDetachment(POST, {}, rosterForm([NEW]))
-    expect(r.error).toBe('Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.')
-    expect(syncedIds()).toEqual([])
-    expect(m.rpc).not.toHaveBeenCalled()
+    expect(await updateDetachment(POST, {}, form({ supervisor_day_off: posted }))).toMatchObject({ ok: true })
+    expect(m.updates.length).toBeGreaterThan(0)
+    for (const written of m.updates) expect(written).not.toHaveProperty('supervisor_day_off')
+    const logged = vi.mocked(logAuditEvent).mock.calls.flatMap((c) => (c[0] as unknown as { metadata: { fields: string[] } }).metadata.fields)
+    expect(logged.length).toBeGreaterThan(0)
+    expect(logged).not.toContain('supervisor_day_off')
   })
 })

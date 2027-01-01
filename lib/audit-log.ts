@@ -407,6 +407,8 @@ export const AUDIT_ACTIONS = {
     data_remediation: 'client.data_remediation',
     head_sas_set:     'client.head_sas.set',
     ids_import:       'client.ids.import',
+    /** Field names, followed detachment ids and counts, never values. */
+    requirements_update: 'client.requirements.update',
   },
   client_group: {
     create: 'client_group.create',
@@ -423,6 +425,9 @@ export const AUDIT_ACTIONS = {
   },
   employee: {
     reclassify: 'employee.reclassify',
+    // HR > Supervisors: a reason added to an old promotion or role change; typed "Supervisor since" / position dates (ids only).
+    promotion_reason_add: 'employee.promotion_reason.add',
+    supervisor_dates_save: 'employee.supervisor_dates.save',
     // Supervisor profile Date of Expiry written through doc201_manual_license_write (ids only, no dates).
     license_expiry_update: 'employee.license_expiry.update',
     archive_guard_code: 'employee.archive_guard_code',
@@ -671,10 +676,10 @@ async function resolveActorFromSession(): Promise<AuditActor> {
     const { data: profile } = await supabase
       .from('profiles')
       // profile-roles-ok: the audit snapshot records the actor's stored role as a label; it decides nothing (kept on purpose, #2230)
-      .select('roles, email')
+      .select('roles')
       .eq('id', user.id)
-      .maybeSingle<{ roles: string[]; email: string | null }>()
-    const email = profile?.email ?? user.email ?? null
+      .maybeSingle<{ roles: string[] }>()
+    const email = user.email ?? null
     return {
       id: user.id,
       email: email ? email.toLowerCase() : null,

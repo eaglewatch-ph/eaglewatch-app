@@ -33,7 +33,7 @@
       "opts": {}
     },
     {
-      "id": "app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceAuditPanel.tsx:69:19",
+      "id": "app/dashboard/admin/clients/detachments/[id]/supervisors-tab/ChangesList.tsx:57:73",
       "valueText": "row.changed_at",
       "preset": "medium",
       "opts": {}
@@ -257,12 +257,6 @@
     {
       "id": "app/dashboard/admin/human-resources/employees/[id]/documents/DocumentsTabClient.tsx:226:75",
       "valueText": "a.changed_at",
-      "preset": "medium",
-      "opts": {}
-    },
-    {
-      "id": "app/dashboard/admin/human-resources/supervisors/PromotionsTable.tsx:20:42",
-      "valueText": "r.changed_at",
       "preset": "medium",
       "opts": {}
     },

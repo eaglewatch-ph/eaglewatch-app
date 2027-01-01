@@ -216,6 +216,7 @@ export async function sweepSevenDayEmails(sb: any): Promise<{ sent: number; fail
 
   const ids = [...new Set(toSend.map((r) => r.recipient_id))]
   const personById = new Map<string, Person>()
+  // pii-read: service-role — the delivery cron passes the service-role client
   const { data: people, error: pErr } = await sb.from('profiles').select('id, email, status').in('id', ids)
   if (pErr) throw new Error('reading recipient addresses failed')
   for (const p of (people ?? []) as (Person & { id: string })[]) personById.set(p.id, p)

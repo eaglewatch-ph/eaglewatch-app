@@ -61,10 +61,11 @@ export async function searchPromotableUsers(query: string): Promise<PromotableUs
   const q = query.trim().replace(/[,()*]/g, ' ').trim()
   if (q.length < 2) return []
 
-  const supabase = await createClient()
+  // The search names the address, so the whole query is read by the server, after requireSettingsEdit() above.
+  const admin = createAdminClient()
   const like = `%${q}%`
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const { data, error } = await (admin as any)
     .from('profiles')
     // profile-roles-ok: a search over other users' rows to pick one to promote; the caller's own gate is requireSectionEdit (kept on purpose, #2230)
     .select('id, full_name, email, roles')
@@ -106,7 +107,7 @@ export async function setUserAdminRoles(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: before, error: readErr } = await (supabase as any)
     .from('profiles')
-    .select('roles, admin_classifications, status, email')
+    .select('roles, admin_classifications, status')
     .eq('id', userId)
     .single()
   if (readErr || !before) return { ok: false, error: readErr?.message ?? 'User not found' }

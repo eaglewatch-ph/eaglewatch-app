@@ -20,6 +20,7 @@ import { maybeDoneText } from '@/lib/ui/failure-text'
 import { UUID_RE } from '@/lib/doc201/copy-messages'
 import { DOC201_DOC_SHORT_LABELS, type Doc201DocKey } from '@/lib/doc201/expiry'
 import { revalidateDoc201CopyPages } from '@/lib/doc201/revalidate-pages'
+import { latestApprovedExpiry } from '@/lib/doc201/renewal'
 import { isSettled, isSheetCheckReason, offersSheetDate, type SheetCheckReason } from '@/lib/doc201/sheet-checks'
 
 export interface SheetCheckItem {
@@ -75,11 +76,7 @@ export async function loadSheetChecks(): Promise<{ ok: true; data: { items: Shee
     const key = (r: any) => `${r.employee_id}:${r.document_type_id}`
     const employeeById = new Map(employees.map((e) => [e.id as string, e]))
     const recordByKey = new Map(records.map((r) => [key(r), r]))
-    // The latest approval wins (as the 201 import reads it).
-    const approvedByKey = new Map([...approved]
-      .sort((a, b) => String(a.decided_at ?? '').localeCompare(String(b.decided_at ?? '')))
-      // The date HR approved: corrected, else as proposed.
-      .map((s) => [key(s), (s.approved_expiry ?? s.proposed_expiry) as string]))
+    const approvedByKey = latestApprovedExpiry(approved)
 
     const items: SheetCheckItem[] = []
     for (const line of lines) {

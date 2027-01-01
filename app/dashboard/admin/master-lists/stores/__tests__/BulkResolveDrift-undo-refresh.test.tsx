@@ -40,7 +40,7 @@ async function reachUndo(direction: 'window' | 'idof') {
   const view = render(<ResolveDriftRowButton store={store} />)
   fireEvent.click(screen.getByRole('button', { name: /Resolve drift for Store A/ }))
   if (direction === 'idof') fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'Resolve 1' }))
+  fireEvent.click(screen.getByRole('button', { name: direction === 'idof' ? 'Update 1 signed IDOF' : 'Resolve 1' }))
   await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   const success = (toast.success.mock.calls[0][1] as ToastOpts).action

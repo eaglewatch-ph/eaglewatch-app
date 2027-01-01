@@ -3,8 +3,9 @@
 // #2763 R3-F1 / R3-B3: the CROSS-SESSION proof for supabase/migrations/20270117100700_dayoff_replaces_cell_scope.sql. The one-session proofs (which scope a Day-Off cell gets, which cells keep their
 // old site) are supabase/tests/guard_soundoff_locked_writes.test.sql and cannot show what only a second session can: a cell that gets old-site history WHILE the Day-Off is being filed. The owner rule
 // (R1-B2): a cell with a confirmation audit row or a cover-up review keeps its post and store, because both side tables read through the cell's CURRENT scope.
-// THE WORLD is a mini-schema (dtr_entries, dtr_confirmation_audit, sa_coverup_reviews, guard_soundoffs, plus stubs of the five helpers the Day-Off branch calls); the payload is the migration's REAL
-// apply_soundoff_to_dtr() and review trigger, cut by markers. Guard G holds a worked cell at post P1 / store S1; the Day-Off is filed for the guard's home store S2 with no post.
+// THE WORLD is a mini-schema (dtr_entries, dtr_confirmation_audit, sa_coverup_reviews, guard_soundoffs, a log of the history records, plus stubs of the helpers the function calls); the payload is the
+// REAL apply_soundoff_to_dtr() of 20270413100000 (#676, the newest body) and the review trigger of 20270117100700, cut by markers; the guard-day lock functions and the insert lock trigger are the REAL
+// ones of 20270116210000. Guard G holds a worked cell at post P1 / store S1; the Day-Off is filed for the guard's home store S2 with no post.
 //   A1  a supervisor confirmation is in flight: s1 updates the cell and inserts its audit row, uncommitted; s2 files the Day-Off, waits, s1 commits -> the cell keeps P1 / S1.
 //   A2  (R3-B3) the cell itself is still uncommitted: s1 INSERTs the cell and its audit row; s2's Day-Off finds no committed cell to lock, waits on the insert, s1 commits -> the cell keeps P1 / S1.
 //   A3  a cover-up review is in flight: s1 inserts a review (the trigger takes FOR SHARE on the cell, uncommitted); s2 files the Day-Off -> the cell keeps P1 / S1.
@@ -13,11 +14,20 @@
 //     the FOR UPDATE is not what saves them (the insert's own wait is), so their control is the single upsert, not a lock removed.
 //   CONTROL A3 (FOR UPDATE removed): a share lock does not make the unique check wait, so without the lock s2 reads the cell, then its UPDATE blocks on the review's share lock and judges history on a
 //     snapshot older than the review -> the cell MOVES. This one IS the lock-removed control of the FOR UPDATE.
+//   B1  (#676) a hand-edited cell with no hours is still uncommitted: s1 INSERTs it; s2 files an End, waits, s1 commits -> the End completes the cell AND one `overwritten` record is written.
+//   B2  (#676) a committed cell with a Start and no hours is being hand-edited (uncommitted): s2 files a Start, waits, s1 commits -> one `overwritten` record.
+//   CONTROL B1 + B2 (the guard-day lock and FOR UPDATE removed from the Start and End branches): the same interleavings complete the cell and write NO record.
 // Nothing is timed by sleeping: every wait is "until blocked" / "until finished", bounded; a race that did not happen fails the arm.
 import { slice, id, asService, asPostgres, assert } from './lib/kit.mjs'
 
 const MIG = 'supabase/migrations/20270117100700_dayoff_replaces_cell_scope.sql'
-const FN = slice(MIG, 'CREATE OR REPLACE FUNCTION public.apply_soundoff_to_dtr(', '$function$;')
+const LIVE_MIG = 'supabase/migrations/20270413100000_typed_hours_stay.sql'
+const LOCK_MIG = 'supabase/migrations/20270116210000_dar_payroll_claims.sql'
+const LOCK_KEY_FN = slice(LOCK_MIG, 'CREATE OR REPLACE FUNCTION public.dar_claim_lock_key(', '$fn$;')
+const LOCK_FN = slice(LOCK_MIG, 'CREATE OR REPLACE FUNCTION public.dar_claim_lock(', '$fn$;')
+const INSERT_LOCK_FN = slice(LOCK_MIG, 'CREATE OR REPLACE FUNCTION public.dar__hand_cell_lock()', '$fn$;')
+const INSERT_LOCK_TRG = slice(LOCK_MIG, 'CREATE TRIGGER dtr_entries_hand_insert_lock_trg', 'EXECUTE FUNCTION public.dar__hand_cell_lock();')
+const FN = slice(LIVE_MIG, 'CREATE OR REPLACE FUNCTION public.apply_soundoff_to_dtr(', '$function$;')
 const REVIEW_FN = slice(MIG, 'CREATE OR REPLACE FUNCTION public.sa_coverup_reviews_guard_worked_cell()', '$function$;')
 const REVIEW_TRG = slice(MIG, 'CREATE TRIGGER sa_coverup_reviews_guard_worked_cell', 'EXECUTE FUNCTION public.sa_coverup_reviews_guard_worked_cell();')
 const PAYLOAD = `${FN}\n${REVIEW_FN}\n${REVIEW_TRG}`
@@ -46,6 +56,11 @@ const singleUpsert = `      INSERT INTO public.dtr_entries (guard_id, store_id, 
 `
 const upsertOnly = PAYLOAD.slice(0, a) + singleUpsert + PAYLOAD.slice(b + LOOP_TO.length)
 
+// CONTROL B1 + B2: the lock lines of the Start and End branches removed (the unlocked read before the upsert)
+const PRIOR_LOCK = /[ \t]*PERFORM public\.dar_claim_lock\(p_guard_id, v_work_date\);\n([ \t]*SELECT \* INTO v_prior FROM public\.dtr_entries\n[ \t]*WHERE guard_id = p_guard_id AND work_date = v_work_date)\n[ \t]*FOR UPDATE;/g
+if ((PAYLOAD.match(PRIOR_LOCK) ?? []).length !== 2) throw new Error('control: the locked read before the Start and End upserts is not in the payload')
+const noPriorLock = PAYLOAD.replace(PRIOR_LOCK, '$1;')
+
 const G = id(701), P1 = id(801), S1 = id(601), S2 = id(602)
 const DAY = '2026-07-20'
 const FILED_AT = `${DAY} 09:00+08`
@@ -62,11 +77,18 @@ CREATE TABLE public.dtr_confirmation_audit (id serial PRIMARY KEY, dtr_entry_id 
 CREATE TABLE public.sa_coverup_reviews (dtr_entry_id uuid PRIMARY KEY REFERENCES public.dtr_entries (id) ON DELETE CASCADE,
   pay_status text NOT NULL DEFAULT 'via_guard_payroll', notes text, reviewed_scope text);
 CREATE TABLE public.race_results (session text, outcome text);
--- stubs of the helpers the Day-Off branch calls (none of them is what is under test)
+CREATE TABLE public.history_records (id serial PRIMARY KEY, guard_id uuid, work_date date, resolution text);
+${LOCK_KEY_FN}
+${LOCK_FN}
+-- stubs of the helpers the function calls (none of them is what is under test)
+CREATE FUNCTION public.prescribed_hours_for_shift(uuid, date, text) RETURNS numeric LANGUAGE sql AS $$ SELECT NULL::numeric $$;
+CREATE FUNCTION public.duty_end_for_shift(uuid, date, text) RETURNS timestamptz LANGUAGE sql AS $$ SELECT NULL::timestamptz $$;
+CREATE FUNCTION public.dtr_is_extension(numeric, numeric, timestamptz, timestamptz, timestamptz) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.dar_owns_hours(p_det uuid, p_date date) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.soundoff_work_date(p_guard uuid, p_type text, p_at timestamptz) RETURNS date LANGUAGE sql AS $$ SELECT (p_at AT TIME ZONE 'Asia/Manila')::date $$;
 CREATE FUNCTION public.dtr_log_soundoff_refusal(uuid, date, timestamptz, timestamptz, numeric, text) RETURNS void LANGUAGE sql AS $$ SELECT $$;
-CREATE FUNCTION public.dtr_record_source_conflict(public.dtr_entries, text, text, timestamptz, timestamptz, numeric, text) RETURNS void LANGUAGE sql AS $$ SELECT $$;
+CREATE FUNCTION public.dtr_record_source_conflict(p_prior public.dtr_entries, text, p_resolution text, timestamptz, timestamptz, numeric, text) RETURNS void LANGUAGE sql AS
+  $$ INSERT INTO public.history_records (guard_id, work_date, resolution) VALUES ((p_prior).guard_id, (p_prior).work_date, p_resolution) $$;
 CREATE FUNCTION public.recompute_dtr_flags(uuid, date) RETURNS void LANGUAGE sql AS $$ SELECT $$;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
@@ -104,9 +126,9 @@ const insertCellAndAudit = `${cell}
 const insertReview = `INSERT INTO public.sa_coverup_reviews (dtr_entry_id, notes) SELECT id, 'old-site note' FROM public.dtr_entries WHERE guard_id = '${G}' AND work_date = '${DAY}';`
 const fileDayOff = `PERFORM public.apply_soundoff_to_dtr('${G}', '${S2}', NULL, NULL, 'day_off', '${FILED_AT}'::timestamptz, 0);`
 
-const raceOf = (s1Sql) => ({
+const raceOf = (s1Sql, s2Sql = fileDayOff) => ({
   s1: `BEGIN; ${asService} ${tryDo('s1', s1Sql)} ${WAIT_BLOCKED} COMMIT;`,
-  s2: `${GATE_SLEEPING} ${asService} ${tryDo('s2', fileDayOff)}`,
+  s2: `${GATE_SLEEPING} ${asService} ${tryDo('s2', s2Sql)}`,
 })
 const outcome = (session) => assert(`(SELECT outcome FROM public.race_results WHERE session = '${session}') = 'ok'`, `race: ${session} must be ok`)
 const cellIs = (det, store, msg) => assert(
@@ -116,6 +138,23 @@ const check = (det, store, msg) => `${asPostgres} ${outcome('s1')} ${outcome('s2
 const A1 = { setup: cell, race: raceOf(confirm) }
 const A2 = { race: raceOf(insertCellAndAudit) }
 const A3 = { setup: cell, race: raceOf(insertReview) }
+
+// B1 / B2 (#676): a hand edit commits while a Start / End is being filed. The insert lock trigger is in these arms only: with it, A2's sound-off would wait on the guard-day lock instead of on the
+// uncommitted row, which is not what A2 and its control prove.
+const insertLock = `${INSERT_LOCK_FN}\n${INSERT_LOCK_TRG}`
+const handInsert = `INSERT INTO public.dtr_entries (guard_id, store_id, detachment_id, work_date, status, source, manually_edited_at) VALUES ('${G}', '${S1}', '${P1}', '${DAY}', 'present', 'soundoff', now());`
+const startedCell = `INSERT INTO public.dtr_entries (guard_id, store_id, detachment_id, work_date, status, source, time_in) VALUES ('${G}', '${S1}', '${P1}', '${DAY}', 'present', 'soundoff', '${DAY} 07:00+08');`
+const handEdit = `UPDATE public.dtr_entries SET manually_edited_at = now() WHERE guard_id = '${G}' AND work_date = '${DAY}';`
+const fileEnd = `PERFORM public.apply_soundoff_to_dtr('${G}', '${S1}', '${P1}', 'DS', 'end', '${DAY} 19:00+08'::timestamptz, 12);`
+const fileStart = `PERFORM public.apply_soundoff_to_dtr('${G}', '${S1}', '${P1}', 'DS', 'start', '${DAY} 08:00+08'::timestamptz, NULL);`
+const B1 = { setup: insertLock, race: raceOf(handInsert, fileEnd) }
+const B2 = { setup: `${insertLock}\n${startedCell}`, race: raceOf(handEdit, fileStart) }
+const ENDED = `time_out = '${DAY} 19:00+08' AND hours_rendered = 12`
+const STARTED = `time_in = '${DAY} 08:00+08'`
+// the report reached the hand-edited cell, and the history holds exactly `records` (each one `overwritten`)
+const historyIs = (filled, records, msg) => `${asPostgres} ${outcome('s1')} ${outcome('s2')}
+  ${assert(`(SELECT manually_edited_at IS NOT NULL AND ${filled} FROM public.dtr_entries WHERE guard_id = '${G}' AND work_date = '${DAY}')`, `${msg}: the report must have completed the hand-edited cell`)}
+  ${assert(`(SELECT count(*) = ${records} AND count(*) FILTER (WHERE resolution = 'overwritten') = ${records} FROM public.history_records)`, `${msg}: expected ${records} overwritten record(s)`)}`
 
 export default {
   fixture,
@@ -140,6 +179,18 @@ export default {
       expect: 'pass',
     },
     {
+      name: 'B1 RACE (#676): an End is filed while a hand-edited cell with no hours is still uncommitted -> the End completes it and one overwritten record is written',
+      ...B1,
+      check: historyIs(ENDED, 1, 'B1'),
+      expect: 'pass',
+    },
+    {
+      name: 'B2 RACE (#676): a Start is filed while a hand edit of a started cell is uncommitted -> one overwritten record is written',
+      ...B2,
+      check: historyIs(STARTED, 1, 'B2'),
+      expect: 'pass',
+    },
+    {
       name: 'CONTROL A1 (one upsert statement, no lock): the same interleaving MOVES the cell to the home store, the audit row with it, so the race above really happened',
       payload: upsertOnly,
       ...A1,
@@ -158,6 +209,20 @@ export default {
       payload: noLock,
       ...A3,
       check: check(null, S2, 'control A3: without the lock the cell must have moved to S2 / no post (the race did not happen)'),
+      expect: 'pass',
+    },
+    {
+      name: 'CONTROL B1 (lock lines removed): the same interleaving completes the hand-edited cell and writes NO record, so the race above really happened',
+      payload: noPriorLock,
+      ...B1,
+      check: historyIs(ENDED, 0, 'control B1'),
+      expect: 'pass',
+    },
+    {
+      name: 'CONTROL B2 (lock lines removed): the same interleaving replaces the Start of the hand-edited cell and writes NO record',
+      payload: noPriorLock,
+      ...B2,
+      check: historyIs(STARTED, 0, 'control B2'),
       expect: 'pass',
     },
   ],

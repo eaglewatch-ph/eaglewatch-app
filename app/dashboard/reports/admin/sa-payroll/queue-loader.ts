@@ -51,14 +51,13 @@ export async function loadReviewerNames(
   if (unique.length === 0) return {}
   const { data } = await supabase
     .from('profiles')
-    .select('id, full_name, first_name, last_name, email')
+    .select('id, full_name, first_name, last_name')
     .in('id', unique)
   const out: Record<string, string> = {}
   for (const p of data ?? []) {
     out[p.id] =
       (p.full_name ?? '').trim() ||
       [p.first_name, p.last_name].filter(Boolean).join(' ').trim() ||
-      p.email ||
       'Reviewer'
   }
   return out

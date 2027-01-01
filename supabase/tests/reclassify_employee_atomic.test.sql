@@ -16,7 +16,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(124);
+select plan(126);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -303,6 +303,12 @@ select pg_temp.slot(16, 3, 'Supervisor');   -- a leftover slot that the failed c
 select throws_like($$ select pg_temp.rc(16, 'guard', 'sa', '{}', 1) $$, 'reclassify_sa_conflict%', 'a second SA at a store is a clean conflict');
 select is(pg_temp.etype(16) || pg_temp.nslots(16)::text || pg_temp.nhist(16)::text, 'guard10', 'conflict: the type, the history and the leftover slot are all as before (whole call rolled back)');
 select is((select count(*)::int from public.detachment_supervisors where detachment_id = pg_temp.d(1)), 2, 'conflict: D1''s roster is untouched');
+-- the same refusal with the guard's own login selected: a promotion from a site's list must not leave the roles changed
+insert into auth.users (id, email, aud, role) values (pg_temp.acc('a6'), 'pgtap-rc-a6@pgtap.invalid', 'authenticated', 'authenticated');
+update public.profiles set roles = array['guard'], status = 'active' where id = pg_temp.acc('a6');
+select pg_temp.mk(22, 'guard', 'on_duty', 'Security Guard', pg_temp.acc('a6'));
+select throws_like($$ select pg_temp.rc(22, 'guard', 'sa', array[pg_temp.acc('a6')], 1) $$, 'reclassify_sa_conflict%', 'a second SA with a login selected is refused too');
+select is(pg_temp.etype(22) || pg_temp.roles('a6')::text, 'guard{guard}', 'conflict: still a guard, login roles unchanged');
 -- a legacy holder: supervisor-typed, but sitting in the Security Assistant slot
 select pg_temp.mk(17, 'supervisor', 'on_duty', 'Supervisor');
 select pg_temp.slot(17, 6, 'Security Assistant');

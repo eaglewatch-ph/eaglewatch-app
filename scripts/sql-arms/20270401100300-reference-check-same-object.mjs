@@ -2,7 +2,8 @@
 //
 // 20270401100300_reference_check_same_object: enforce_storage_ref_not_retired treats a link rewritten to another form of the same object as
 // no new reference, and checks a value with an app link form for the one object it opens. Proved on the fixture of
-// 20261019121900-storage-retirements.mjs (imported, never edited): every non-control arm of that spec runs again on the new body.
+// 20261019121900-storage-retirements.mjs (imported, never edited): every non-control arm of that spec runs again on the new body
+// (its benchmark is replaced by one that compares the two bodies).
 import fs from 'node:fs'
 import base from './20261019121900-storage-retirements.mjs'
 import { asService, asAuth, asPostgres, assert } from './lib/kit.mjs'
@@ -171,11 +172,60 @@ const noShortcut = mutate(SAME, 'IF true THEN', 'shortcut')
 const noOneObject = mutate('unnest(v_refs, v_bks, v_links) AS u(ref, bk, link)', '(SELECT r.ref, r.bk, NULL::text AS link FROM unnest(v_refs, v_bks) AS r(ref, bk)) AS u', 'one-object')
 const tooLoose = mutate(SAME, `IF NOT coalesce(TG_OP = 'UPDATE' AND v_link IS NOT NULL, false) THEN`, 'loose')
 
+const pairwise = mutate('m.link = ANY (v_olds)', '(SELECT bool_or(public.media_link_canonical(o, v_bkt) = m.link) FROM jsonb_array_elements_text(v_o) AS o CROSS JOIN generate_series(1, 5))', 'pairwise')
+
+// ---- speed, against the body it replaces ------------------------------------------------------------------------------------------
+// Both bodies run on the same server, in turns, and the fastest of four rounds counts: a slow machine slows both, a slower body only one.
+// (The earlier spec's fixed 2 ms per row measured the machine: 0.6 ms on one, 2.2 ms on another, for the same code.)
+const MAX_RATIO = 3
+const speed = `
+${OLD_FN}
+CREATE TABLE public.zz_speed_old (id integer PRIMARY KEY, v text, vs text[]);
+CREATE TABLE public.zz_speed_new (id integer PRIMARY KEY, v text, vs text[]);
+CREATE TRIGGER a_old BEFORE INSERT OR UPDATE OF v, vs ON public.zz_speed_old FOR EACH ROW EXECUTE FUNCTION public.zz_barrier_old('v', 'scalar', 'photos', 'vs', 'array', 'photos');
+CREATE TRIGGER a_new BEFORE INSERT OR UPDATE OF v, vs ON public.zz_speed_new FOR EACH ROW EXECUTE FUNCTION public.enforce_storage_ref_not_retired('v', 'scalar', 'photos', 'vs', 'array', 'photos');
+RESET client_min_messages;
+DO $speed$
+DECLARE
+  t text;
+  t0 timestamptz;
+  r integer;
+  ins jsonb := '{}';
+  upd jsonb := '{}';
+  ms numeric;
+  ins_ratio numeric;
+  upd_ratio numeric;
+BEGIN
+  FOR r IN 0..4 LOOP   -- round 0 warms both bodies up and is not counted
+    FOREACH t IN ARRAY ARRAY['zz_speed_old', 'zz_speed_new'] LOOP
+      t0 := clock_timestamp();
+      EXECUTE format('INSERT INTO public.%I (id, v) SELECT g, $1 || g FROM generate_series(1, 2000) g', t) USING ${q(`${HOST}speed/`)} || r || '-';
+      ms := extract(epoch FROM clock_timestamp() - t0) * 1000;
+      IF r > 0 THEN ins := ins || jsonb_build_object(t, least(ms, (ins ->> t)::numeric)); END IF;
+      EXECUTE format('ALTER TABLE public.%I DISABLE TRIGGER USER', t);
+      EXECUTE format('UPDATE public.%I SET vs = (SELECT array_agg($1 || id || ''-a'' || e) FROM generate_series(1, 10) e) WHERE id <= 500', t) USING ${q(`${HOST}speed/`)} || r || '-';
+      EXECUTE format('ALTER TABLE public.%I ENABLE TRIGGER USER', t);
+      t0 := clock_timestamp();
+      EXECUTE format('UPDATE public.%I SET vs = (SELECT array_agg($1 || id || ''-b'' || e) FROM generate_series(1, 10) e) WHERE id <= 500', t) USING ${q(`${HOST}speed/`)} || r || '-';
+      ms := extract(epoch FROM clock_timestamp() - t0) * 1000;
+      IF r > 0 THEN upd := upd || jsonb_build_object(t, least(ms, (upd ->> t)::numeric)); END IF;
+      EXECUTE format('TRUNCATE public.%I', t);
+    END LOOP;
+  END LOOP;
+  ins_ratio := round((ins ->> 'zz_speed_new')::numeric / (ins ->> 'zz_speed_old')::numeric, 2);
+  upd_ratio := round((upd ->> 'zz_speed_new')::numeric / (upd ->> 'zz_speed_old')::numeric, 2);
+  RAISE NOTICE 'SPEED old and new body, ms: 2000 inserts %, 500 updates of a 10-link array %; ratios % and %', ins, upd, ins_ratio, upd_ratio;
+  IF ins_ratio IS NULL OR upd_ratio IS NULL OR ins_ratio >= ${MAX_RATIO} OR upd_ratio >= ${MAX_RATIO} THEN
+    RAISE EXCEPTION 'speed: the new body takes ${MAX_RATIO} times as long as the old one or more (insert %, array update %)', ins_ratio, upd_ratio;
+  END IF;
+END $speed$;
+`
+
 // every arm of the earlier spec that is not a control, on that spec's own chain with the new body on top (its own payload, when it has one,
-// gets the new migration on top)
+// gets the new migration on top). Its benchmark is replaced by the speed arm above.
 const ON_BASE = `${BASE_MIG}\n${CANON}\n${MIG}`
 const again = base.arms
-  .filter((a) => !/CONTROL|^pre-fix/.test(a.name))
+  .filter((a) => !/CONTROL|^pre-fix|^benchmark: /.test(a.name))
   .map((a) => ({ ...a, payload: a.payload === undefined ? ON_BASE : `${a.payload}\n${CANON}\n${MIG}` }))
 
 export default {
@@ -188,6 +238,8 @@ export default {
     { name: 'same object: sound-off markers are untouched, and retention date and reason survive convert and restore', check: markerChecks, expect: 'pass' },
     { name: 'same object: a row of a refusing table with a ledger row converts and restores', check: documentChecks, expect: 'pass' },
     { name: 'differential: over the shared fixture the new body differs only for the same object or a retired alternate name', check: differential, expect: 'pass' },
+    { name: `speed: the new body takes less than ${MAX_RATIO} times as long as the old one, for an insert and for a 10-link array update`, setup: 'SET client_min_messages = warning;', check: speed, expect: 'pass' },
+    { name: 'CONTROL a body that reads every old link again, five times, for each new one is too slow', payload: pairwise, setup: 'SET client_min_messages = warning;', check: speed, expectError: 'speed: the new body takes' },
     { name: 're-apply is a no-op: the guard accepts this file own body', payload: `${NEW}\n${MIG}`, check: upsertChecks, expect: 'pass' },
     { name: 'predecessor guard: a changed function makes the migration raise and change nothing', payload: `${PRED}\nCREATE OR REPLACE FUNCTION public.enforce_storage_ref_not_retired() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $f$ BEGIN RETURN NEW; END $f$;\n${MIG}`, check: '', expectError: 'guard_reference_same_object: enforce_storage_ref_not_retired is not the body' },
     { name: 'CONTROL without the same-object shortcut a restore stamps an intact row', payload: noShortcut, check: markerChecks, expectError: 'same object: ' },

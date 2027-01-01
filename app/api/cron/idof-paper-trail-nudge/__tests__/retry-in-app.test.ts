@@ -21,13 +21,18 @@ const sb = {
       return q
     }
     if (t === 'idof_entries') {
+      // Rows are given oldest first. Like PostgREST, limit/range cut the result and one response never exceeds 1,000 rows.
+      let from = 0
+      let size = 1000
       const q: Record<string, unknown> = {
         then: (res: (v: unknown) => unknown) => res({
-          data: h.rows ?? h.entryIds.map((id) => ({ id, reported_by: null, reported_by_employee_id: null, received_by: null, accounting_confirmed_at: null, detachment: { name: 'Alpha' } })),
+          data: (h.rows ?? h.entryIds.map((id) => ({ id, reported_by: null, reported_by_employee_id: null, received_by: null, accounting_confirmed_at: null, detachment: { name: 'Alpha' } }))).slice(from, from + size),
           error: null,
         }),
       }
-      for (const m of ['select', 'is', 'gte', 'lte', 'order', 'limit']) q[m] = () => q
+      for (const m of ['select', 'is', 'gte', 'lte', 'order']) q[m] = () => q
+      q.limit = (n: number) => { size = Math.min(n, size); return q }
+      q.range = (a: number, b: number) => { from = a; size = Math.min(b - a + 1, 1000); return q }
       return q
     }
     return settings.from(t)
@@ -102,5 +107,14 @@ describe('idof-paper-trail-nudge: a line split into parts (#809)', () => {
     ]
     await run()
     expect(notifyAdmins.mock.calls[0][0].body).toContain('Alpha (received by, accounting acknowledged).')
+  })
+
+  // Catches: the read stopping at the oldest 200 rows (or one 1,000-row response), so a newer line with missing paperwork
+  // behind a pile of completed ones is never read and nobody is reminded (#822).
+  it('still reports a newer incomplete line behind more than a page of completed older ones', async () => {
+    notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: true })
+    const done = { reported_by: 'x', received_by: 'x', accounting_confirmed_at: 'x' }
+    h.rows = [...Array.from({ length: 1000 }, (_, i) => part(`D${i}`, '2026-09-01', null, done)), part('E1', '2026-10-01', null)]
+    expect(await run()).toEqual({ fired: true, count: 1 })
   })
 })

@@ -20,6 +20,7 @@ import {
 } from '@/lib/idof/paper-trail-nudge'
 import { groupSplitLines } from '@/lib/idof/split-lines'
 import { assertAdminNoticeDelivered } from '@/lib/notifications/notice-delivered'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -54,23 +55,23 @@ export const GET = withCronHealth(idofPaperTrailNudge, async (sb) => {
 
   // Age off created_at; exclude sheet-backfilled/enriched rows (import_source set)
   // and anything before the paper-trail workflow launch. Oldest-first (most
-  // overdue lead the digest's top-5) + a hard row bound (safety, mirrors the
-  // discipline MAX_PER_RUN pattern).
-  const { data, error } = await sb
+  // overdue lead the digest's top-5). Every matching row is read, in pages
+  // (#822): complete rows match too, so any fixed bound would fill up with them
+  // and hide newer incomplete lines.
+  const data = await fetchAllRows<any>(() => sb
     .from('idof_entries')
     .select('id, reported_by, reported_by_employee_id, received_by, accounting_confirmed_at, import_source, created_at, detachment_id, request_type, post_assignment, idof_number, start_date, end_date, import_row_ref, augmentation_report_id, detachment:detachments!detachment_id(name)')
     .is('import_source', null)
     .gte('created_at', phtDayBoundsUtc(since).gteUtc)
     .lte('created_at', phtDayBoundsUtc(cutoff).lteUtc)
-    .order('created_at', { ascending: true })
-    .limit(200)
-  if (error) throw new Error(`idof_entries fetch failed: ${error.message}`)
+    .order('created_at', { ascending: true }),
+  ).catch((e: Error) => { throw new Error(`idof_entries fetch failed: ${e.message}`, { cause: e }) })
 
   // Every field name, in the order the digest lists them.
   const fieldOrder = missingPaperTrailFields({ reported_by: null, reported_by_employee_id: null, received_by: null, accounting_confirmed_at: null })
   const rows: NudgeRow[] = []
   // Group before dropping complete rows: a completed first part still gives the line its id.
-  for (const parts of groupSplitLines((data ?? []) as any[])) {
+  for (const parts of groupSplitLines(data)) {
     const gaps = new Set(parts.flatMap((p) => missingPaperTrailFields(p)))
     const missing = fieldOrder.filter((f) => gaps.has(f))
     if (missing.length === 0) continue

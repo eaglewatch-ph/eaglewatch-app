@@ -35,8 +35,18 @@ export function groupSplitLines<T extends SplitLinePart>(rows: readonly T[]): T[
   // One-to-one: a part has at most one successor and one predecessor, so two look-alike lines never merge into one.
   const next = new Map<T, T>()
   const continuation = new Set<T>()
+  // Only a row starting the day after `a` ends can continue it, so look there instead of scanning every row (callers pass thousands).
+  const startingOn = new Map<string, T[]>()
+  const key = (r: T, day: string) => `${r.detachment_id}|${r.created_at}|${day}`
+  for (const r of rows) {
+    const k = key(r, r.start_date)
+    const same = startingOn.get(k)
+    if (same) same.push(r)
+    else startingOn.set(k, [r])
+  }
   for (const a of rows) {
-    const b = rows.find((r) => !continuation.has(r) && continues(a, r))
+    if (!a.end_date) continue
+    const b = startingOn.get(key(a, addDaysPHT(a.end_date, 1)))?.find((r) => !continuation.has(r) && continues(a, r))
     if (!b) continue
     next.set(a, b)
     continuation.add(b)

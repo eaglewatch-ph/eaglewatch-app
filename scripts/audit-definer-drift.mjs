@@ -87,7 +87,7 @@
 //   npm run audit:definer-drift -- --json                # machine-readable
 //
 // The connection is a login that may execute the audit function (20260907102000): the weekly
-// checks use one that can only read the catalog (20270415100000). Read through
+// checks use one that can only read the catalog (20270415100200). Read through
 // scripts/lib/catalog-query.mjs, inside BEGIN READ ONLY.
 
 import { readFileSync, readdirSync } from 'node:fs'
@@ -152,7 +152,7 @@ function main() {
     console.error(`audit-definer-drift: FAILED to read production — ${read.detail}`)
     console.error(
       '  If this says the function does not exist, migration 20260907102000 has not been applied.\n' +
-        '  If it says permission denied, the login lacks EXECUTE on it (20270415100000).\n' +
+        '  If it says permission denied, the login lacks EXECUTE on it (20270415100200).\n' +
         '  If the query succeeded but returned nothing, the connection may be reaching a different\n' +
         '  database, or the function has been replaced by one that no longer selects itself.\n' +
         '  Either way this run verified NOTHING about production — treat it as red, not clean.',

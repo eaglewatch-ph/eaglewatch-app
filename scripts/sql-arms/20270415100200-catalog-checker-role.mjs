@@ -1,6 +1,6 @@
-// scripts/sql-arms/20270415100000-catalog-checker-role.mjs
+// scripts/sql-arms/20270415100200-catalog-checker-role.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
-// catalog_checker (supabase/migrations/20270415100000_catalog_checker_role.sql), the login the weekly checks use: it can run three
+// catalog_checker (supabase/migrations/20270415100200_catalog_checker_role.sql), the login the weekly checks use: it can run three
 // functions and read nothing else. Arms: the migration from zero and again over an existing role, what the role may do, what it is
 // refused, and the controls that prove the postcondition block can fail.
 //
@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import { assert, slice } from './lib/kit.mjs'
 
 const M = (name) => `supabase/migrations/${name}.sql`
-const MIGRATION = fs.readFileSync(M('20270415100000_catalog_checker_role'), 'utf8')
+const MIGRATION = fs.readFileSync(M('20270415100200_catalog_checker_role'), 'utf8')
 const AUDIT = M('20260907102000_security_definer_grant_audit_rpc')
 const REGISTRY = M('20261019121900_storage_retirements')
 

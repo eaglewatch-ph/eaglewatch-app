@@ -1,4 +1,4 @@
--- 20270415100000_catalog_checker_role.sql
+-- 20270415100200_catalog_checker_role.sql
 --
 -- The weekly checks (.github/workflows/definer-drift.yml) use a login that can only read the catalog: `catalog_checker`.
 -- It holds no table, column or sequence privilege, and may run exactly three functions in public:

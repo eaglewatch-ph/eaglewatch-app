@@ -2,7 +2,7 @@
 // Unit-tested in scripts/__tests__/orphan-photo-ref-invariant.test.ts; the runner's self-test proves the SQL actually
 // sees a new photo column, a function that stopped reading one, and a skipped column that went away.
 
-// The encoded-object row comes from public.encoded_photo_object_names() (20270415100000): photos-bucket objects whose name
+// The encoded-object row comes from public.encoded_photo_object_names() (20270415100200): photos-bucket objects whose name
 // encodeURI would escape. The safe-name pattern lives in that function only. supabase-js getPublicUrl() builds a photo's URL with
 // encodeURI(key). Until 20261019121500 (#1503) get_orphan_storage_paths() compared the URL suffix to storage.objects.name WITHOUT
 // decoding, so a photos-bucket object whose name holds anything else (a space, non-ASCII, '%', ...) was read as unreferenced and

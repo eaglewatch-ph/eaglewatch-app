@@ -151,5 +151,64 @@ select pg_temp.run(n, $q$with x as (update storage.objects set name = 'pgtap/ren
 select is((select string_agg(name, ',' order by name) from storage.objects where bucket_id = 'promotion-orders'), 'pgtap/linked',
           'after every account tried to rename and delete it, the one file is unchanged and nothing was added');
 
+-- ===== the functions ================================================================================================================================================
+-- catches: a function left to signed-in users or visitors (who could post their own amounts), or an internal step any caller can run on its own
+select is((select string_agg(r.role || ' ' || p.proname, ', ' order by p.proname, r.role)
+             from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            cross join (values ('anon'), ('authenticated'), ('service_role')) r(role)
+            where n.nspname = 'public' and has_function_privilege(r.role, p.oid, 'execute')
+              and p.proname in ('create_promotion_orders', 'find_promotion_orders', 'cancel_promotion_order', 'waive_promotion_change',
+                                'can_view_supervisor_records_for', 'can_edit_supervisor_orders_for', 'promotion_order_check_object', 'promotion_order_lock_request',
+                                'promotion_order_request_orders', 'promotion_order_lock_sites', 'promotion_order_lock_orders', 'promotion_order_newest',
+                                'promotion_order_recompute')),
+          'service_role cancel_promotion_order, service_role create_promotion_orders, service_role find_promotion_orders, service_role waive_promotion_change',
+          'only the server runs the four functions, and nothing runs the helpers');
+
+-- user 11: a super admin whose account is switched off. Sites 211-214 are for the accounts that may.
+insert into auth.users (id, email, aud, role) values (pg_temp.u(11), 'pgtap-po-11@pgtap.invalid', 'authenticated', 'authenticated');
+update public.profiles set status = 'inactive', roles = array['super_admin', 'admin'] where id = pg_temp.u(11);
+set local session_replication_role = replica;
+insert into public.detachments (id, name, area, city, client_id, status)
+select pg_temp.u(n), 'pgTAP orders site ' || n, 'NCR', 'Pgtap City', pg_temp.u(900), 'operational' from generate_series(211, 214) n;
+set local session_replication_role = origin;
+
+create function pg_temp.order_for(p_site int) returns jsonb language sql as $$
+  select jsonb_build_array(jsonb_build_object('order_date', '2001-03-01', 'header', jsonb_build_object('title', 'pgTAP order'), 'layout_version', 1,
+    'sites', jsonb_build_array(jsonb_build_object('detachment_id', pg_temp.u(p_site), 'detachment_name', 'pgTAP orders site',
+      'seen_order_id', null, 'lines', jsonb_build_array(jsonb_build_object('print_no', 1, 'name_printed', 'PO Person One', 'amount_source', 'none')))),
+    'signatures', jsonb_build_array(jsonb_build_object('role_label', 'Approved by', 'name_printed', 'PO Officer One')))) $$;
+-- the four functions as the server calls them for one account. p_order NULL: the order this account has just made
+create function pg_temp.four(p_actor uuid, p_key int, p_site int, p_order uuid) returns text language plpgsql as $$
+declare
+  r text;
+  o uuid;
+begin
+  r := pg_temp.run(0, format($q$select public.find_promotion_orders(%L, %L) ->> 'result'$q$, p_actor, pg_temp.u(p_key)));
+  r := r || ' ' || pg_temp.run(0, format($q$select public.create_promotion_orders(%L, %L, %L::jsonb) ->> 'result'$q$, p_actor, pg_temp.u(p_key), pg_temp.order_for(p_site)));
+  o := coalesce(p_order, (select id from public.promotion_orders where request_key = pg_temp.u(p_key)));
+  r := r || ' ' || pg_temp.run(0, format($q$select public.waive_promotion_change(%L, %L, %L, 'pgtap-b', 'pgTAP reason') ->> 'result'$q$,
+                                          p_actor, pg_temp.u(coalesce(case when p_order is null then p_site end, 201)), o));
+  r := r || ' ' || pg_temp.run(0, format($q$select public.cancel_promotion_order(%L, %L, 'pgTAP reason', 1) ->> 'result'$q$, p_actor, o));
+  return r;
+end $$;
+
+create temp table fn_before as
+  select concat_ws(' ', (select count(*) from public.promotion_orders), (select count(*) from public.promotion_order_waivers),
+                   (select count(*) from public.promotion_order_counters), (select state from public.promotion_orders where id = pg_temp.u(301))) as s;
+-- catches: the account check missing or too wide. Every call is one that would write: a new order on a free site, and the fixture's order 301
+select is((select string_agg(a.who || ': ' || pg_temp.four(a.id, 330 + a.n, 214, pg_temp.u(301)), '; ' order by a.n)
+             from (values (1, 'materials only', pg_temp.u(5)), (2, 'view without edit', pg_temp.u(6)), (3, 'all closed', pg_temp.u(7)), (4, 'supervisor', pg_temp.u(8)),
+                          (5, 'sa', pg_temp.u(9)), (6, 'guard', pg_temp.u(10)), (7, 'switched off', pg_temp.u(11)), (8, 'nobody', null::uuid)) a(n, who, id)),
+          (select string_agg(who || ': ' || rtrim(repeat('SQLSTATE 42501 ', 4)), '; ' order by n)
+             from unnest(array['materials only', 'view without edit', 'all closed', 'supervisor', 'sa', 'guard', 'switched off', 'nobody']) with ordinality w(who, n)),
+          'accounts without edit of Materials and view of Clients or HR are refused by all four');
+select is((select concat_ws(' ', (select count(*) from public.promotion_orders), (select count(*) from public.promotion_order_waivers),
+                   (select count(*) from public.promotion_order_counters), (select state from public.promotion_orders where id = pg_temp.u(301)))),
+          (select s from fn_before), 'and they wrote nothing');
+-- catches: the account check locking out the people who work with orders (user 3 has only the Clients view, user 4 only the HR view)
+select is((select string_agg(pg_temp.four(pg_temp.u(n), 320 + n, 210 + n, null), '; ' order by n) from generate_series(1, 4) n),
+          rtrim(repeat('none saved saved cancelled; ', 4), '; '),
+          'a super admin, a department manager and admins with Materials and one of the two views are served');
+
 select * from finish();
 rollback;

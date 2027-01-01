@@ -69,7 +69,15 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
         credentials: credentials(),
       })
       if (seq !== reqSeq.current) return // superseded by a newer search
-      if ('error' in res) { setError(res.error); return }
+      if ('error' in res) {
+        setError(res.error)
+        // The previous search's matches must not stay saveable under a new location; only a searched pin stays on the map.
+        setSites([])
+        setSelectedId(null)
+        setSearchedGuardYears(null)
+        setOrigin(coords ? { ...coords, label: 'Pinned location', precision: 'manual' } : null)
+        return
+      }
       setOrigin(res.origin)
       setSites(res.sites)
       setSearchedGuardYears(res.searchedGuardYears)

@@ -5,7 +5,8 @@
 --   tell: two identical presses at the same moment both read an empty history, and the second waits for the batch lock. A fresh save's answer is as before.
 -- The body is the one of 20270402100200 with that one key.
 --
--- The app before this file works with it (an extra key). The app after it reads a missing repeat as not a repeat.
+-- ORDER: apply BEFORE the app code that goes with this file, so before the merge. The old app works with it (it ignores the extra key); the new app on the old
+-- function would log a repeated save as a first one.
 --
 -- ROLLBACK: run the "create or replace" of timesheet_save_days in 20270402100200 again. The grants stay.
 --

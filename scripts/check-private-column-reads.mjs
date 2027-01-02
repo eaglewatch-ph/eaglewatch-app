@@ -16,8 +16,9 @@
 // ADDING A COLUMN. A column that is not in OPEN below is refused, new ones included, until someone decides: list it here
 // only when the migration that adds it also grants it to logins.
 //
-// NOT SEEN: `.rpc()` and view bodies (they are not reads of these tables from app code); whether the callers of a marked
-// function really pass the service-role client (look at every caller before writing a marker).
+// NOT SEEN: `.rpc()` bodies (closed columns there: supabase/tests/rls_functions_closed_columns.test.sql) and view bodies
+// (proved by the migration at apply time); whether the callers of a marked function really pass the service-role client
+// (look at every caller before writing a marker).
 //
 // TypeScript AST (`typescript` package), so it needs `npm ci`: checks.yml, never static-guards.yml.
 // Usage: node scripts/check-private-column-reads.mjs

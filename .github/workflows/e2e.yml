@@ -2,8 +2,10 @@ name: E2E (Playwright)
 
 # Runs the Playwright e2e suite against an EPHEMERAL local Supabase stack built
 # inside the GitHub runner (Docker). Cost $0, fully isolated, can never touch
-# prod: every credential is a public local demo key committed in
-# e2e/fixtures/test-env.sh, and the seed/test helpers refuse any non-local URL.
+# prod: every credential is a local-only one (the synthetic values committed in
+# e2e/fixtures/test-env.sh, plus the running stack's own new-format API keys,
+# read by e2e/fixtures/local-api-keys.sh), and the seed/test helpers refuse any
+# non-local URL.
 #
 # Flow (mirrors the local loop in e2e/README.md):
 #   supabase start  → containers up
@@ -11,7 +13,8 @@ name: E2E (Playwright)
 #   seed-db.mjs     → fixed-UUID admin/supervisor/guards/detachments
 #   playwright test → boots `npm run dev` (:4000) + runs the suite
 #
-# No GitHub secrets/variables required — the env is the committed test-env.sh.
+# No GitHub secrets/variables required — the env is the committed test-env.sh and
+# the local stack's keys.
 
 # Cost control: this suite is ~19 runner-minutes per run (27-29 of wall-clock
 # — see the timeout note below; since 2026-12-12 three parallel shards of about 10 minutes each, ~11 of wall-clock). To avoid burning the monthly Actions allowance,
@@ -301,7 +304,7 @@ jobs:
 
       - name: Seed fixtures
         run: |
-          set -a; . e2e/fixtures/test-env.sh; set +a
+          set -a; . e2e/fixtures/test-env.sh; . e2e/fixtures/local-api-keys.sh; set +a
           node e2e/fixtures/seed-db.mjs
 
       - name: Build the app (production)
@@ -317,7 +320,7 @@ jobs:
         # self-restarts. NEXT_PUBLIC_* values are baked in at build, so the
         # build sources the same test env as the suite.
         run: |
-          set -a; . e2e/fixtures/test-env.sh; set +a
+          set -a; . e2e/fixtures/test-env.sh; . e2e/fixtures/local-api-keys.sh; set +a
           npm run build
 
       - name: Run Playwright suite
@@ -343,7 +346,7 @@ jobs:
           # Manual runs only (see the header): record every attempt.
           E2E_TRACE_ALL: ${{ inputs.trace_all && '1' || '' }}
         run: |
-          set -a; . e2e/fixtures/test-env.sh; set +a
+          set -a; . e2e/fixtures/test-env.sh; . e2e/fixtures/local-api-keys.sh; set +a
           scripts/sample-memory.sh "$RUNNER_TEMP/memory.log" &
           sampler=$!
           # --project=chromium, NOT a bare `playwright test`. The config also

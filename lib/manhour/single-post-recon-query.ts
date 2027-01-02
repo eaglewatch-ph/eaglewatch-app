@@ -1,7 +1,8 @@
 // lib/manhour/single-post-recon-query.ts — fetch the single-post recon views (service-role admin client).
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { DtrRow, SoundoffRow } from '@/lib/manhour/single-post-recon'
-import { addDaysPHT, eachDayPHT, phtDayBoundsUtc, todayPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, eachDayPHT, phtDayBoundsUtc } from '@/lib/datetime/pht'
+import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { fetchAllRows, fetchAllRowsConcurrent } from '@/lib/dashboard/fetch-all-rows'
 import { runWindowed } from '@/lib/supabase/chunked-in'
 
@@ -52,7 +53,7 @@ export async function fetchSinglePostReconData(
     const between = (start: string, end: string) =>
       soundoffQuery().gte('submitted_at', dayStart(start)).lt('submitted_at', dayStart(end))
     const windows = eachDayPHT(addDaysPHT(from, -1), to).map((day) => () => between(day, addDaysPHT(day, 1)))
-    const today = todayPHT()
+    const today = getRequestTodayPHT()
     let lateFrom = addDaysPHT(to, 1)
     for (let next = addDaysPHT(lateFrom, LATE_END_WINDOW_DAYS); next <= today; next = addDaysPHT(next, LATE_END_WINDOW_DAYS)) {
       const start = lateFrom

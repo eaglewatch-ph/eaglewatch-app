@@ -4,7 +4,7 @@
 // old site) are supabase/tests/guard_soundoff_locked_writes.test.sql and cannot show what only a second session can: a cell that gets old-site history WHILE the Day-Off is being filed. The owner rule
 // (R1-B2): a cell with a confirmation audit row or a cover-up review keeps its post and store, because both side tables read through the cell's CURRENT scope.
 // THE WORLD is a mini-schema (dtr_entries, dtr_confirmation_audit, sa_coverup_reviews, guard_soundoffs, a log of the history records, plus stubs of the helpers the function calls); the payload is the
-// REAL apply_soundoff_to_dtr() of 20270413100000 (#676, the newest body) and the review trigger of 20270117100700, cut by markers; the guard-day lock functions and the insert lock trigger are the REAL
+// REAL apply_soundoff_to_dtr() of 20270418100100 (#796, the newest body) and the review trigger of 20270117100700, cut by markers; the guard-day lock functions and the insert lock trigger are the REAL
 // ones of 20270116210000. Guard G holds a worked cell at post P1 / store S1; the Day-Off is filed for the guard's home store S2 with no post.
 //   A1  a supervisor confirmation is in flight: s1 updates the cell and inserts its audit row, uncommitted; s2 files the Day-Off, waits, s1 commits -> the cell keeps P1 / S1.
 //   A2  (R3-B3) the cell itself is still uncommitted: s1 INSERTs the cell and its audit row; s2's Day-Off finds no committed cell to lock, waits on the insert, s1 commits -> the cell keeps P1 / S1.
@@ -21,7 +21,7 @@
 import { slice, id, asService, asPostgres, assert } from './lib/kit.mjs'
 
 const MIG = 'supabase/migrations/20270117100700_dayoff_replaces_cell_scope.sql'
-const LIVE_MIG = 'supabase/migrations/20270413100000_typed_hours_stay.sql'
+const LIVE_MIG = 'supabase/migrations/20270418100100_dayoff_refusal_logged.sql'
 const LOCK_MIG = 'supabase/migrations/20270116210000_dar_payroll_claims.sql'
 const LOCK_KEY_FN = slice(LOCK_MIG, 'CREATE OR REPLACE FUNCTION public.dar_claim_lock_key(', '$fn$;')
 const LOCK_FN = slice(LOCK_MIG, 'CREATE OR REPLACE FUNCTION public.dar_claim_lock(', '$fn$;')

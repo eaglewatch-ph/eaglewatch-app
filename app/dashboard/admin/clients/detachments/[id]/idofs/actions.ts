@@ -17,14 +17,21 @@ import { IDOF_INFORMED_BY_EMBED, informedByName } from '@/lib/idof/informed-by'
 import { ACK_BY_NAME_TOO_LONG, ackByNameTooLong, cleanAckByName } from '@/lib/idof/confirmed-by-name'
 import { notifyAccountingAfterIdofWrite, idofCountsChanged } from '@/lib/idof/accounting-notify'
 import type { IdofEntryLike } from '@/lib/idof/history-row'
-import { parseIdofForm, parseAutoCloseAnswer } from './parse-idof-form'
+import { parseIdofForm, parseAutoCloseAnswer, loadedLineKey } from './parse-idof-form'
 import { validateIdof, applySyntheticEndDate } from './validate-idof'
-import { saveIdofViaRpc, afterIdofWrite, type IdofSaveResult, type RpcSaved } from './save-idof'
+import { saveIdofViaRpc, afterIdofWrite, IDOF_STALE, type IdofSaveResult, type RpcSaved } from './save-idof'
 import { UUID_RE } from '@/lib/uuid'
+import { isRealDate } from '@/lib/detachments/termination'
+import { changeIdofHoursViaRpc, undoIdofHoursViaRpc, type IdofHoursLine, type IdofHoursUndo } from './idof-hours-change'
 
-/** The store closed itself (auto-close) before this save landed: the line is saved, and the admin is told once on the next page. */
+/** The store closed itself (auto-close) before this save landed: the line is saved, and the admin is told once. */
+function closedStoreDate(saved: RpcSaved): string | undefined {
+  return saved.storeStatus === 'terminated' && saved.storeEndDate ? saved.storeEndDate : undefined
+}
+
 function withClosedStoreNotice(url: string, saved: RpcSaved): string {
-  return saved.storeStatus === 'terminated' && saved.storeEndDate ? withQueryParam(url, 'idofStoreClosed', saved.storeEndDate) : url
+  const closedOn = closedStoreDate(saved)
+  return closedOn ? withQueryParam(url, 'idofStoreClosed', closedOn) : url
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,6 +47,13 @@ async function fetchDetachmentName(supabase: any, detachmentId: string): Promise
 function readKeptPhotoUrls(fd: FormData): string[] {
   return (fd.getAll('photo_urls_keep') as string[]).filter((s) => typeof s === 'string' && s.length > 0)
 }
+
+// What the View window (IdofRowActions) has no inputs for. Its save (quick_edit) leaves these out of the payload, so the stored
+// values stay; the full Edit form writes them as posted.
+const NOT_IN_QUICK_EDIT = [
+  'photo_urls', 'reported_by', 'reported_by_employee_id', 'reported_date', 'received_by', 'received_date',
+  'accounting_informed_at', 'accounting_confirmed_at', 'accounting_confirmed_by_name',
+]
 
 // The guarded form (useUnsavedChangesGuard) sends history=replace when its guard history entry is on top: the
 // redirect then replaces that entry instead of leaving [.., form, guard, dest] (Back would show the form twice).
@@ -134,6 +148,8 @@ export async function updateIdof(
   if ((beforeRow as { augmentation_report_id?: string | null } | null)?.augmentation_report_id) {
     return { error: 'This entry is owned by an approved augmentation report. Edit it from the report queue instead.' }
   }
+  // Refused when the line changed since the form was opened (or cannot be read): loadedLineKey says what is compared.
+  if (!beforeRow || formData.get('loaded_line') !== loadedLineKey(beforeRow)) return { error: IDOF_STALE }
   // Validated after the report-owned guard so that denial keeps its own text; the
   // raw start_date again (blank falls back to today in the parser).
   const invalid = validateIdof(
@@ -142,11 +158,14 @@ export async function updateIdof(
   )
   if (invalid) return invalid
   // Imported rows keep their synthesized end date unless a real one is typed.
-  const payload = applySyntheticEndDate(basePayload, beforeRow as { synthetic_end_date?: boolean | null } | null)
+  const payload: Record<string, unknown> = { ...applySyntheticEndDate(basePayload, beforeRow as { synthetic_end_date?: boolean | null } | null) }
+  if (formData.get('quick_edit') === '1') for (const key of NOT_IN_QUICK_EDIT) delete payload[key]
   const before = await snapshotStandards(supabase, detachmentId)
+  const { hours_per_day, start_date, end_date } = beforeRow as { hours_per_day?: number | null; start_date?: string | null; end_date?: string | null }
   const saved = await saveIdofViaRpc({
     op: 'update', detachmentId, idofId, actorId: gate.access.userId, payload, answer: parseAutoCloseAnswer(formData),
-    // the action's synthetic-date decision was made on the unlocked read above: the RPC refuses (stale) if the row changed since
+    // the synthetic-date decision and the loaded_line comparison were made on the unlocked read above: the RPC refuses (stale) if the row changed since
+    expectLine: { hours_per_day: hours_per_day ?? null, start_date: start_date ?? null, end_date: end_date ?? null },
     expectSynthetic: (beforeRow as { synthetic_end_date?: boolean | null } | null)?.synthetic_end_date ?? null,
   })
   if (!('id' in saved)) return saved
@@ -156,7 +175,7 @@ export async function updateIdof(
   const prev = beforeRow as IdofEntryLike | null
   const isImported = prev?.import_source != null
   const countsChanged = !!prev && !isImported
-    && idofCountsChanged(prev, { ...prev, ...(payload as object) } as IdofEntryLike)
+    && idofCountsChanged(prev, { ...prev, ...payload } as IdofEntryLike)
 
   afterIdofWrite(async () => {
     const detachmentName = await fetchDetachmentName(supabase, detachmentId)
@@ -168,6 +187,11 @@ export async function updateIdof(
     }
   })
 
+  // The View window stays where it is: a redirect would drop ?tab and remount the store form (losing unsaved typing). It tags the URL itself.
+  if (formData.get('quick_edit') === '1') {
+    revalidatePath(`/dashboard/admin/clients/detachments/${detachmentId}`)
+    return { saved: { storeClosedOn: closedStoreDate(saved) } }
+  }
   redirectAfterSave(withClosedStoreNotice(withQueryParam(`/dashboard/admin/clients/detachments/${detachmentId}`, 'idofSaved', detachmentId), saved), formData)
 }
 
@@ -251,64 +275,75 @@ export async function unflagIdof(detachmentId: string, idofId: string): Promise<
   revalidatePath(`/dashboard/admin/clients/detachments/${detachmentId}`)
 }
 
+/** The detachment page and every SA client portal that reads idof_entries (add a new client's paths when its portal is added). */
+function revalidateIdofHoursPages(detachmentId: string): void {
+  for (const p of [
+    '/dashboard/reports/securityassistant/mcdonalds/manpower',
+    '/dashboard/reports/securityassistant/planet-sports/manpower',
+    '/dashboard/reports/securityassistant/mcdonalds/soundoff',
+    '/dashboard/reports/securityassistant/planet-sports/soundoff',
+  ]) revalidatePath(p)
+  revalidatePath(`/dashboard/admin/clients/detachments/${detachmentId}`)
+}
+
+type IdofHoursRow = { id: string; idof_number: string | null; hours_per_day?: number | null }
+
+/** For the audit entries only, so a failed read leaves them without an IDOF number instead of failing the change. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function readIdofHoursRows(supabase: any, detachmentId: string, ids: string[]): Promise<Map<string, IdofHoursRow>> {
+  const { data, error } = await supabase
+    .from('idof_entries').select('id, idof_number, hours_per_day').in('id', ids).eq('detachment_id', detachmentId)
+  if (error) console.error('[idof-hours] audit read failed', { detachmentId, error })
+  return new Map(((data ?? []) as IdofHoursRow[]).map((r) => [r.id, r]))
+}
+
+const validHours = (h: number): boolean => Number.isFinite(h) && h > 0 && h <= 24
+
 /**
- * Reconcile a shift's IDOF hours_per_day to the configured duty-window length.
- * The IDOF is the SIGNED record — this is a confirmed, audited write, never a
- * silent one. Admin-only (Q3): role check + Clients section-edit gate.
- * Updates every selected contributing row (multi-row stores), each audited.
+ * Reconcile a shift's IDOF hours to the configured duty-window length, FROM A DATE: each line keeps its old hours before
+ * `fromDate` (the RPC ends it the day before and starts a copy). The IDOF is the SIGNED record — this is a confirmed,
+ * audited write, never a silent one. Active admin with Clients section-edit (the write runs as service_role).
  *
- * `shift` is caller-attested (used only for audit metadata); the DB read is
- * scoped by `idofIds` + `detachmentId`, not by shift — the caller passes the
- * rows it already resolved for the shift.
+ * `shift` is caller-attested (used only for audit metadata); `lines` are the rows as the screen showed them, and the RPC
+ * refuses the whole change if any of them reads differently now. `undo` is what restoreIdofHours takes back.
  */
 export async function matchIdofHours(input: {
   detachmentId: string
   shift: 'ds' | 'ns'
-  idofIds: string[]
+  lines: IdofHoursLine[]
+  /** YYYY-MM-DD, today or earlier in PHT: the button settles a difference that exists today. */
+  fromDate: string
   newHours: number
   reason?: string
   // Default true. A caller that router.refresh()es itself passes false so the
   // action response doesn't also carry a full re-render (bulkResolveDrift loops
   // this per item; DutyCells' popover has no refresh and keeps the default).
   revalidate?: boolean
-}): Promise<{ ok?: true; error?: string }> {
+}): Promise<{ ok?: true; error?: string; undo?: IdofHoursUndo; unchanged?: true }> {
   await requireAdmin()
-  const gate = await requireSectionEdit('clients')
-  if (!gate.ok) return { error: 'You do not have permission to edit the signed IDOF record.' }
+  const gate = await requireAdminSectionEdit('clients', 'edit IDOF lines')
+  if (!gate.ok) return { error: gate.error }
 
-  const { detachmentId, shift, idofIds, newHours, reason } = input
-  if (!Number.isFinite(newHours) || newHours <= 0 || newHours > 24) return { error: 'Invalid hours value.' }
-  if (!idofIds.length) return { error: 'No IDOF rows selected.' }
+  const { detachmentId, shift, lines, fromDate, newHours, reason } = input
+  if (!validHours(newHours)) return { error: 'Invalid hours value.' }
+  if (!lines?.length) return { error: 'No IDOF rows selected.' }
+  if (typeof fromDate !== 'string' || !isRealDate(fromDate)) return { error: 'Pick the date the new hours start on.' }
+  if (fromDate > getRequestTodayPHT()) return { error: 'The new hours cannot start after today.' }
 
   const supabase = await createClient()
-  const { data: rows, error: readErr } = await supabase
-    .from('idof_entries')
-    .select('id, hours_per_day, idof_number, detachment_id')
-    .in('id', idofIds)
-    .eq('detachment_id', detachmentId)
-  if (readErr) return { error: readErr.message }
-
-  // hours_per_day is exact `numeric`; duty hours are whole/half-hour increments
-  // (exactly representable), so strict `!==` is safe and deliberately mirrors
-  // isDutyIdofDrift() — the resolve action and the drift signal stay in lockstep.
-  const targets = ((rows ?? []) as { id: string; hours_per_day: number; idof_number: string | null }[])
-    .filter((r) => Number(r.hours_per_day) !== newHours)
-  if (!targets.length) return { ok: true } // idempotent no-op
-
   const before = await snapshotStandards(supabase, detachmentId)
-  const { error: upErr } = await supabase
-    .from('idof_entries')
-    .update({ hours_per_day: newHours } as never)
-    .in('id', targets.map((r) => r.id))
-  if (upErr) return { error: upErr.message }
+  const changed = await changeIdofHoursViaRpc({
+    detachmentId, lines, fromDate, before: null, after: newHours, actorId: gate.access.userId,
+  })
+  if ('error' in changed) return { error: changed.error }
+  if (!changed.lines.length) return { ok: true, unchanged: true } // every line already had these hours: nothing written
 
   // Stamp the deliberate reconciliation (when + who) for the "Last reconciled"
   // indicator. Non-fatal: the IDOF rows are already updated, so a failed stamp
   // only leaves the indicator stale — log instead of failing the whole resolve.
-  const { data: { user: stampUser } } = await supabase.auth.getUser()
   const { error: stampErr } = await supabase
     .from('detachments')
-    .update({ drift_reconciled_at: new Date().toISOString(), drift_reconciled_by: stampUser?.id ?? null } as never)
+    .update({ drift_reconciled_at: new Date().toISOString(), drift_reconciled_by: gate.access.userId } as never)
     .eq('id', detachmentId)
   if (stampErr) console.error('[matchIdofHours] drift_reconciled stamp failed', { error: stampErr })
 
@@ -319,88 +354,55 @@ export async function matchIdofHours(input: {
     const detachmentName = await fetchDetachmentName(supabase, detachmentId)
     await notifyAfterIDOFWrite(supabase, detachmentId, before, { op: 'update', detachmentName })
 
-    for (const r of targets) {
+    const rows = await readIdofHoursRows(supabase, detachmentId, changed.lines.map((l) => l.id))
+    for (const l of changed.lines) {
       await logAuditEvent({
         action: AUDIT_ACTIONS.idof.hours_match,
         resourceType: 'idof_entry',
-        resourceId: r.id,
+        resourceId: l.id,
         metadata: {
-          detachment_id: detachmentId, shift, idof_number: r.idof_number,
-          from: Number(r.hours_per_day), to: newHours, reason: reason ?? null,
+          detachment_id: detachmentId, shift, idof_number: rows.get(l.id)?.idof_number ?? null,
+          from_date: fromDate, idof_id: l.id, new_idof_id: l.new_id,
+          from: l.old_hours, to: newHours, reason: reason ?? null,
         },
       })
     }
   })
 
   // revalidate:false — the caller (bulkResolveDrift → BulkResolveDrift modal) router.refresh()es (one render per click).
-  if (input.revalidate !== false) {
-    // SA manpower + soundoff pages read idof_entries directly; enumerate every SA
-    // client portal here (add a new client's paths when its portal is added).
-    for (const p of [
-      '/dashboard/reports/securityassistant/mcdonalds/manpower',
-      '/dashboard/reports/securityassistant/planet-sports/manpower',
-      '/dashboard/reports/securityassistant/mcdonalds/soundoff',
-      '/dashboard/reports/securityassistant/planet-sports/soundoff',
-    ]) revalidatePath(p)
-    revalidatePath(`/dashboard/admin/clients/detachments/${detachmentId}`)
-  }
-  return { ok: true }
+  if (input.revalidate !== false) revalidateIdofHoursPages(detachmentId)
+  return { ok: true, undo: changed }
 }
 
 /**
- * Reverse a previous `matchIdofHours` (the "Set IDOF" / bulk IDOF direction):
- * restore each contributing IDOF row to its own pre-resolve hours, re-snapshot
- * + notify tier-crossing, clear the reconciliation stamp (the resolve no longer
- * stands), and audit each row under `idof.hours_unmatch`. Admin-only — this
- * rewrites SIGNED records. `rows` carries the prior hours the caller captured
- * before the resolve (rows may have differed, so each is restored individually).
+ * Reverse a previous `matchIdofHours` (the "Set IDOF" / bulk IDOF direction): the RPC deletes each copy and gives the
+ * first line back its end date and hours, or refuses everything when a line changed since. Then re-snapshot + notify
+ * tier-crossing, clear the reconciliation stamp (the resolve no longer stands), and audit each line under
+ * `idof.hours_unmatch`. Same gate as matchIdofHours — this rewrites SIGNED records.
  */
 export async function restoreIdofHours(input: {
   detachmentId: string
   shift: 'ds' | 'ns'
-  rows: { idofId: string; priorHours: number }[]
+  undo: IdofHoursUndo
   reason?: string
   /** Default true. undoMatchIdofHours passes false: the bulk modal's doUndoIdof router.refresh()es itself. */
   revalidate?: boolean
 }): Promise<{ ok?: true; error?: string }> {
   await requireAdmin()
-  const gate = await requireSectionEdit('clients')
-  if (!gate.ok) return { error: 'You do not have permission to edit the signed IDOF record.' }
+  const gate = await requireAdminSectionEdit('clients', 'edit IDOF lines')
+  if (!gate.ok) return { error: gate.error }
 
-  const { detachmentId, shift, rows, reason } = input
-  if (!rows.length) return { error: 'No IDOF rows to restore.' }
-  for (const r of rows) {
-    if (!Number.isFinite(r.priorHours) || r.priorHours <= 0 || r.priorHours > 24) {
-      return { error: 'Invalid prior hours value.' }
-    }
-  }
+  const { detachmentId, shift, undo, reason } = input
+  if (!undo?.lines?.length || !undo.changedAt) return { error: 'No IDOF rows to restore.' }
+  // The undo data came back from the browser: never let it write hours the change itself would refuse.
+  if (!undo.lines.every((l) => validHours(Number(l.old_hours)))) return { error: 'Invalid prior hours value.' }
 
   const supabase = await createClient()
-  const priorById = new Map(rows.map((r) => [r.idofId, r.priorHours]))
-  const { data: current, error: readErr } = await supabase
-    .from('idof_entries')
-    .select('id, hours_per_day, idof_number, detachment_id')
-    .in('id', Array.from(priorById.keys()))
-    .eq('detachment_id', detachmentId)
-  if (readErr) return { error: readErr.message }
-
-  const targets = ((current ?? []) as { id: string; hours_per_day: number; idof_number: string | null }[])
-    .filter((r) => priorById.has(r.id) && Number(r.hours_per_day) !== priorById.get(r.id))
-  if (!targets.length) return { ok: true } // idempotent no-op (already at prior hours)
-
   const before = await snapshotStandards(supabase, detachmentId)
-  // Restore each row to its own prior hours (one update per row — priors differ).
-  // On a mid-loop failure we bail BEFORE clearing the stamp below: a partial
-  // restore deliberately leaves drift_reconciled_at/_by set, so the indicator
-  // keeps reflecting the last COMPLETE reconciliation rather than a half-undone
-  // state. A retry is safe — already-restored rows fall out via the no-op filter.
-  for (const t of targets) {
-    const { error: upErr } = await supabase
-      .from('idof_entries')
-      .update({ hours_per_day: priorById.get(t.id) } as never)
-      .eq('id', t.id)
-    if (upErr) return { error: upErr.message }
-  }
+  // Read before the undo: it deletes the copies, whose hours are the "from" of each audit entry.
+  const rows = await readIdofHoursRows(supabase, detachmentId, undo.lines.map((l) => l.new_id ?? l.id))
+  const res = await undoIdofHoursViaRpc({ detachmentId, undo })
+  if (res.error) return { error: res.error }
 
   // The reconciliation no longer stands → clear both stamp columns.
   const { error: stampErr } = await supabase
@@ -415,29 +417,90 @@ export async function restoreIdofHours(input: {
     const detachmentName = await fetchDetachmentName(supabase, detachmentId)
     await notifyAfterIDOFWrite(supabase, detachmentId, before, { op: 'update', detachmentName })
 
-    for (const t of targets) {
+    for (const l of undo.lines) {
+      const was = rows.get(l.new_id ?? l.id)
       await logAuditEvent({
         action: AUDIT_ACTIONS.idof.hours_unmatch,
         resourceType: 'idof_entry',
-        resourceId: t.id,
+        resourceId: l.id,
         metadata: {
-          detachment_id: detachmentId, shift, idof_number: t.idof_number,
-          from: Number(t.hours_per_day), to: priorById.get(t.id), reason: reason ?? 'Undo reconciliation',
+          detachment_id: detachmentId, shift, idof_number: was?.idof_number ?? null,
+          idof_id: l.id, new_idof_id: l.new_id,
+          from: was?.hours_per_day == null ? null : Number(was.hours_per_day), to: l.old_hours,
+          reason: reason ?? 'Undo reconciliation',
         },
       })
     }
   })
 
   // revalidate:false — the caller (undoMatchIdofHours → BulkResolveDrift doUndoIdof) router.refresh()es (one render per click).
-  if (input.revalidate !== false) {
-    for (const p of [
-      '/dashboard/reports/securityassistant/mcdonalds/manpower',
-      '/dashboard/reports/securityassistant/planet-sports/manpower',
-      '/dashboard/reports/securityassistant/mcdonalds/soundoff',
-      '/dashboard/reports/securityassistant/planet-sports/soundoff',
-    ]) revalidatePath(p)
-    revalidatePath(`/dashboard/admin/clients/detachments/${detachmentId}`)
-  }
+  if (input.revalidate !== false) revalidateIdofHoursPages(detachmentId)
+  return { ok: true }
+}
+
+/**
+ * "Hours changed on a date" from the store's IDOF list: correct one line's hours before a date and from it. Unlike the
+ * Set IDOF button the date may be in the future and the hours before it may be corrected too. No drift stamp (nothing
+ * was reconciled against a duty window). `tellAccounting` sends the same notice an edit of hours by hand does.
+ */
+export async function changeIdofHoursFromDate(input: {
+  detachmentId: string
+  line: IdofHoursLine
+  fromDate: string
+  hoursBefore: number
+  hoursAfter: number
+  tellAccounting: boolean
+}): Promise<{ ok?: true; error?: string; unchanged?: true }> {
+  await requireAdmin()
+  const gate = await requireAdminSectionEdit('clients', 'edit IDOF lines')
+  if (!gate.ok) return { error: gate.error }
+
+  const { detachmentId, line, fromDate, hoursBefore, hoursAfter, tellAccounting } = input
+  if (!validHours(hoursBefore) || !validHours(hoursAfter)) return { error: 'Enter hours above 0 and up to 24.' }
+  if (!line?.id) return { error: 'No IDOF rows selected.' }
+  if (typeof fromDate !== 'string' || !isRealDate(fromDate)) return { error: 'Pick the date the new hours start on.' }
+
+  const supabase = await createClient()
+  const before = await snapshotStandards(supabase, detachmentId)
+  const changed = await changeIdofHoursViaRpc({
+    detachmentId, lines: [line], fromDate, before: hoursBefore, after: hoursAfter, actorId: gate.access.userId,
+  })
+  if ('error' in changed) return { error: changed.error }
+  if (!changed.lines.length) return { ok: true, unchanged: true }
+
+  afterIdofWrite(async () => {
+    const detachmentName = await fetchDetachmentName(supabase, detachmentId)
+    await notifyAfterIDOFWrite(supabase, detachmentId, before, { op: 'update', detachmentName })
+
+    const rows = await readIdofHoursRows(supabase, detachmentId, changed.lines.map((l) => l.id))
+    for (const l of changed.lines) {
+      await logAuditEvent({
+        action: AUDIT_ACTIONS.idof.hours_change,
+        resourceType: 'idof_entry',
+        resourceId: l.id,
+        metadata: {
+          detachment_id: detachmentId, idof_number: rows.get(l.id)?.idof_number ?? null,
+          from_date: fromDate, idof_id: l.id, new_idof_id: l.new_id,
+          from: l.old_hours, to: hoursAfter, hours_before_date: hoursBefore,
+        },
+      })
+      if (tellAccounting) {
+        // The part(s) whose hours changed: the old line when a copy was made, and the part from the date.
+        const parts = [
+          l.new_id && Number(hoursBefore) !== Number(l.old_hours) ? l.id : null,
+          Number(hoursAfter) !== Number(l.old_hours) ? l.new_id ?? l.id : null,
+        ]
+        for (const idofId of parts) {
+          if (!idofId) continue
+          await notifyAccountingAfterIdofWrite(supabase, {
+            idofId, detachmentId, detachmentName: detachmentName ?? 'this detachment', op: 'update',
+          })
+        }
+      }
+    }
+  })
+
+  revalidateIdofHoursPages(detachmentId)
   return { ok: true }
 }
 

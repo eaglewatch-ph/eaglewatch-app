@@ -12,6 +12,13 @@
 // todayPHT(); the form passes its server-computed `todayStr` prop.
 import { cleanAckByName } from '@/lib/idof/confirmed-by-name'
 
+/** The three values a dated hours change rewrites, as the edit forms loaded them (`loaded_line`): updateIdof refuses a mismatch, so an old
+ *  form cannot put the old end date back beside the copy. Not updated_at: the Accounting marks move it without touching these. */
+export function loadedLineKey(row: { hours_per_day?: number | string | null; start_date?: string | null; end_date?: string | null }): string {
+  const hours = row.hours_per_day == null ? '' : Number(row.hours_per_day)
+  return `${hours}|${row.start_date ?? ''}|${row.end_date ?? ''}`
+}
+
 export function parseIdofForm(fd: FormData, detachmentId: string, today: string) {
   const num = (k: string) => Number(fd.get(k) || 0)
   // Pick a representative shift value for the legacy `shift` column. New

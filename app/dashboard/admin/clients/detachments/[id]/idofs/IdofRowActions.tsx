@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useActionState, useState, useTransition } from 'react'
+import { startTransition, useActionState, useId, useState, useTransition } from 'react'
 import { Flag, MoreHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -19,6 +19,11 @@ import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import type { IdofEntry } from '@/types/master-lists'
 import { updateIdof, deleteIdof, flagIdof, unflagIdof } from './actions'
+import IdofHoursFromDateDialog from './IdofHoursFromDateDialog'
+import { AutoCloseQuestion } from './idof-form-parts'
+import { loadedLineKey } from './parse-idof-form'
+import type { IdofSaveResult } from './save-idof'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
@@ -34,13 +39,16 @@ interface Props {
   detachmentId: string
   detachmentName: string
   entry: IdofEntry
+  /** Server-computed canEditSection(access, 'clients'): without it "Hours changed on a date" is not offered. */
+  canEdit?: boolean
 }
 
-export default function IdofRowActions({ detachmentId, detachmentName, entry }: Props) {
+export default function IdofRowActions({ detachmentId, detachmentName, entry, canEdit = false }: Props) {
   const router = useRouter()
   const safeRefresh = useSafeRefresh()
   const [viewOpen, setViewOpen] = useState(false)
   const [flagOpen, setFlagOpen] = useState(false)
+  const [hoursOpen, setHoursOpen] = useState(false)
   const [, dupTransition] = useTransition()
   // Each confirm dialog owns its transition and open flag.
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -83,8 +91,8 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry }: 
       try {
         // deleteIdof only revalidates the detachment page it's called from —
         // it never redirects — so the after-save notice reads idofSaved
-        // client-side rather than the server-tagged redirect the other three
-        // write paths use (lib/safe-redirect.ts's withQueryParam). That notice is the
+        // client-side rather than the server-tagged redirect the full-page saves
+        // use (lib/safe-redirect.ts's withQueryParam). That notice is the
         // success feedback, so no extra success toast. { deleted: false } (augmentation-owned,
         // already gone, or RLS-filtered) saved nothing: no flag, an info toast instead.
         const result = await deleteIdof(detachmentId, entry.id)
@@ -132,7 +140,8 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry }: 
   }
 
   return (
-    <div className="flex justify-end gap-1.5">
+    // The windows below are portals: without this their events bubble on to the store form (a change marks it unsaved; a submit saves the store, not the line).
+    <div className="flex justify-end gap-1.5" onChange={(e) => e.stopPropagation()} onSubmit={(e) => e.stopPropagation()}>
       <Link
         href={`/dashboard/admin/clients/detachments/${detachmentId}/idofs/${entry.id}`}
         className={cn(TAP_MD, 'inline-flex items-center px-2 py-0.5 bg-blue-600 text-white rounded text-xs hover:bg-blue-700')}
@@ -163,6 +172,12 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry }: 
           <DropdownMenuItem onClick={onDuplicate}>
             Duplicate
           </DropdownMenuItem>
+          {/* Increase lines only: a decrease cancels an increase at the same hours, so its hours are corrected on the lines by hand. */}
+          {canEdit && entry.request_type === 'increase' && (
+            <DropdownMenuItem onClick={() => setHoursOpen(true)}>
+              Hours changed on a date
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={() => setFlagOpen(true)}>
             <Flag className={`w-3.5 h-3.5 mr-2 ${isFlagged ? 'text-amber-600 fill-amber-400' : ''}`} />
             {isFlagged ? 'View Flag Reason' : 'Flag (Missing Data)'}
@@ -177,6 +192,8 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry }: 
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {/* Mounted only while open, so each opening starts from the line's current hours with no date. */}
+      {hoursOpen && <IdofHoursFromDateDialog detachmentId={detachmentId} entry={entry} onClose={() => setHoursOpen(false)} />}
       <ViewEditDialog
         open={viewOpen}
         onOpenChange={setViewOpen}
@@ -227,8 +244,29 @@ function ViewEditDialog({
   detachmentName: string
   entry: IdofEntry
 }) {
-  const action = updateIdof.bind(null, detachmentId, entry.id)
-  const [state, formAction, isPending] = useActionState(action, {})
+  const { writeParams } = useUrlParams()
+  const autoCloseHelpId = useId()
+  const [state, formAction, isPending] = useActionState(async (prev: IdofSaveResult, formData: FormData) => {
+    const result = await updateIdof(detachmentId, entry.id, prev, formData)
+    const saved = result?.saved
+    if (saved) {
+      // As after Delete: the action only revalidates, and the after-save notice is tagged here, so the tab and the store form stay.
+      writeParams(sp => {
+        sp.set('idofSaved', detachmentId)
+        if (saved.storeClosedOn) sp.set('idofStoreClosed', saved.storeClosedOn)
+      }, { shallow: true })
+      // Closed here, not in an effect on `state`: the last result stays "saved" and would close the window when opened again.
+      onOpenChange(false)
+    }
+    return result
+  }, {})
+
+  // Not <form action={formAction}>: React resets such a form after the action, so a refused save would put the stored values back.
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const formData = new FormData(e.currentTarget)
+    startTransition(() => formAction(formData))
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -240,7 +278,10 @@ function ViewEditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form action={formAction} className="space-y-3 text-sm">
+        <form method="post" onSubmit={handleSubmit} className="space-y-3 text-sm">
+          <LoadedLine entry={entry} />
+          {/* No inputs here for the photos or the paper trail: updateIdof then leaves them as stored. */}
+          <input type="hidden" name="quick_edit" value="1" />
           <div className="grid grid-cols-3 gap-2">
             <Field label="Post Assignment *" className="col-span-3">
               <input
@@ -272,8 +313,12 @@ function ViewEditDialog({
                 className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
             </Field>
             <Field label="End Date">
-              <input type="date" name="end_date" defaultValue={entry.end_date ?? ''}
+              {/* As on the full form: an auto-filled date is not posted back, or the save would take it for a real one. */}
+              <input type="date" name="end_date" defaultValue={entry.synthetic_end_date ? '' : (entry.end_date ?? '')}
                 className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
+              {entry.synthetic_end_date && (
+                <p className="text-xs text-muted-foreground mt-0.5">Blank keeps the auto-filled date{entry.end_date && <> (<PhtDate ymd={entry.end_date} />)</>}.</p>
+              )}
             </Field>
             <Field label="Hours">
               <input type="number" name="hours_per_day" min="0" step="0.25"
@@ -326,6 +371,11 @@ function ViewEditDialog({
               className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
           </div>
 
+          {/* Shown only when the save asks for it: this window has no ledger to tell beforehand. */}
+          {state?.ask && (
+            <AutoCloseQuestion name="auto_close_when_ended" helpId={autoCloseHelpId} defaultValue={entry.auto_close_when_ended} />
+          )}
+
           {state?.error && <p className="text-xs text-red-600">{state.error}</p>}
 
           <DialogFooter className="pt-2">
@@ -342,6 +392,12 @@ function ViewEditDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/** The line as it was when the window's inputs mounted: a refresh while it is open changes `entry`, not what was typed. */
+function LoadedLine({ entry }: { entry: IdofEntry }) {
+  const [loaded] = useState(() => loadedLineKey(entry))
+  return <input type="hidden" name="loaded_line" value={loaded} />
 }
 
 function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {

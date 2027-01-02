@@ -4,13 +4,14 @@ import { createClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { matchIdofHours, restoreIdofHours } from '@/app/dashboard/admin/clients/detachments/[id]/idofs/actions'
+import type { IdofHoursLine, IdofHoursUndo } from '@/app/dashboard/admin/clients/detachments/[id]/idofs/idof-hours-change'
 import { saveDutyShift } from './duty-actions'
 import { addHoursToTime, sharedIdofConflict } from './duty-utils'
 
 export interface BulkResolveItem {
   detachmentId: string
   shift: 'ds' | 'ns'
-  idofIds?: string[]            // direction 'idof' — the contributing rows to rewrite
+  lines?: IdofHoursLine[]       // direction 'idof' — the contributing rows as shown
   newHours: number             // 'idof' → set IDOF to the window hours; 'window' → set window to the IDOF hours
   windowStart?: string | null  // direction 'window' — kept; end = start + newHours
 }
@@ -26,8 +27,10 @@ export interface BulkResolveItem {
 export async function bulkResolveDrift(input: {
   direction: 'idof' | 'window'
   reason?: string
+  /** direction 'idof' — the date the new hours start on, one for the whole run. */
+  fromDate?: string
   items: BulkResolveItem[]
-}): Promise<{ ok?: true; updated?: number; failed?: { detachmentId: string; shift: 'ds' | 'ns'; error: string }[]; error?: string }> {
+}): Promise<{ ok?: true; updated?: number; failed?: { detachmentId: string; shift: 'ds' | 'ns'; error: string }[]; undo?: UndoIdofItem[]; error?: string }> {
   await requireAdmin()
   // Key is 'master-lists', not the calling page's section: these exports write
   // the same detachments.duty_* columns as saveDutyShift, and the key follows
@@ -36,10 +39,10 @@ export async function bulkResolveDrift(input: {
   const gate = await requireSectionEdit('master-lists')
   if (!gate.ok) return { error: 'You do not have permission to resolve drift in bulk.' }
 
-  const { direction, items, reason } = input
+  const { direction, items, reason, fromDate } = input
   if (!items?.length) return { error: 'No drifting shifts selected.' }
   // Before the first write: a refusal part-way through would leave the earlier shifts rewritten.
-  if (direction === 'idof' && sharedIdofConflict(items)) {
+  if (direction === 'idof' && sharedIdofConflict(items.map((i) => ({ idofIds: (i.lines ?? []).map((l) => l.id), newHours: i.newHours })))) {
     return { error: 'Two ticked shifts use the same signed IDOF record, but their duty windows are different lengths. Nothing was changed. Untick one shift, or correct one duty window first.' }
   }
 
@@ -48,17 +51,28 @@ export async function bulkResolveDrift(input: {
   // store-shifts that actually succeeded (a partial failure shouldn't inflate
   // the "Reverted N" count).
   const failed: { detachmentId: string; shift: 'ds' | 'ns'; error: string }[] = []
+  const undo: UndoIdofItem[] = []
+  // Lines this run already changed, with the hours they got. A line covering day and night sits in both of a store's
+  // items: sending it again as first shown would be refused as stale.
+  const done = new Map<string, number>()
 
   for (const item of items) {
     try {
       if (direction === 'idof') {
+        const shown = item.lines ?? []
+        const lines = shown.filter((l) => done.get(l.id) !== item.newHours)
+        if (shown.length && !lines.length) { updated += 1; continue } // the other shift already set every line
         const res = await matchIdofHours({
           detachmentId: item.detachmentId, shift: item.shift,
-          idofIds: item.idofIds ?? [], newHours: item.newHours, reason,
+          lines, fromDate: fromDate ?? '', newHours: item.newHours, reason,
           // revalidate:false — BulkResolveDrift router.refresh()es once after the batch (one render per click).
           revalidate: false,
         })
         if (res.error) { failed.push({ detachmentId: item.detachmentId, shift: item.shift, error: res.error }); continue }
+        if (res.undo) {
+          for (const l of res.undo.lines) done.set(l.id, item.newHours)
+          undo.push({ detachmentId: item.detachmentId, shift: item.shift, undo: res.undo })
+        }
       } else {
         if (!item.windowStart) {
           failed.push({ detachmentId: item.detachmentId, shift: item.shift, error: 'No duty-window start to adjust.' }); continue
@@ -69,11 +83,13 @@ export async function bulkResolveDrift(input: {
       }
       updated += 1
     } catch (e) {
-      failed.push({ detachmentId: item.detachmentId, shift: item.shift, error: (e as Error).message || 'Write failed.' })
+      // The modal lists the IDOF direction's reasons, so a thrown message must not reach it (it can carry database text).
+      const error = direction === 'idof' ? 'Could not update the IDOF. Reload the page and try again.' : (e as Error).message || 'Write failed.'
+      failed.push({ detachmentId: item.detachmentId, shift: item.shift, error })
     }
   }
 
-  return { ok: true, updated, failed }
+  return { ok: true, updated, failed, ...(undo.length ? { undo } : {}) }
 }
 
 export interface UndoWindowItem {
@@ -120,13 +136,12 @@ export async function undoBulkResolveDrift(input: {
 export interface UndoIdofItem {
   detachmentId: string
   shift: 'ds' | 'ns'
-  rows: { idofId: string; priorHours: number }[]  // restore each row to its pre-resolve hours
+  undo: IdofHoursUndo           // what the resolve returned for this store-shift
 }
 
 /**
- * Undo an IDOF-direction bulk resolve: restore each store-shift's signed IDOF
- * rows to their prior hours (via restoreIdofHours, which re-audits + clears the
- * stamp). Admin-only. Continues past per-item failures and reports them. Unlike
+ * Undo an IDOF-direction bulk resolve: take back each store-shift's dated hours
+ * change (via restoreIdofHours, which re-audits + clears the stamp). Admin-only. Continues past per-item failures and reports them. Unlike
  * the window undo, this is reached only after a deliberate in-modal confirm —
  * it rewrites signed records.
  */
@@ -145,7 +160,7 @@ export async function undoMatchIdofHours(input: {
   const failed: { detachmentId: string; shift: 'ds' | 'ns'; error: string }[] = []
   for (const it of items) {
     // revalidate:false — BulkResolveDrift.doUndoIdof router.refresh()es (one render per click).
-    const res = await restoreIdofHours({ detachmentId: it.detachmentId, shift: it.shift, rows: it.rows, reason, revalidate: false })
+    const res = await restoreIdofHours({ detachmentId: it.detachmentId, shift: it.shift, undo: it.undo, reason, revalidate: false })
     if (res.error) { failed.push({ detachmentId: it.detachmentId, shift: it.shift, error: res.error }); continue }
     reverted += 1
   }

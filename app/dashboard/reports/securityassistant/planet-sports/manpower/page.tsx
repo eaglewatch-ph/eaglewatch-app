@@ -12,7 +12,7 @@ import UnlinkedSlotsBanner from '@/app/dashboard/admin/master-lists/_shared/Unli
 import { DutyDsCell, DutyHoursDisplay, DutyHoursBadge } from '@/app/dashboard/admin/master-lists/stores/DutyCells'
 import { ReconciledChip, InSyncChip, SinglePostBadge } from '@/app/dashboard/admin/master-lists/stores/ReconciledChip'
 import { BulkResolveDriftBanner } from '@/app/dashboard/admin/master-lists/stores/BulkResolveDrift'
-import { countLedgerForStore, idofCoversStore, requiredGuardsForDate, hasLiveRequirement, expectedShiftWindows, idofRowsForShift, collectDriftingStores, driftSummary, shiftHasPost } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
+import { countLedgerForStore, idofCoversStore, requiredGuardsForDate, hasLiveRequirement, expectedShiftWindows, idofRowsForShift, collectDriftingStores, driftSummary, shiftHasPost, toDriftIdofRow } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { getManpowerEditableDetachmentIds } from '@/lib/dtr-scope'
 import TempOutSection from '@/app/dashboard/admin/master-lists/stores/TempOutSection'
@@ -404,7 +404,7 @@ export default async function PlanetSportsManpowerPage() {
                               const bIdofs = idofsByBranch.get(b.id) ?? []
                               const win = expectedShiftWindows(b, bIdofs, { date: today })
                               const dsHasPost = shiftHasPost(countLedgerFor(b), 'ds', today)
-                              const dsRows = idofRowsForShift(bIdofs, 'ds', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
+                              const dsRows = idofRowsForShift(bIdofs, 'ds', today).map(toDriftIdofRow)
                               const canEditWin = canEditWindowFor(b.id)
                               const bSlots = slotsByBranch.get(b.id) ?? new Map()
                               const place = relieverPlace(b.id, branchList, bSlots.get(5))
@@ -565,7 +565,7 @@ export default async function PlanetSportsManpowerPage() {
                                   const bIdofs = idofsByBranch.get(b.id) ?? []
                                   const win = expectedShiftWindows(b, bIdofs, { date: today })
                                   const dsHasPost = shiftHasPost(countLedgerFor(b), 'ds', today)
-                                  const dsRows = idofRowsForShift(bIdofs, 'ds', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
+                                  const dsRows = idofRowsForShift(bIdofs, 'ds', today).map(toDriftIdofRow)
                                   const canEditWin = canEditWindowFor(b.id)
                                   const bSlots = slotsByBranch.get(b.id) ?? new Map()
                                   const place = relieverPlace(b.id, branchList, bSlots.get(5))

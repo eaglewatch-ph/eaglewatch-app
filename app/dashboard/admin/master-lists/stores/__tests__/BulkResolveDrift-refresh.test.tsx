@@ -17,6 +17,7 @@ const { bulk, refresh, push, toast } = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push }) }))
 vi.mock('sonner', () => ({ toast }))
+vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2027-01-15' }))
 vi.mock('../bulk-drift-actions', () => ({
   bulkResolveDrift: bulk,
   undoBulkResolveDrift: vi.fn(),
@@ -28,13 +29,14 @@ import type { DriftingStore } from '../duty-utils'
 
 const store: DriftingStore = {
   detachmentId: 'det-1', name: 'Store A', shift: 'ds', windowStart: '08:00', windowHours: 12, idofHours: 8,
-  idofRates: [8], canReshapeWindow: true, idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8 }],
+  idofRates: [8], canReshapeWindow: true, idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8, hours: 8, startDate: '2026-01-01', endDate: null, bothShifts: false }],
 }
 
 function openModal() {
   render(<ResolveDriftRowButton store={store} />)
   fireEvent.click(screen.getByRole('button', { name: /Resolve drift for Store A/ }))
 }
+const pickDate = () => fireEvent.change(screen.getByLabelText('New hours start on'), { target: { value: '2027-01-01' } })
 const clickResolve = () => fireEvent.click(screen.getByRole('button', { name: 'Resolve 1' }))
 // The transition is over once the label is back to "Resolve 1" (or the result line is up).
 const settled = () => waitFor(() => expect(screen.queryByText('Resolving…')).toBeNull())
@@ -57,6 +59,7 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
     bulk.mockResolvedValue({ ok: true, updated: 1, failed: [] })
     openModal()
     fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    pickDate()
     fireEvent.click(screen.getByRole('button', { name: 'Update 1 signed IDOF' }))
     await waitFor(() => expect(screen.getByText('Updated 1 shift.')).toBeTruthy())
     await settled()
@@ -68,10 +71,11 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
   it('idof direction counts only the rows not already at the window hours', () => {
     render(<ResolveDriftRowButton store={{
       ...store, idofRates: [8, 12], canReshapeWindow: false,
-      idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8 }, { id: 'i2', idofNumber: 'N2', currentHours: 12 }],
+      idofRows: [store.idofRows[0], { ...store.idofRows[0], id: 'i2', idofNumber: 'N2', currentHours: 12, hours: 12 }],
     }} />)
     fireEvent.click(screen.getByRole('button', { name: /Resolve drift for Store A/ }))
     fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    pickDate()
     expect(screen.getByRole('button', { name: 'Update 1 signed IDOF' })).toBeEnabled()
   })
 
@@ -80,6 +84,7 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
     render(<BulkResolveDriftBanner clientLabel="Client A" stores={[store, { ...store, shift: 'ns' }]} />)
     fireEvent.click(screen.getByRole('button', { name: 'Resolve all drift' }))
     fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    pickDate()
     expect(screen.getByRole('button', { name: 'Update 1 signed IDOF' })).toBeEnabled()
   })
 

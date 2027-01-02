@@ -18,6 +18,7 @@ const { bulk, undoIdof, undoWindow, refresh, push, toast } = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push }) }))
 vi.mock('sonner', () => ({ toast }))
+vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2027-01-15' }))
 vi.mock('../bulk-drift-actions', () => ({
   bulkResolveDrift: bulk, undoBulkResolveDrift: undoWindow, undoMatchIdofHours: undoIdof,
 }))
@@ -27,7 +28,7 @@ import type { DriftingStore } from '../duty-utils'
 
 const store: DriftingStore = {
   detachmentId: 'det-1', name: 'Store A', shift: 'ds', windowStart: '08:00', windowHours: 12, idofHours: 8,
-  idofRates: [8], canReshapeWindow: true, idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8 }],
+  idofRates: [8], canReshapeWindow: true, idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8, hours: 8, startDate: '2026-01-01', endDate: null, bothShifts: false }],
 }
 
 type ToastOpts = { action: { onClick: () => void } }
@@ -36,10 +37,14 @@ type ToastOpts = { action: { onClick: () => void } }
 // return a runner that fires it. Clears the refresh spy so only the undo's
 // repaint is counted.
 async function reachUndo(direction: 'window' | 'idof') {
-  bulk.mockResolvedValue({ ok: true, updated: 1, failed: [] })
+  const written = { detachmentId: 'det-1', shift: 'ds', undo: { changedAt: 'x', lines: [{ id: 'i1', new_id: 'i2', old_hours: 8 }] } }
+  bulk.mockResolvedValue({ ok: true, updated: 1, failed: [], ...(direction === 'idof' ? { undo: [written] } : {}) })
   const view = render(<ResolveDriftRowButton store={store} />)
   fireEvent.click(screen.getByRole('button', { name: /Resolve drift for Store A/ }))
-  if (direction === 'idof') fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+  if (direction === 'idof') {
+    fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    fireEvent.change(screen.getByLabelText('New hours start on'), { target: { value: '2027-01-01' } })
+  }
   fireEvent.click(screen.getByRole('button', { name: direction === 'idof' ? 'Update 1 signed IDOF' : 'Resolve 1' }))
   await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
@@ -107,8 +112,9 @@ describe('the Undo question', () => {
   // Failure caught: the question names more signed records than were rewritten (unchanged rows, a record shared by day and night counted
   // twice, or the rows of a shift that did not go through).
   it('counts each rewritten record once, over the shifts that went through', async () => {
-    const row = (id: string, currentHours: number) => ({ id, idofNumber: null, currentHours })
-    bulk.mockResolvedValue({ ok: true, updated: 2, failed: [{ detachmentId: 'det-2', shift: 'ds', error: 'x' }] })
+    const row = (id: string, currentHours: number) => ({ id, idofNumber: null, currentHours, hours: currentHours, startDate: '2026-01-01', endDate: null, bothShifts: false })
+    const undo = [{ detachmentId: 'det-1', shift: 'ds', undo: { changedAt: 'x', lines: [{ id: 'i1', new_id: 'i1-new', old_hours: 8 }] } }]
+    bulk.mockResolvedValue({ ok: true, updated: 2, failed: [{ detachmentId: 'det-2', shift: 'ds', error: 'x' }], undo })
     render(<BulkResolveDriftBanner clientLabel="Client A" stores={[
       { ...store, idofRows: [row('i1', 8), row('i2', 12)] },
       { ...store, shift: 'ns', idofRows: [row('i1', 8)] },
@@ -116,6 +122,7 @@ describe('the Undo question', () => {
     ]} />)
     fireEvent.click(screen.getByRole('button', { name: 'Resolve all drift' }))
     fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    fireEvent.change(screen.getByLabelText('New hours start on'), { target: { value: '2027-01-01' } })
     fireEvent.click(screen.getByRole('button', { name: 'Update 2 signed IDOFs' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
     ;(toast.success.mock.calls[0][1] as ToastOpts).action.onClick()

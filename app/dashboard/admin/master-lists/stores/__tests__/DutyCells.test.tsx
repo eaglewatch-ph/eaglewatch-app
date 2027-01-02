@@ -6,15 +6,16 @@ import userEvent from '@testing-library/user-event'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 
-const h = vi.hoisted(() => ({ save: vi.fn(), refresh: vi.fn(), breadcrumb: vi.fn() }))
+const h = vi.hoisted(() => ({ save: vi.fn(), match: vi.fn(), refresh: vi.fn(), breadcrumb: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: h.refresh }) }))
 vi.mock('../duty-actions', () => ({ saveDutyShift: (...a: unknown[]) => h.save(...a) }))
-vi.mock('@/app/dashboard/admin/clients/detachments/[id]/idofs/actions', () => ({ matchIdofHours: vi.fn() }))
+vi.mock('@/app/dashboard/admin/clients/detachments/[id]/idofs/actions', () => ({ matchIdofHours: (...a: unknown[]) => h.match(...a) }))
+vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2027-01-15' }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: (...a: unknown[]) => h.breadcrumb(...a) }))
 
 import { DutyDsCell, DutyHoursDisplay, type ResolveContext } from '../DutyCells'
 
-beforeEach(() => { h.save.mockReset(); h.refresh.mockReset(); h.breadcrumb.mockReset(); stubPing() })
+beforeEach(() => { h.save.mockReset(); h.match.mockReset(); h.refresh.mockReset(); h.breadcrumb.mockReset(); stubPing() })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
 
 const inRow = (el: React.ReactNode) => <table><tbody><tr>{el}</tr></tbody></table>
@@ -61,7 +62,7 @@ describe('duty shift editor: a rejected Clear', () => {
 // A drifted hours cell the viewer may resolve: 12 h duty window against 8 h of authorized IDOF.
 const resolve: ResolveContext = {
   detachmentId: 'd1', detachmentName: 'Demo Branch', shift: 'ds', windowStart: '06:00', windowHours: 12,
-  idofHours: 8, idofRates: [8], idofRows: [{ id: 'i1', idofNumber: '1', currentHours: 8 }],
+  idofHours: 8, idofRates: [8], idofRows: [{ id: 'i1', idofNumber: '1', currentHours: 8, hours: 8, startDate: '2026-01-01', endDate: null, bothShifts: false }],
 }
 const hoursCell = (over: Partial<React.ComponentProps<typeof DutyHoursDisplay>> = {}) => inRow(
   <DutyHoursDisplay hours={12} idofRates={[8]} source="explicit" resolve={resolve} canEditWindow canMatchIdof {...over} />,
@@ -132,5 +133,25 @@ describe('duty cells: pop-ups', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(box).toHaveFocus())
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('duty cells: Set IDOF', () => {
+  it('cannot be confirmed without the date the new hours start on; then sends the ticked lines and that date', async () => {
+    h.match.mockResolvedValue({ ok: true, undo: { changedAt: 'x', lines: [] } })
+    render(hoursCell({ canEditWindow: false }))
+    fireEvent.click(screen.getByRole('button', { name: /Resolve day shift hours/ }))
+    const confirm = screen.getByRole('button', { name: 'Confirm' })
+    const date = screen.getByLabelText('New hours start on')
+    expect(date).toHaveValue('')
+    expect(confirm).toBeDisabled()
+    expect(screen.getByText('Pick the date the new hours start on to save.')).toBeTruthy()
+    fireEvent.change(date, { target: { value: '2027-01-16' } }) // typed past the field's max
+    expect(confirm).toBeDisabled()
+    fireEvent.change(date, { target: { value: '2027-01-01' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(h.match).toHaveBeenCalledWith(expect.objectContaining({
+      fromDate: '2027-01-01', newHours: 12, lines: [{ id: 'i1', hours: 8, start_date: '2026-01-01', end_date: null }],
+    })))
   })
 })

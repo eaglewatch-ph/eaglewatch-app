@@ -13,7 +13,7 @@ import BranchPicker from '@/app/dashboard/admin/master-lists/stores/BranchPicker
 import { DutyDsCell, DutyNsCell, DutyHoursDisplay, DutyHoursBadge } from '@/app/dashboard/admin/master-lists/stores/DutyCells'
 import { ReconciledChip, InSyncChip, SinglePostBadge } from '@/app/dashboard/admin/master-lists/stores/ReconciledChip'
 import { BulkResolveDriftBanner } from '@/app/dashboard/admin/master-lists/stores/BulkResolveDrift'
-import { countLedgerForStore, idofCoversStore, requiredGuardsForDate, hasLiveRequirement, expectedShiftWindows, idofRowsForShift, collectDriftingStores, driftSummary, shiftHasPost } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
+import { countLedgerForStore, idofCoversStore, requiredGuardsForDate, hasLiveRequirement, expectedShiftWindows, idofRowsForShift, collectDriftingStores, driftSummary, shiftHasPost, toDriftIdofRow } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { getManpowerEditableDetachmentIds } from '@/lib/dtr-scope'
 import TempOutSection from '@/app/dashboard/admin/master-lists/stores/TempOutSection'
@@ -388,8 +388,8 @@ export default async function McDonaldsManpowerPage() {
                       const win = expectedShiftWindows(b, bIdofs, { date: today })
                       const dsHasPost = shiftHasPost(countLedgerFor(b), 'ds', today)
                       const nsHasPost = shiftHasPost(countLedgerFor(b), 'ns', today)
-                      const dsRows = idofRowsForShift(bIdofs, 'ds', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
-                      const nsRows = idofRowsForShift(bIdofs, 'ns', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
+                      const dsRows = idofRowsForShift(bIdofs, 'ds', today).map(toDriftIdofRow)
+                      const nsRows = idofRowsForShift(bIdofs, 'ns', today).map(toDriftIdofRow)
                       const canEditWin = canEditWindowFor(b.id)
                       const bSlots = slotsByBranch.get(b.id) ?? new Map()
                       const place = relieverPlace(b.id, branchList, bSlots.get(5))
@@ -547,8 +547,8 @@ export default async function McDonaldsManpowerPage() {
                             const win = expectedShiftWindows(b, bIdofs, { date: today })
                             const dsHasPost = shiftHasPost(countLedgerFor(b), 'ds', today)
                             const nsHasPost = shiftHasPost(countLedgerFor(b), 'ns', today)
-                            const dsRows = idofRowsForShift(bIdofs, 'ds', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
-                            const nsRows = idofRowsForShift(bIdofs, 'ns', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
+                            const dsRows = idofRowsForShift(bIdofs, 'ds', today).map(toDriftIdofRow)
+                            const nsRows = idofRowsForShift(bIdofs, 'ns', today).map(toDriftIdofRow)
                             const canEditWin = canEditWindowFor(b.id)
                             const bSlots = slotsByBranch.get(b.id) ?? new Map()
                             const place = relieverPlace(b.id, branchList, bSlots.get(5))

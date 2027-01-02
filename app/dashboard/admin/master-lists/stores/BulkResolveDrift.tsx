@@ -6,13 +6,14 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { bulkResolveDrift, undoBulkResolveDrift, undoMatchIdofHours, type UndoWindowItem, type UndoIdofItem } from './bulk-drift-actions'
-import { fmtHrs, addHoursToTime, sharedIdofConflict, type DriftingStore } from './duty-utils'
+import { fmtHrs, addHoursToTime, sharedIdofConflict, toShownLine, type DriftingStore } from './duty-utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { useToday } from '@/lib/datetime/today-context'
 import { StatusChip } from '@/components/ui/status-chip'
 
 function keyOf(s: DriftingStore): string { return `${s.detachmentId}:${s.shift}` }
@@ -62,11 +63,15 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
     () => Object.fromEntries(stores.map((s) => [keyOf(s), true])),
   )
   const [reason, setReason] = useState('')
+  const [fromDate, setFromDate] = useState('') // one date for the whole run, no default
+  const today = useToday()
   const [isPending, startTransition] = useTransition()
-  const [result, setResult] = useState<{ updated: number; failed: number; error?: string } | null>(null)
+  const [result, setResult] = useState<{ updated: number; failed: number; error?: string; reasons?: string[] } | null>(null)
 
   const selected = stores.filter((s) => checked[keyOf(s)] && (direction === 'idof' || s.canReshapeWindow))
   const done = !!result && !result.error && result.failed === 0
+  const dateProblem = !fromDate ? 'Pick the date the new hours start on to resolve.'
+    : fromDate > today ? 'Pick today or an earlier date to resolve.' : null
   const signedCount = changedRecordCount(selected)
   // The server refuses the same case: one signed record cannot be set to two lengths.
   const conflict = direction === 'idof'
@@ -133,9 +138,9 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
       if (repaint) void safeRefresh()
     }
   }
-  // `count`: the records the run really rewrote. `items` also carries unchanged and shared rows, which the restore skips.
-  const confirmAndUndoIdof = (items: UndoIdofItem[], count: number) => {
-    toast.warning(`Undo — restore ${count} signed IDOF record${count === 1 ? '' : 's'}?`, {
+  const confirmAndUndoIdof = (items: UndoIdofItem[]) => {
+    const totalRows = items.reduce((n, i) => n + i.undo.lines.length, 0)
+    toast.warning(`Undo — restore ${totalRows} signed IDOF record${totalRows === 1 ? '' : 's'}?`, {
       description: 'This rewrites billing & deviation back and is written to the audit log.',
       duration: Infinity,
       action: { label: 'Restore', onClick: () => { void doUndoIdof(items) } },
@@ -153,13 +158,13 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
     const items = selected.map((s) => ({
       detachmentId: s.detachmentId,
       shift: s.shift,
-      idofIds: s.idofRows.map((r) => r.id),
+      lines: s.idofRows.map(toShownLine),
       newHours: direction === 'idof' ? s.windowHours : s.idofHours,
       windowStart: s.windowStart,
     }))
     let repaint = true
     try {
-      const res = await bulkResolveDrift({ direction, reason: reason || undefined, items })
+      const res = await bulkResolveDrift({ direction, reason: reason || undefined, fromDate: direction === 'idof' ? fromDate : undefined, items })
       // The action returned (ok, partial or a returned error): the server answered, so a connection-lost toast / armed retry from an earlier
       // rejected resolve is stale (h34). `owed`: that rejected call may have written and nothing has repainted since.
       const owed = noteServerReached()
@@ -168,7 +173,10 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
       if (res.error) { repaint = owed; setResult({ updated: 0, failed: items.length, error: res.error }); return }
       const updated = res.updated ?? 0
       const failedCount = res.failed?.length ?? 0
-      setResult({ updated, failed: failedCount })
+      // The IDOF direction's reasons are fixed sentences that say what to do for that store.
+      const reasons = direction !== 'idof' ? undefined : res.failed?.map((f) =>
+        `${stores.find((s) => s.detachmentId === f.detachmentId)?.name ?? 'A store'} (${f.shift.toUpperCase()}): ${f.error}`)
+      setResult({ updated, failed: failedCount, reasons })
       if (updated > 0) {
         const failedSet = new Set((res.failed ?? []).map((f) => `${f.detachmentId}:${f.shift}`))
         if (direction === 'window') {
@@ -187,20 +195,14 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
           )
         } else {
           // Signed-record rewrite: refresh immediately (like window), but offer a
-          // DELIBERATE, confirm-gated Undo on the toast. Capture each row's
-          // pre-resolve hours so the restore can put them back exactly.
-          const written = selected.filter((s) => !failedSet.has(keyOf(s)))
-          const writtenCount = changedRecordCount(written)
-          const undoItems: UndoIdofItem[] = written
-            .map((s) => ({
-              detachmentId: s.detachmentId, shift: s.shift,
-              rows: s.idofRows.map((r) => ({ idofId: r.id, priorHours: r.currentHours })),
-            }))
+          // DELIBERATE, confirm-gated Undo on the toast. The resolve returns what
+          // it wrote, so the restore takes back exactly that.
+          const undoItems: UndoIdofItem[] = res.undo ?? []
           toast.success(
             `Updated IDOF records for ${updated} shift${updated === 1 ? '' : 's'}`,
             undoItems.length > 0
               // 12s (vs window's 10s) — a touch longer to read + act on the two-step undo.
-              ? { duration: 12000, action: { label: 'Undo…', onClick: () => { confirmAndUndoIdof(undoItems, writtenCount) } } }
+              ? { duration: 12000, action: { label: 'Undo…', onClick: () => { confirmAndUndoIdof(undoItems) } } }
               : undefined,
           )
         }
@@ -327,6 +329,19 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
           </div>
 
           {direction === 'idof' && (
+            <div className="text-xs text-muted-foreground">
+              <label htmlFor="bulk-drift-from" className="mb-1 block font-semibold text-foreground">New hours start on</label>
+              <Input id="bulk-drift-from" type="date" required max={today} value={fromDate} onChange={(e) => setFromDate(e.target.value)}
+                aria-describedby="bulk-drift-from-help" className={cn(TAP_MD, 'text-foreground md:text-xs')} />
+              <div id="bulk-drift-from-help" className="mt-1">
+                {dateProblem && <p className="text-warning-fg">{dateProblem}</p>}
+                <p>Before this date, each line keeps its old hours. Stores that changed on different dates need separate runs.</p>
+                {selected.some((s) => s.idofRows.some((r) => r.bothShifts)) && <p>Some lines cover day and night, so both shifts change.</p>}
+              </div>
+            </div>
+          )}
+
+          {direction === 'idof' && (
             <Input value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason"
               placeholder="Reason (optional, written to the audit log)"
               className={TAP_MD} />
@@ -338,6 +353,7 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
               {result.error
                 ? result.error
                 : `Updated ${result.updated} shift${result.updated === 1 ? '' : 's'}.${result.failed > 0 ? ` ${result.failed} failed.` : ''}`}
+              {result.reasons?.map((r) => <p key={r} className="mt-1">{r}</p>)}
             </div>
           )}
         </div>
@@ -349,7 +365,7 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
               {done ? 'Close' : 'Cancel'}
             </Button>
             <Button type="button" size="sm" variant={direction === 'idof' ? 'destructive' : 'default'}
-              disabled={isPending || selected.length === 0 || done || !!conflict} onClick={submit} className={TAP_MD}>
+              disabled={isPending || selected.length === 0 || done || !!conflict || (direction === 'idof' && dateProblem !== null)} onClick={submit} className={TAP_MD}>
               {isPending ? 'Resolving…'
                 : direction === 'idof' ? `Update ${signedCount} signed IDOF${signedCount === 1 ? '' : 's'}`
                   : `Resolve ${selected.length}`}

@@ -485,3 +485,4 @@ full record.
 - 2027-01-01 · #869 · Day-Off return test: no longer fails on a slow machine (#836) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 955 runs (375 high)
 - 2027-01-01 · #865 · Staff can no longer add a second Start for a guard who already has one (#821) · risk medium · rounds 1 · arbiter 1 · merged · Codex 7d: 955 runs (375 high)
 - 2027-01-01 · #872 · Saved photo and video links: one stored form, converted in small batches (switched off) · risk high · rounds 2 · arbiter 2 · blocked · Codex 7d: 956 runs (375 high)
+- 2027-01-02 · #877 · 201 import preview no longer shows 0 expired papers before the save (#863) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 957 runs (375 high)

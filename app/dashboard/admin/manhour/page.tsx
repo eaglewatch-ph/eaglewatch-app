@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { requireAdmin } from '@/lib/auth'
+import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { buildComplianceOverview } from '@/lib/manhour/compliance-overview'
 import { halfMonthLabel, halfMonthKey, combinedSeries } from '@/lib/manhour/crosscheck-trend'
@@ -39,7 +39,8 @@ function formatTodayLabel(iso: string): string {
 }
 
 export default async function ManhourLandingPage() {
-  await requireAdmin()
+  // Before any read: this page reads with full rights, and the folder layout may not run again on a client navigation.
+  await requireAdminSection('manhour')
   const admin = createAdminClient()
 
   // PHT "today" — used for DAR today count, single-post recon, trend window

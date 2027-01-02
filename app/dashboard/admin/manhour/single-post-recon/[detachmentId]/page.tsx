@@ -1,6 +1,7 @@
 // app/dashboard/admin/manhour/single-post-recon/[detachmentId]/page.tsx
 import { BackLink } from '@/components/nav/BackLink'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { canEditSection } from '@/lib/admin-rbac/access'
+import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { snapHalfMonthRange } from '@/lib/dmc-period'
 import { fetchSinglePostReconData } from '@/lib/manhour/single-post-recon-query'
@@ -28,14 +29,15 @@ export default async function SinglePostReconDrilldown({
   params: Promise<{ detachmentId: string }>
   searchParams: Promise<{ d?: string }>
 }) {
+  // The view gate, before any read: this page reads with full rights, and the folder layout may not run again on a client navigation.
+  const access = await requireAdminSection('manhour')
   const { detachmentId } = await params
   // Classification axis, computed ONCE here and threaded down. escalateSinglePostFlag
   // and escalateSinglePostBulk both pair requireAdmin with
   // requireSectionEdit('manhour'), so a read-only-manhour admin would otherwise
-  // get live Escalate controls that fail inside the modal. The view gate is the
-  // parent manhour layout's requireAdminSection('manhour'), which admits admins
-  // only, so bare canEditSection is the right narrowing.
-  const canEdit = canEditSection(await getAdminAccess(), 'manhour')
+  // get live Escalate controls that fail inside the modal. The view gate above admits
+  // admins only, so bare canEditSection is the right narrowing.
+  const canEdit = canEditSection(access, 'manhour')
   const sp = await searchParams
   const todayIso = getRequestTodayPHT()
   const { from, to } = snapHalfMonthRange(sp.d ?? todayIso)

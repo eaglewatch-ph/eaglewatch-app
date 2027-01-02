@@ -5,19 +5,24 @@ import type { ReactNode } from 'react'
 import type { TerritoryClientConfig } from '@/lib/sa-territories/clients'
 import { storeSaNames, type TerritoryListStore } from '@/lib/sa-territories/store-list'
 import { PS_BASIS_LABEL } from '@/lib/sa-territories/stores-csv'
-import type { TerritoryRollup } from '@/lib/sa-territories/types'
+import type { StoreFacts, TerritoryRollup, TerritoryViewer } from '@/lib/sa-territories/types'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import { AUTH_LABELS } from '@/lib/store-shifts/auth-labels'
 import { manhourDeviationHref } from '@/lib/store-shifts/manhour-deviation-href'
 import { PHONES_UNAVAILABLE_TEXT } from '@/lib/store-shifts/store-print-text'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { kmValue, LOADING_TEXT, numberText, rollupState, ROLLUP_FAILED_TEXT } from './figures'
+import { FACTS_FAILED } from './useRollup'
 
 /** What every store row and its detail need from the page. */
 export interface StoreListCtx {
   client: TerritoryClientConfig
   saNames: ReadonlyMap<string, string>
   rollup: TerritoryRollup | null
+  /** Last inspection and today's sound-offs; null while loading, undefined when the page sends none. */
+  facts: StoreFacts | null | undefined
+  viewer: Pick<TerritoryViewer, 'isAdmin' | 'ownEmployeeId'>
   /** Phone width: the Manpower link targets the phone card. */
   isMobile: boolean
   canViewEmployees: boolean
@@ -61,6 +66,41 @@ function SaNames({ store, ctx }: { store: TerritoryListStore; ctx: StoreListCtx 
           )}
         </span>
       ))}
+    </>
+  )
+}
+
+/**
+ * Last inspection and today's sound-offs. An admin gets both for every store; a plain SA only for their own stores (the
+ * database shows them only their own inspections, so another store would read as "never"). An unknown is "unavailable",
+ * never "none" or 0. A store not in territories gets neither row: the facts are not read for it.
+ */
+function FactRows({ store, ctx }: { store: TerritoryListStore; ctx: StoreListCtx }) {
+  const { facts, viewer } = ctx
+  const own = store.assignee.kind === 'sa' && store.assignee.employeeId === viewer.ownEmployeeId
+  const answered = facts != null && facts !== FACTS_FAILED
+  const covered = answered && facts.storeIds.includes(store.id)
+  if (store.assignee.kind === 'not_in_territories') return null
+  if (facts === undefined || (!viewer.isAdmin && !(answered ? covered : own))) return null
+  const unknown = facts === null ? LOADING_TEXT : 'unavailable'
+  const inspection = covered && facts.lastInspection.ok && facts.lastInspection.storeIds.includes(store.id) ? facts.lastInspection : null
+  const inspected = inspection?.byStore[store.id]
+  return (
+    <>
+      <Row label={viewer.isAdmin ? 'Last inspection' : 'Your last inspection'}>
+        {!inspection ? (
+          unknown
+        ) : inspected ? (
+          <PhtDate instant={inspected} />
+        ) : viewer.isAdmin ? (
+          'None on record'
+        ) : (
+          'You have none on record'
+        )}
+      </Row>
+      <Row label="Sound-offs today">
+        {!covered || !facts.soundoffsToday.ok ? unknown : (facts.soundoffsToday.byStore[store.id] ?? 'None yet')}
+      </Row>
     </>
   )
 }
@@ -128,6 +168,7 @@ export default function StoreDetail({ store, ctx }: { store: TerritoryListStore;
         <Row label="SA">
           <SaNames store={store} ctx={ctx} />
         </Row>
+        <FactRows store={store} ctx={ctx} />
         {roll && !client.hasBrandFacet ? <Row label="Franchise">{roll.franchiseOwner ?? '—'}</Row> : null}
         <Row label="From SA's home">{store.km === null ? '—' : `${kmValue(store.km)}, straight line`}</Row>
         <Row label="Code">{store.code ?? '—'}</Row>

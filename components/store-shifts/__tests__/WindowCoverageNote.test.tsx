@@ -24,7 +24,7 @@ const site = (id: string, strength: Tier) => ({
   detId: id, store: `Store ${id}`, region: 'NCR',
   suggestion: { detId: id, missing: { day: true, night: false }, day: { start: '10:00', end: '22:00' }, night: null, evidence: { day: conf(strength) }, strength },
 })
-const base = { isToday: true, dayOnly: true, clientKey: 'ps' as const, onShowStores: () => {} }
+const base = { isToday: true, dayOnly: true, clientKey: 'ps' as const, storesHref: '/territories?nowindow=1' }
 
 describe('WindowCoverageNote', () => {
   it('renders headline + clauses joined by " · " in a note, with the strong-evidence count and the Fill trigger INSIDE the note next to Show stores', () => {
@@ -33,7 +33,7 @@ describe('WindowCoverageNote', () => {
     const note = screen.getByRole('note')
     expect(note.textContent).toContain('Scheduled fully covers 6 of 71 stores.')
     expect(note.textContent).toContain('4 can be filled in bulk (2 with strong sound-off evidence) · 1 needs a manual fix · 2 have no authorization')
-    expect(within(note).getByRole('button', { name: 'Show stores' })).toBeTruthy()
+    expect(within(note).getByRole('link', { name: 'Show stores' })).toBeTruthy()
     expect(within(note).getByRole('button', { name: 'Fill shift times' })).toBeTruthy()
   })
 
@@ -57,7 +57,7 @@ describe('WindowCoverageNote', () => {
   it('standalone row: sites present but no problem text, an editor still gets the Fill trigger (no note) and it opens the dialog', async () => {
     render(<WindowCoverageNote {...base} coverage={cov()} canEdit canFill sites={[site('a', 'strong')]} />)
     expect(screen.queryByRole('note')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Show stores' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Show stores' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect(await screen.findByRole('dialog')).toBeTruthy()
   })
@@ -86,11 +86,10 @@ describe('WindowCoverageNote', () => {
     expect(container.innerHTML).toBe('')
   })
 
-  it('Show stores calls onShowStores once', async () => {
-    const onShowStores = vi.fn()
-    render(<WindowCoverageNote {...base} onShowStores={onShowStores} coverage={cov({ manual: ['m'] })} canEdit={false} canFill={false} sites={[]} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Show stores' }))
-    expect(onShowStores).toHaveBeenCalledTimes(1)
+  // The stores the note counts are listed on Territories now: a dead or unfiltered link hides which ones they are.
+  it('Show stores links to the address it was given', () => {
+    render(<WindowCoverageNote {...base} coverage={cov({ manual: ['m'] })} canEdit={false} canFill={false} sites={[]} />)
+    expect(screen.getByRole('link', { name: 'Show stores' }).getAttribute('href')).toBe('/territories?nowindow=1')
   })
 
   it('isToday=false: headline starts "Shift times today:"', () => {

@@ -1,8 +1,6 @@
-// The duty-window coverage note on the McDonald's dashboard (spec §3) — same contract as the PS one:
-// "Show stores" beats a pending search debounce, lands on exactly the problem stores, and a later
-// matrix drill replaces it.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+// The duty-window coverage note on the Dashboard (spec §3): its headline, and "Show stores" as a link into Territories.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
 
 const PATH = '/dashboard/reports/securityassistant/mcdonalds/store-shifts'
 vi.mock('next/navigation', () => ({
@@ -23,6 +21,8 @@ vi.mock('@/app/dashboard/admin/master-lists/stores/dq-fix-actions', () => ({
 
 import StoreShiftsClient, { type SummaryView } from '../StoreShiftsClient'
 import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
+import { territoriesHref } from '@/lib/sa-territories/dashboard-links'
+import { TERRITORY_CLIENTS } from '@/lib/sa-territories/clients'
 import { buildAuthView } from '@/lib/store-shifts/auth-view'
 import type { DqItem, ManpowerAgg, StoreRollup } from '@/lib/store-shifts/manpower-rollup'
 import type { DashboardTrend } from '@/lib/store-shifts/load-dashboard-trend'
@@ -74,15 +74,10 @@ function renderMcdo() {
     />,
   )
 }
-const listCard = () => within(screen.getByRole('heading', { name: 'Store list' }).closest('[data-slot="card"]') as HTMLElement)
-const listed = () => ['Alpha Windowed', 'Bravo Fillable', 'Charlie Unauthorized'].filter((n) => listCard().queryAllByText(n).length > 0)
-
 beforeEach(() => {
   __resetUrlParamsOptimistic()
-  window.history.replaceState(null, '', `${PATH}?region=NCR`)
-  Element.prototype.scrollIntoView = vi.fn()
+  window.history.replaceState(null, '', PATH)
 })
-afterEach(() => { vi.useRealTimers() })
 
 describe('StoreShiftsClient — duty-window coverage note', () => {
   it('the stores tile says "with a post · of N" against the whole list', () => {
@@ -97,38 +92,11 @@ describe('StoreShiftsClient — duty-window coverage note', () => {
     expect(screen.getByRole('note').textContent).toContain('1 has no authorization')
   })
 
-  it('Show stores beats a pending search debounce: nowindow=1, no region, no q, rows = the problem stores; a matrix row then clears nowindow', async () => {
-    vi.useFakeTimers()
+  // The list of these stores is on Territories: without the filter in the address the link shows every store.
+  it('"Show stores" opens Territories on the stores with no shift times, carrying the trend range', () => {
     renderMcdo()
-    expect(listed()).toEqual(['Alpha Windowed', 'Bravo Fillable'])   // ?region=NCR
-
-    fireEvent.change(screen.getByPlaceholderText('Search store, city, SA…'), { target: { value: 'foo' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Show stores' }))   // before the 350 ms debounce fires
-    await act(async () => { vi.advanceTimersByTime(500) })                              // the late debounce must not re-apply q
-
-    const sp = new URLSearchParams(window.location.search)
-    expect(sp.get('nowindow')).toBe('1')
-    expect(sp.has('region')).toBe(false)
-    expect(sp.has('q')).toBe(false)
-    expect((screen.getByPlaceholderText('Search store, city, SA…') as HTMLInputElement).value).toBe('')
-    expect(listed()).toEqual(['Bravo Fillable', 'Charlie Unauthorized'])
-
-    fireEvent.click(screen.getByRole('button', { name: 'Filter store list to NCR, Dayshift, 12-hour shift' }))
-    expect(new URLSearchParams(window.location.search).has('nowindow')).toBe(false)
-  })
-})
-
-describe('StoreShiftsClient — "No duty window" list filter', () => {
-  it('ticking it lists exactly the coverage.problem stores and writes nowindow=1; unticking restores the list and drops the param', () => {
-    window.history.replaceState(null, '', PATH)   // no region: the whole list
-    renderMcdo()
-    expect(listed()).toEqual(['Alpha Windowed', 'Bravo Fillable', 'Charlie Unauthorized'])
-    const box = listCard().getByLabelText('No duty window')
-    fireEvent.click(box)
-    expect(new URLSearchParams(window.location.search).get('nowindow')).toBe('1')
-    expect(listed()).toEqual(['Bravo Fillable', 'Charlie Unauthorized'])
-    fireEvent.click(box)
-    expect(new URLSearchParams(window.location.search).has('nowindow')).toBe(false)
-    expect(listed()).toEqual(['Alpha Windowed', 'Bravo Fillable', 'Charlie Unauthorized'])
+    const href = within(screen.getByRole('note')).getByRole('link', { name: 'Show stores' }).getAttribute('href')
+    expect(href).toBe(territoriesHref(TERRITORY_CLIENTS.mcdo, { noWindowOnly: true }, trend.range))
+    expect(href).toContain('nowindow=1')
   })
 })

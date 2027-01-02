@@ -1,9 +1,11 @@
 'use client'
 
 // The Territories filters as client-only URL state (h22): the server loads every store whatever they say, so they are read
-// from the URL here and written SHALLOW. The search box filters as you type and writes the URL after a pause.
+// from the URL here and written SHALLOW. The search box filters as you type and writes the URL after a pause. `?sa=` (the
+// SA a Dashboard link opens) is read and dropped here too; a filter choice closes the open SA, so it drops `sa` as well.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { TerritoryClientConfig } from '@/lib/sa-territories/clients'
+import { SA_PARAM } from '@/lib/sa-territories/sa-param'
 import { groupOptions, regionOptions } from '@/lib/sa-territories/region'
 import { DEFAULT_LIST_FILTERS, joinStores, listBrands, parseListFilters, writeListFilters, type TerritoryListFilters } from '@/lib/sa-territories/store-list'
 import type { ClassifiedStore, TerritoryRollup } from '@/lib/sa-territories/types'
@@ -38,9 +40,15 @@ export function useListFilters(client: TerritoryClientConfig, stores: readonly C
   // (a tick box would otherwise jump back to its old state first).
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const write = useCallback(
-    (next: TerritoryListFilters) => {
+    (next: TerritoryListFilters, dropSaToo = false) => {
       wroteQ.current = next.q
-      writeParams((sp) => writeListFilters(sp, next, client), { shallow: true })
+      writeParams(
+        (sp) => {
+          writeListFilters(sp, next, client)
+          if (dropSaToo) sp.delete(SA_PARAM)
+        },
+        { shallow: true },
+      )
       rerender()
     },
     [writeParams, client],
@@ -57,7 +65,7 @@ export function useListFilters(client: TerritoryClientConfig, stores: readonly C
 
   const update = (patch: Partial<TerritoryListFilters>) => {
     cancel()
-    write({ ...latest.current.filters, ...patch })
+    write({ ...latest.current.filters, ...patch }, true)
   }
   const search = (value: string) => {
     setQ(value)
@@ -72,8 +80,14 @@ export function useListFilters(client: TerritoryClientConfig, stores: readonly C
     update(DEFAULT_LIST_FILTERS)
   }
 
+  const dropSa = () => {
+    if (!readParams().has(SA_PARAM)) return
+    writeParams((sp) => sp.delete(SA_PARAM), { shallow: true })
+    rerender()
+  }
+
   const query = new URLSearchParams()
   writeListFilters(query, filters, client)
 
-  return { filters, regions, groups, brands, update, search, clear, query: query.toString(), from: params.get('from'), to: params.get('to') }
+  return { filters, regions, groups, brands, update, search, clear, query: query.toString(), from: params.get('from'), to: params.get('to'), sa: params.get(SA_PARAM), dropSa }
 }

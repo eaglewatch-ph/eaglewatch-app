@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildSaWorkload, buildSaDrillDown, buildStoreShiftCounts, sortSaWorkload } from '../sa-workload'
+import { buildSaWorkload, buildStoreShiftCounts } from '../sa-workload'
 import type { StoreRollup, DqItem } from '../manpower-rollup'
 import type { SaRef } from '@/lib/mcdo-stores/sa-name'
 
@@ -136,78 +136,6 @@ describe('buildSaWorkload', () => {
   })
 })
 
-describe('buildSaDrillDown', () => {
-  it('selects only stores whose saRefs include the given name', () => {
-    const stores = [
-      store({ id: 'a', name: 'A', saRefs: [ref('Cruz, Juan D.')] }),
-      store({ id: 'b', name: 'B', saRefs: [ref('Reyes, Ana M.')] }),
-      store({ id: 'c', name: 'C', saRefs: [ref('Cruz, Juan D.'), ref('Reyes, Ana M.')] }),
-    ]
-    const out = buildSaDrillDown('Cruz, Juan D.', stores, [])
-    expect(out.stores.map((s) => s.id).sort()).toEqual(['a', 'c'])
-  })
-
-  it('sa === null selects stores with an empty saRefs (unassigned)', () => {
-    const stores = [
-      store({ id: 'a', name: 'A', saRefs: [ref('Cruz, Juan D.')] }),
-      store({ id: 'b', name: 'B', saRefs: [] }),
-      store({ id: 'c', name: 'C', saRefs: [] }),
-    ]
-    const out = buildSaDrillDown(null, stores, [])
-    expect(out.sa).toBeNull()
-    expect(out.stores.map((s) => s.id).sort()).toEqual(['b', 'c'])
-  })
-
-  it('never assigns an employeeId for the unassigned bucket', () => {
-    const stores = [store({ id: 'a', name: 'A', saRefs: [] })]
-    const out = buildSaDrillDown(null, stores, [])
-    expect(out.employeeId).toBeNull()
-  })
-
-  it('takes employeeId from the first matched store carrying one', () => {
-    const stores = [
-      store({ id: 'a', name: 'A', saRefs: [ref('Cruz, Juan D.', null)] }),
-      store({ id: 'b', name: 'B', saRefs: [ref('Cruz, Juan D.', 'e-cruz')] }),
-    ]
-    const out = buildSaDrillDown('Cruz, Juan D.', stores, [])
-    expect(out.employeeId).toBe('e-cruz')
-  })
-
-  it('filters dq items to the matched stores by detId membership', () => {
-    const stores = [
-      store({ id: 'a', name: 'A', saRefs: [ref('Cruz, Juan D.')] }),
-      store({ id: 'b', name: 'B', saRefs: [ref('Reyes, Ana M.')] }),
-    ]
-    const dq = [
-      dqItem({ detId: 'a', kind: 'hours_drift' }),
-      dqItem({ detId: 'a', kind: 'window_no_idof' }),
-      dqItem({ detId: 'b', kind: 'hours_drift' }),
-    ]
-    const out = buildSaDrillDown('Cruz, Juan D.', stores, dq)
-    expect(out.dq).toHaveLength(2)
-    expect(out.dq.every((d) => d.detId === 'a')).toBe(true)
-  })
-
-  it('sums vacancies across matched stores, never negative', () => {
-    const stores = [
-      store({ id: 'a', name: 'A', saRefs: [ref('Cruz, Juan D.')], slotsTotal: 3, slotsFilled: 1, vacancies: 2 }),
-      store({ id: 'b', name: 'B', saRefs: [ref('Cruz, Juan D.')], slotsTotal: 0, slotsFilled: 0 }),
-    ]
-    const out = buildSaDrillDown('Cruz, Juan D.', stores, [])
-    expect(out.vacancies).toBe(2)
-  })
-
-  it('sorts matched stores vacancies-first, then name A→Z', () => {
-    const stores = [
-      store({ id: 'z', name: 'Zamora Branch', saRefs: [ref('Cruz, Juan D.')], slotsTotal: 2, slotsFilled: 2 }), // full
-      store({ id: 'a', name: 'Alonzo Branch', saRefs: [ref('Cruz, Juan D.')], slotsTotal: 2, slotsFilled: 2 }), // full
-      store({ id: 'm', name: 'Mid Branch', saRefs: [ref('Cruz, Juan D.')], slotsTotal: 3, slotsFilled: 1 }), // vacant
-    ]
-    const out = buildSaDrillDown('Cruz, Juan D.', stores, [])
-    expect(out.stores.map((s) => s.id)).toEqual(['m', 'a', 'z'])
-  })
-})
-
 describe('extended workload metrics', () => {
   const a = store({ id: 'a', name: 'A', saRefs: [ref('Cruz')], dayHours: 12, nightHours: 12, authManHoursDay: 12, authManHoursNight: 11.5, netRelieverTotal: 0.5, slotsTotal: 2, slotsFilled: 1, vacancies: 1 })
   const b = store({ id: 'b', name: 'B', saRefs: [ref('Cruz'), ref('Diaz')], dayHours: 10, authManHoursDay: 10, netRelieverTotal: 0.25 })
@@ -228,11 +156,5 @@ describe('extended workload metrics', () => {
   })
   it('without shiftCounts the store-shift columns are 0 (old callers)', () => {
     expect(buildSaWorkload([a], [])[0]).toMatchObject({ dayShifts: 0, nightShifts: 0 })
-  })
-  it('sortSaWorkload: by any column, unassigned always last, name tiebreak', () => {
-    const w = buildSaWorkload([a, b, c], [], counts)
-    expect(sortSaWorkload(w, 'schedManHours', -1).map((x) => x.sa)).toEqual(['Cruz', 'Diaz', null])
-    expect(sortSaWorkload(w, 'schedManHours', 1).map((x) => x.sa)).toEqual(['Diaz', 'Cruz', null])
-    expect(sortSaWorkload(w, 'sa', -1).map((x) => x.sa)).toEqual(['Diaz', 'Cruz', null])
   })
 })

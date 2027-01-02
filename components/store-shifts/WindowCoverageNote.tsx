@@ -8,6 +8,7 @@
 // persistent Undo survives that refresh — the Fill trigger and the Undo are rendered by this
 // component, inside the amber strip when it shows, else alone.
 import { useEffect, useRef } from 'react'
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import BackfillWindowsDialog, {
   BackfillUndoButton, fillableSites, useBackfillController, type Site,
@@ -17,7 +18,7 @@ import { isPreticked } from '@/lib/store-shifts/evidence-strength'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
-export default function WindowCoverageNote({ coverage, isToday, canEdit, canFill, sites, dayOnly, clientKey, onShowStores, className }: {
+export default function WindowCoverageNote({ coverage, isToday, canEdit, canFill, sites, dayOnly, clientKey, storesHref, className }: {
   coverage: WindowCoverage; isToday: boolean
   /** Master-lists editor: mounts the dialog (and so its Undo) even once the server stops sending a fixContext. */
   canEdit: boolean
@@ -25,7 +26,8 @@ export default function WindowCoverageNote({ coverage, isToday, canEdit, canFill
   canFill: boolean
   sites: Site[]; dayOnly: boolean
   clientKey: 'ps' | 'mcdo'
-  onShowStores: () => void
+  /** Territories, filtered to the stores with no shift times. */
+  storesHref: string
   /** Extra classes for the outer box (the PS card needs none; the McDo footer adds its padding here). */
   className?: string
 }) {
@@ -59,7 +61,7 @@ export default function WindowCoverageNote({ coverage, isToday, canEdit, canFill
     <div role="note" className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
       <span className="font-medium">{text.headline}</span> {text.clauses.join(' · ')}
       <span className="ml-2 inline-flex flex-wrap gap-2 align-middle">
-        <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={onShowStores}>Show stores</Button>
+        <Button asChild variant="outline" size="sm" className={TAP_MD}><Link href={storesHref}>Show stores</Link></Button>
         {trigger}
         {undo}
       </span>

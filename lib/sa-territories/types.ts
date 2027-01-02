@@ -107,6 +107,21 @@ export interface ProposalSummary {
   updatedAt: string | null
 }
 
+/**
+ * Last inspection and today's sound-offs per store (lib/sa-territories/store-facts.ts). `storeIds` = the stores asked for: a
+ * store outside it is unknown, and one inside it but absent from a `byStore` has none (for the inspection, it must also be in
+ * `lastInspection.storeIds`, the stores that read answered). `ok: false` = could not load.
+ */
+export interface StoreFacts {
+  /** 'own' = a plain SA viewer: `storeIds` are their stores only, and the inspections are the ones they may see. */
+  scope: 'all' | 'own'
+  storeIds: string[]
+  /** Store id -> the newest `inspected_at`. */
+  lastInspection: { ok: true; storeIds: string[]; byStore: Record<string, string> } | { ok: false }
+  /** Store id -> guard sound-offs filed today. */
+  soundoffsToday: { ok: true; byStore: Record<string, number> } | { ok: false }
+}
+
 /** Hours, guards and data-quality items per store (lib/sa-territories/rollup.ts). `ok: false` = they could not load. */
 export type TerritoryRollup =
   | {

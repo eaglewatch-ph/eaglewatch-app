@@ -52,33 +52,23 @@ export default async function PsStoresAnalytics({ from, to, asof }: { from?: str
   const kpis = { distinctStores: summary.distinctStores }
 
   return (
-    <div>
-      <div className="border-b bg-white px-4 py-3 md:px-6">
-        <h1 className="text-lg font-semibold text-gray-900">Planet Sports Stores — Shift Count</h1>
-        <p className="mt-0.5 text-sm text-gray-500">
-          Authorized posts, man-hours and reliever requirements across all Planet Sports retail
-          detachments, by brand and area, with the daily trend. Day-only model; windows fall back
-          to IDOF authorization.
-        </p>
-      </div>
-      <PsStoreShiftsClient
-        stores={perStore}
-        dq={dq}
-        agg={agg}
-        matrix={matrix}
-        authMatrix={authMatrix}
-        auth={roll.auth}
-        phonesUnavailable={roll.phonesUnavailable}
-        authAdjusted={asOf.adjusted}
-        kpis={kpis}
-        trend={trend}
-        shiftCounts={buildStoreShiftCounts(roll.rows)}
-        canEditMasterLists={canEditMasterLists}
-        canViewEmployees={canViewEmployees}
-        canEditClients={canEditClients}
-        canViewDetachments={canViewDetachments}
-        fixContext={fixContext}
-      />
-    </div>
+    <PsStoreShiftsClient
+      stores={perStore}
+      dq={dq}
+      agg={agg}
+      matrix={matrix}
+      authMatrix={authMatrix}
+      auth={roll.auth}
+      phonesUnavailable={roll.phonesUnavailable}
+      authAdjusted={asOf.adjusted}
+      kpis={kpis}
+      trend={trend}
+      shiftCounts={buildStoreShiftCounts(roll.rows)}
+      canEditMasterLists={canEditMasterLists}
+      canViewEmployees={canViewEmployees}
+      canEditClients={canEditClients}
+      canViewDetachments={canViewDetachments}
+      fixContext={fixContext}
+    />
   )
 }

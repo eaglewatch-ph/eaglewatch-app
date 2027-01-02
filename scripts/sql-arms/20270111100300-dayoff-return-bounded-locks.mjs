@@ -452,9 +452,11 @@ const retryRow = (n) => `INSERT INTO public.guard_request_cron_retries (request_
 const reapproveSql = (n) => `SELECT fx.exec('s', $q$UPDATE public.guard_requests SET status = 'pending' WHERE id = fx.rq(${n}); UPDATE public.guard_requests SET status = 'approved', approved_at = now() + interval '1 minute' WHERE id = fx.rq(${n})$q$);`
 const toD2 = `UPDATE public.guard_requests SET admin_assigned_detachment_id = '${D2}' WHERE request_type = 'transfer';`
 const M_NO_REREAD = ['IF NOT FOUND THEN\n        CONTINUE;\n      END IF;\n      PERFORM public.materialize_one_request(r.rid);', 'PERFORM public.materialize_one_request(r.rid);']
-const M_CAP_2S = ["interval '6 s'", "interval '2 s'"]
-const M_CAP_1S = ["interval '6 s'", "interval '1 s'"]
-const M_NO_REMAINING = [/^ *PERFORM set_config\('lock_timeout', greatest\(1, least\(1000, [^\n]*\n/gm, '']
+const M_CAP_4S = ["interval '6 s'", "interval '4 s'"]
+// the per-wait bound raised from 1 s to 4 s, in every set_config line and in the cron's header (the CAPI / CAPR payload: the scripted holder waits then have seconds of room)
+const M_WAIT_4S = [[/least\(1000, /g, 'least(4000, '], [" SET lock_timeout TO '1s'", " SET lock_timeout TO '4s'"]]
+// drops the "what is left of the cap" set_config lines (either bound), so only the header's flat bound is left
+const M_NO_REMAINING = [/^ *PERFORM set_config\('lock_timeout', greatest\(1, least\([14]000, [^\n]*\n/gm, '']
 const M_SHARE_MEMO = ["ELSIF v_stage = 'store' AND r.rtype = 'transfer' THEN v_busy_stores_sh := array_append(v_busy_stores_sh, r.sid);", "ELSIF v_stage = 'store' AND r.rtype = 'transfer' THEN v_busy_stores := array_append(v_busy_stores, r.sid);"]
 const M_NO_HOLD_LEAVE = [/\b(a|ha)\.changed_at > hg?\.last_blocked_at/g, 'false']
 const M_NO_DEFER_STAMP_READ = [/WHERE d0\.approved_at IS NOT DISTINCT FROM gr\.approved_at/g, 'WHERE true']
@@ -476,11 +478,13 @@ SELECT fx.finish('s2', 'w');
 ${assert(`${out('w')} = 'ok'`, 'RE: the run must end normally when a request is cancelled while its pre-lock waits (the helper raises an uncoded P0001 and the whole night rolls back)')}
 ${assert(`${detail('w')} = '' AND fx.movements(1) = 0 AND fx.status(1) = 'on_duty' AND fx.movements(2) = 1`, 'RE: no second materialized event for the request an admin materialized during the wait, and nothing for the cancelled one')}`
 
-// R1-B2: an item that starts before the cap must not add several full waits (scaled: cap 2 s, statement timeout 2.4 s, the request lock is free at 0.8 s, the store at 1.6 s,
-// the submitter never: the last wait is cut to what is left of the cap, not a full 1 s that would end past the statement timeout)
+// R1-B2: an item that starts before the cap must not add several full waits (the real 6 s cap, each wait bound raised to 4 s, statement timeout 7.2 s; the request lock is
+// held for 2.2 s, the store for another 2.2 s, the submitter's row to the end: the third wait is cut to what is left of the cap and the run ends at about 6 s, while a flat 4 s
+// bound ends at about 8.4 s). Each holder is timed from the moment the run is seen waiting on it, and both sides keep about 1.2 s: sub-second margins went red on a slow CI
+// machine (issue #836). The statement timeout is the budget proof, so no elapsed time is asserted on top of it
 const setupCapItem = `${armsWorld}\n${fkAudit}\n${seedAt(1, 0)}`
 const checkCapItem = `${as('s2')}\n${as('h1')}\n${as('h2')}\n${as('h3')}
-SELECT fx.exec('s2', 'SET statement_timeout = 2400');
+SELECT fx.exec('s2', 'SET statement_timeout = 7200');
 SELECT fx.exec('h1', 'BEGIN');
 ${holdRequest('h1', 'NO KEY UPDATE', 1)}
 SELECT fx.exec('h2', 'BEGIN');
@@ -488,30 +492,36 @@ ${holdSql('h2', `SELECT id::text FROM public.detachments WHERE id = '${D1}' FOR 
 SELECT fx.exec('h3', 'BEGIN');
 ${holdSql('h3', `SELECT id::text FROM auth.users WHERE id = '${ADMIN}' FOR UPDATE`)}
 SELECT fx.send('s2', 'w', fx.cron_sql());
-SELECT pg_sleep(0.8);
+SELECT fx.wait_blocked('s2', 'h1');
+SELECT pg_sleep(2.2);
 SELECT fx.exec('h1', 'ROLLBACK');
-SELECT pg_sleep(0.8);
+SELECT fx.wait_blocked('s2', 'h2');
+SELECT pg_sleep(2.2);
 SELECT fx.exec('h2', 'ROLLBACK');
+SELECT fx.wait_blocked('s2', 'h3');
 SELECT fx.finish('s2', 'w');
 SELECT fx.exec('h3', 'ROLLBACK');
 ${assert(`${out('w')} = 'ok'`, 'CAPI: three successive pre-lock waits of one item must not run past the statement timeout (each wait is bounded by what is left of the run cap)')}
-${assert(`${deferrals()} = 1 AND fx.movements(1) = 0 AND ${ms('w')} < 2300`, 'CAPI: the item is deferred when the cap is spent during its third wait, inside the budget')}`
+${assert(`${deferrals()} = 1 AND fx.movements(1) = 0`, 'CAPI: the item is deferred when the cap is spent during its third wait, inside the budget')}`
 
-// the same in the return loop: the guard lock is free at 0.8 s, the request lock never; cap 1 s, statement timeout 1.5 s
+// the same in the return loop: cap 4 s, statement timeout 5.2 s; the guard lock is held for 2.4 s, the request lock to the end (about 4 s with the cap, about 6.4 s with a flat
+// 4 s bound: about 1.2 s either side, issue #836)
 const checkCapReturn = `${as('s')}\n${as('s2')}\n${as('h1')}\n${as('h2')}
 SELECT fx.call('s', fx.mat_sql(1));
-SELECT fx.exec('s2', 'SET statement_timeout = 1500');
+SELECT fx.exec('s2', 'SET statement_timeout = 5200');
 SELECT fx.exec('h1', 'BEGIN');
 ${holdSql('h1', `SELECT id::text FROM public.employees WHERE id = fx.g(1) FOR UPDATE`)}
 SELECT fx.exec('h2', 'BEGIN');
 ${holdRequest('h2', 'NO KEY UPDATE', 1)}
 SELECT fx.send('s2', 'w', fx.cron_sql());
-SELECT pg_sleep(0.8);
+SELECT fx.wait_blocked('s2', 'h1');
+SELECT pg_sleep(2.4);
 SELECT fx.exec('h1', 'ROLLBACK');
+SELECT fx.wait_blocked('s2', 'h2');
 SELECT fx.finish('s2', 'w');
 SELECT fx.exec('h2', 'ROLLBACK');
 ${assert(`${out('w')} = 'ok'`, 'CAPR: two successive pre-lock waits of one return must not run past the statement timeout (each wait is bounded by what is left of the run cap)')}
-${assert(`fx.status(1) = 'swap_day_off' AND ${retries('return', 'busy', 1)} = 1 AND ${ms('w')} < 1400`, 'CAPR: the return waits for the next night with a busy retry row, inside the budget')}`
+${assert(`fx.status(1) = 'swap_day_off' AND ${retries('return', 'busy', 1)} = 1`, 'CAPR: the return waits for the next night with a busy retry row, inside the budget')}`
 
 // R1-B7: a transfer's FOR SHARE on a store held FOR NO KEY UPDATE times out; a day-off at the same store (FOR KEY SHARE, compatible) must still go through
 const setupSm = `${armsWorld}\n${fkAudit}\n${seedAt(1, -1, 'transfer')}\n${seedAt(2, 0)}
@@ -795,14 +805,14 @@ export default {
       setup: setupM, check: checkRe, expect: 'pass' },
     { name: 'RE control: without the re-read under the locks the helper raises P0001 for the cancelled request and the night rolls back (the arm bites)',
       setup: setupM, payload: mutatedPayload(M_NO_REREAD), check: checkRe, expectError: 'must end normally when a request is cancelled while its pre-lock waits' },
-    { name: 'CAPI. three successive pre-lock waits of one item (scaled cap 2 s): the last is cut to what is left of the cap, the run stays inside the statement timeout',
-      setup: setupCapItem, payload: mutatedPayload(M_CAP_2S), check: checkCapItem, expect: 'pass' },
-    { name: 'CAPI control: with a flat 1 s bound per pre-lock the third wait runs past the statement timeout (the arm bites)',
-      setup: setupCapItem, payload: mutatedPayload(M_CAP_2S, M_NO_REMAINING), check: checkCapItem, expectError: TIMEOUT57014, alsoExpect: 'must not run past the statement timeout' },
-    { name: 'CAPR. two successive pre-lock waits of one return (scaled cap 1 s): the second is cut to what is left of the cap',
-      setup: `${armsWorld}\n${seed(1)}`, payload: mutatedPayload(M_CAP_1S), check: checkCapReturn, expect: 'pass' },
-    { name: 'CAPR control: with a flat 1 s bound per pre-lock the second wait runs past the statement timeout (the arm bites)',
-      setup: `${armsWorld}\n${seed(1)}`, payload: mutatedPayload(M_CAP_1S, M_NO_REMAINING), check: checkCapReturn, expectError: TIMEOUT57014, alsoExpect: 'must not run past the statement timeout' },
+    { name: 'CAPI. three successive pre-lock waits of one item (6 s cap, 4 s per-wait bound): the last is cut to what is left of the cap, the run stays inside the statement timeout',
+      setup: setupCapItem, payload: mutatedPayload(...M_WAIT_4S), check: checkCapItem, expect: 'pass' },
+    { name: 'CAPI control: with a flat 4 s bound per pre-lock the third wait runs past the statement timeout (the arm bites)',
+      setup: setupCapItem, payload: mutatedPayload(...M_WAIT_4S, M_NO_REMAINING), check: checkCapItem, expectError: TIMEOUT57014, alsoExpect: 'must not run past the statement timeout' },
+    { name: 'CAPR. two successive pre-lock waits of one return (scaled cap 4 s, 4 s per-wait bound): the second is cut to what is left of the cap',
+      setup: `${armsWorld}\n${seed(1)}`, payload: mutatedPayload(M_CAP_4S, ...M_WAIT_4S), check: checkCapReturn, expect: 'pass' },
+    { name: 'CAPR control: with a flat 4 s bound per pre-lock the second wait runs past the statement timeout (the arm bites)',
+      setup: `${armsWorld}\n${seed(1)}`, payload: mutatedPayload(M_CAP_4S, ...M_WAIT_4S, M_NO_REMAINING), check: checkCapReturn, expectError: TIMEOUT57014, alsoExpect: 'must not run past the statement timeout' },
     { name: 'SM. a transfer whose FOR SHARE on a store timed out does not defer a day-off at the same store (compatible FOR KEY SHARE)',
       setup: setupSm, check: checkSm, expect: 'pass' },
     { name: 'SM control: with one memo for both lock strengths the day-off is deferred without trying its lock (the arm bites)',

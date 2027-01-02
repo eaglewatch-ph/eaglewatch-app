@@ -107,6 +107,16 @@ describe('Doc201ImportClient — columns the file does not carry', () => {
     expect(within(tile).getByText('The count could not be read')).toBeInTheDocument()
     expect(within(tile).queryByText('0')).toBeNull()
   })
+
+  // Failure caught: the preview showing the not-yet-counted expired total as 0 (#863), or the done screen losing the counted one.
+  it('leaves the expired total off the preview and shows the committed count when done', async () => {
+    await openPreview({ stats: { totalExpiredActiveScope: 0 } })
+    expect(screen.queryByText('Total expired (active scope)')).toBeNull()
+    commitDoc201Import.mockResolvedValueOnce({ ok: true, stats: { ...stats, totalExpiredActiveScope: 41 }, renewalConflicts: [], datesMovedEarlier: [] })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
+    await screen.findByText(/Import committed/)
+    expect(within(screen.getByText('Total expired (active scope)').parentElement!).getByText('41')).toBeInTheDocument()
+  })
 })
 
 describe('Doc201ImportClient — guard codes shared by different people', () => {

@@ -31,9 +31,14 @@ export default async function RosterBuilderPage({
     )
   }
 
-  const target = await loadRosterTarget(detachmentId)
+  // undefined = the read failed (the alert below the heading); null = there is no such detachment.
+  const target = await loadRosterTarget(detachmentId).catch((e: unknown) => {
+    unstable_rethrow(e)
+    console.error('[roster-builder] could not load the detachment', { error: e })
+    return undefined
+  })
 
-  if (!target) {
+  if (target === null) {
     return (
       <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
         <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
@@ -47,20 +52,22 @@ export default async function RosterBuilderPage({
   // saveRosterDraft / deleteRosterDraft gate on requireAdminSectionEdit('deployment'); the draft
   // controls follow it. deployment/layout.tsx guarantees an admin, so the bare form narrows.
   const canEdit = canEditSection(await getAdminAccess(), 'deployment')
-  const loaded = await Promise.all([
-    loadCandidatePool(target, { transferMode: 'surplus' }),
-    listRosterDrafts(detachmentId),
-  ]).catch((e: unknown) => {
-    unstable_rethrow(e)
-    console.error('[roster-builder] could not load the roster', { error: e })
-    return null
-  })
+  const loaded = target
+    ? await Promise.all([
+        loadCandidatePool(target, { transferMode: 'surplus' }),
+        listRosterDrafts(detachmentId),
+      ]).catch((e: unknown) => {
+        unstable_rethrow(e)
+        console.error('[roster-builder] could not load the roster', { error: e })
+        return null
+      })
+    : null
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Roster Builder</h1>
-        <RosterDetachmentPicker currentId={detachmentId} currentLabel={target.name} />
+        <RosterDetachmentPicker currentId={detachmentId} currentLabel={target?.name} />
       </div>
 
       {loaded ? (

@@ -3,7 +3,7 @@
 // person's data.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  addGuard, answer, checkStores, saveDays, setEmptyPosts, takeBack,
+  addGuard, answer, checkStores, removeGuard, saveDays, setEmptyPosts, takeBack, undoBatch,
 } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions'
 import { buildCheck, buildDays, type DayIntent } from '../build-write'
 import { halfDates } from '../half-month'
@@ -14,6 +14,7 @@ import { toView } from '../view'
 const ACTOR = '99999999-0000-4000-8000-000000000001'
 const STORE = 'aaaaaaaa-0000-4000-8000-000000000001'
 const OTHER_STORE = 'aaaaaaaa-0000-4000-8000-000000000002'
+const MERGED_STORE = 'aaaaaaaa-0000-4000-8000-000000000003'
 const G1 = 'bbbbbbbb-0000-4000-8000-000000000001'
 const G2 = 'bbbbbbbb-0000-4000-8000-000000000002'
 const G3 = 'bbbbbbbb-0000-4000-8000-000000000003'
@@ -27,6 +28,8 @@ const db = vi.hoisted(() => ({
   rpc: vi.fn(),
   audit: vi.fn(),
   tables: {} as Record<string, unknown[]>,
+  /** Tables that answer with an error. */
+  broken: [] as string[],
 }))
 
 vi.mock('@/lib/auth', () => ({ requireSaOrAdmin: async () => ({ userId: ACTOR }) }))
@@ -44,6 +47,7 @@ vi.mock('@/lib/supabase/admin', () => ({
     rpc: db.rpc,
     from: (table: string) => {
       let rows = [...(db.tables[table] ?? [])] as Record<string, unknown>[]
+      const reply = (data: unknown) => (db.broken.includes(table) ? { data: null, error: { code: '57014' } } : { data, error: null })
       const query = {
         select: () => query,
         order: () => query,
@@ -55,9 +59,13 @@ vi.mock('@/lib/supabase/admin', () => ({
           rows = rows.filter((r) => !(column in r) || values.includes(r[column]))
           return query
         },
-        range: async (from: number, to: number) => ({ data: rows.slice(from, to + 1), error: null }),
-        maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
-        then: (done: (reply: { data: unknown[]; error: null }) => unknown) => done({ data: rows, error: null }),
+        limit: (count: number) => {
+          rows = rows.slice(0, count)
+          return query
+        },
+        range: async (from: number, to: number) => reply(rows.slice(from, to + 1)),
+        maybeSingle: async () => reply(rows[0] ?? null),
+        then: (done: (answer: ReturnType<typeof reply>) => unknown) => done(reply(rows)),
       }
       return query
     },
@@ -269,6 +277,7 @@ beforeEach(() => {
   reads = { [STORE]: read([G1], { records: [rec(G1, 10)] }) }
   replies = []
   db.tables = {}
+  db.broken = []
   db.rpc.mockImplementation(async (fn: string, args: { p_detachments?: string[] }) => {
     if (fn === 'timesheet_read') return { data: args.p_detachments!.flatMap((id) => reads[id] ?? []), error: null }
     return replies.shift() ?? ok({ saved: 1, waiting: 0, batch: BATCH })
@@ -277,6 +286,29 @@ beforeEach(() => {
 
 const save = (intent: DayIntent[]) => saveDays(STORE, HALF, BATCH, intent)
 const keep = (more: Record<string, unknown> = {}) => press(reads[STORE], G1, { reason: 'left_early', ...more })
+
+// The database's history as the actions read it back. A save's line holds the whole day row, with the person's note.
+const OTHER_BATCH = 'cccccccc-0000-4000-8000-000000000002'
+const saveLine = (more: Record<string, unknown> = {}) => ({
+  action: 'save', batch_id: BATCH, guard_id: G1, work_date: D, how: 'kept', reason: 'left_early', new: { note: 'Synthetic note about the guard' },
+  ...more,
+})
+const undoLine = (more: Record<string, unknown> = {}) => ({
+  action: 'undo', batch_id: 'eeeeeeee-0000-4000-8000-000000000001', 'old->>batch_id': BATCH, guard_id: G1, work_date: D, detachment_id: STORE,
+  half_start: HALF, ...more,
+})
+const removeLine = (more: Record<string, unknown> = {}) => ({
+  action: 'remove_guard', guard_id: G2, 'old->>id': REQUEST, detachment_id: MERGED_STORE, from: D, to: '2026-12-20', ...more,
+})
+const logged = () => db.audit.mock.calls[0][0]
+/** The press's history lines appear when the database takes the send: they are not there to be read before it. */
+const lands = (lines: unknown[]) => {
+  const answered = db.rpc.getMockImplementation()!
+  db.rpc.mockImplementation(async (fn: string, args: { p_detachments?: string[] }) => {
+    if (fn === 'timesheet_save_days') db.tables = { timesheet_log: lines }
+    return answered(fn, args)
+  })
+}
 
 describe('saveDays', () => {
   it('reads once more when the store changed during the press', async () => {
@@ -312,10 +344,107 @@ describe('saveDays', () => {
   })
 
   it('keeps the note out of the audit metadata', async () => {
+    db.tables = { timesheet_log: [saveLine()] }
     await save([keep({ note: 'Synthetic note about the guard' })])
     expect(writes()[0][1].p_days[0].note).toBe('Synthetic note about the guard')
     expect(db.audit).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(db.audit.mock.calls)).not.toContain('Synthetic note')
+  })
+})
+
+describe('the audit entries say what the database wrote', () => {
+  // Catches: a retry is logged with the days the browser sent the second time, which were never written.
+  it('logs the days of the history when a used batch id comes with another list', async () => {
+    db.tables = { timesheet_log: [saveLine(), saveLine({ batch_id: OTHER_BATCH, guard_id: G3 })] }
+    replies = [ok({ saved: 1, waiting: 0, batch: BATCH, repeat: true })]
+    await save([{ ...keep(), guardId: G2, date: '2026-12-02' }])
+    expect(logged().metadata).toEqual({
+      half_start: HALF, batch_id: BATCH, saved: 1, waiting: 0, repeat: true,
+      days: [{ guard_id: G1, work_date: D, how: 'kept', reason: 'left_early' }],
+    })
+  })
+
+  // Catches: a press the database had already taken is logged as a second fresh save. With the same days twice at once, both read an empty
+  // history and only the database's answer tells them apart.
+  it.each([
+    ['another valid day', G2],
+    ['the same day, while the first press was still on its way', G1],
+  ])('marks a used batch id sent with %s, when the database says repeat', async (_name, guard) => {
+    reads = { [STORE]: read([G1, G2], { idofs: [idof(2)], records: [rec(G1, 10), rec(G2, 10)] }) }
+    replies = [ok({ saved: 1, waiting: 0, batch: BATCH, repeat: true })]
+    lands([saveLine()])
+    await save([press(reads[STORE], guard, { reason: 'left_early' })])
+    // The ordinary send, with the store's own stamp.
+    expect(writes().map(([, args]) => args.p_stamp)).toEqual(['stamp-0001'])
+    expect(logged().metadata).toEqual({
+      half_start: HALF, batch_id: BATCH, saved: 1, waiting: 0, repeat: true,
+      days: [{ guard_id: G1, work_date: D, how: 'kept', reason: 'left_early' }],
+    })
+  })
+
+  // Catches: an ordinary save is logged as a retry.
+  it('logs a first save without repeat', async () => {
+    lands([saveLine()])
+    await save([keep()])
+    expect(logged().metadata).toEqual({
+      half_start: HALF, batch_id: BATCH, saved: 1, waiting: 0, days: [{ guard_id: G1, work_date: D, how: 'kept', reason: 'left_early' }],
+    })
+  })
+
+  // Catches: an undo is logged under whatever store the browser named, or the one the days were saved at before a store merge.
+  it('logs an undo under the store and half month of its own history line', async () => {
+    db.tables = {
+      timesheet_log: [
+        saveLine({ detachment_id: OTHER_STORE }),
+        undoLine({ 'old->>batch_id': OTHER_BATCH, detachment_id: OTHER_STORE }),
+        undoLine(),
+      ],
+    }
+    replies = [ok({ undone: 1 })]
+    await undoBatch(OTHER_STORE, '2026-12-16', BATCH)
+    expect(logged()).toMatchObject({ resourceId: STORE })
+    expect(logged().metadata).toEqual({ half_start: HALF, batch_id: BATCH, days: [{ guard_id: G1, work_date: D }] })
+  })
+
+  // Catches: a take-off is logged under the browser's store, or with the store and dates the row had before a merge or a longer stay landed.
+  it("logs a take-off with the store and dates of the database's own line", async () => {
+    const row = { id: REQUEST, detachment_id: STORE, guard_id: G2, from_date: D, to_date: '2026-12-15' }
+    db.tables = {
+      timesheet_guards: [{ ...row, id: OTHER_BATCH, guard_id: G3 }, row],
+      timesheet_log: [removeLine({ 'old->>id': OTHER_BATCH, detachment_id: OTHER_STORE }), removeLine()],
+    }
+    replies = [ok()]
+    await removeGuard(OTHER_STORE, HALF, REQUEST)
+    expect(logged()).toMatchObject({ resourceId: MERGED_STORE })
+    expect(logged().metadata).toEqual({ added_id: REQUEST, guard_id: G2, from: D, to: '2026-12-20', change: 'remove' })
+  })
+
+  // Catches: the database takes an upper-case id, its history holds the lower-case one, and the entry loses its store and days.
+  it('finds the history of an upper-case id in an undo and in a take-off', async () => {
+    db.tables = { timesheet_log: [saveLine(), undoLine()] }
+    replies = [ok({ undone: 1 })]
+    await undoBatch(OTHER_STORE, HALF, BATCH.toUpperCase())
+    expect(logged()).toMatchObject({ resourceId: STORE })
+    expect(logged().metadata).toEqual({ half_start: HALF, batch_id: BATCH, days: [{ guard_id: G1, work_date: D }] })
+
+    db.audit.mockClear()
+    db.tables = { timesheet_guards: [{ id: REQUEST, guard_id: G2 }], timesheet_log: [removeLine()] }
+    replies = [ok()]
+    await removeGuard(OTHER_STORE, HALF, REQUEST.toUpperCase())
+    expect(logged()).toMatchObject({ resourceId: MERGED_STORE })
+    expect(logged().metadata).toEqual({ added_id: REQUEST, guard_id: G2, from: D, to: '2026-12-20', change: 'remove' })
+  })
+
+  // Catches: a failed history read turns a done undo into an error, or the entry falls back to the browser's store.
+  it('keeps a done undo ok and names no store when the history does not load', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.broken = ['timesheet_log']
+    replies = [ok({ undone: 1 })]
+    expect(await undoBatch(OTHER_STORE, HALF, BATCH)).toMatchObject({ ok: true, data: { undone: 1 } })
+    expect(writes()).toHaveLength(1)
+    expect(logged().resourceId).toBeUndefined()
+    expect(logged().metadata).toEqual({ batch_id: BATCH })
+    said.mockRestore()
   })
 })
 

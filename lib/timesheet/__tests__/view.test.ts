@@ -222,6 +222,14 @@ describe('toView: what the settle and copy screens need', () => {
     expect(full(read({ ...facts, elsewhere: [] })).requests[0].claimGone).toBe(true)
     // A guard off this store's list: the read looks at no other store for them, so whether the claim is gone is not known.
     expect(full(read({ ...facts, roster: [], elsewhere: [] })).requests[0].claimGone).toBeNull()
+    // The same from the store that did not ask. Catches: it is told no hours are left and offered only closing, refused while a third store has them.
+    const second = { ...facts, elsewhere: [], requests: [ask({ detachment_id: 's2', other_detachment_id: 's1' })] }
+    expect(full(read({ ...second, roster: [] })).requests[0].claimGone).toBeNull()
+    expect(full(read(second)).requests[0].claimGone).toBe(true)
+    // A third store says worked. Catches: the card cannot tell this store's own hours from none, and offers an answer that is always refused.
+    const third = { ...second, elsewhere: [{ ...claim, detachment_id: 's3' }] }
+    expect(full(read(third)).requests[0]).toMatchObject({ claimGone: false, claimedHere: false })
+    expect(full(read({ ...third, records: [rec('g1')] })).requests[0]).toMatchObject({ claimGone: false, claimedHere: true })
   })
 
   // Catches: a form that does not ask what the save refuses without, or a card listing a day its answer leaves alone.

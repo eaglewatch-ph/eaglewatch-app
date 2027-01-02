@@ -142,7 +142,7 @@ select is((select concat_ws(' ', count(*), bool_and(l.old is null), max(l.new ->
 select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(1, '2026-11-17', h => 10, hw => 'changed', x => '{"expect_version": null}')), batch => 501,
                      stamp => (select v from s0)), 'ok', 'the same press again answers ok and writes nothing');
 select is(public.timesheet_save_days(pg_temp.u(901), pg_temp.u(1), '2026-11-16', 'old', jsonb_build_array(pg_temp.d(1, '2026-11-17')), '[]', pg_temp.u(501)),
-          jsonb_build_object('status', 'ok', 'saved', 1, 'waiting', 0, 'batch', pg_temp.u(501)), 'with the first answer');
+          jsonb_build_object('status', 'ok', 'saved', 1, 'waiting', 0, 'batch', pg_temp.u(501), 'repeat', true), 'with the first answer, marked as a repeat');
 select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(1, '2026-11-18', hw => 'changed')), stamp => (select v from s0)), 'changed', 'an old stamp saves nothing');
 select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(1, '2026-11-17', hw => 'changed', x => '{"expect_version": null}'))), 'changed',
           'nor does a page that showed no saved day where there is one');
@@ -334,6 +334,10 @@ select is(pg_temp.rem(902, (select id from g50)), '42501', 'another store''s SA 
 select is(pg_temp.rem(901, (select id from g42)), 'refused:has_days', 'a guard with a saved day stays');
 select is(pg_temp.rem(901, (select id from g50)), 'ok +', 'one without goes');
 select is(pg_temp.rem(901, (select id from g50)), 'changed', 'and is gone');
+-- catches: an ordinary save is answered as a repeat, and its audit entry says so
+select is(public.timesheet_save_days(pg_temp.u(901), pg_temp.u(1), '2026-11-16', pg_temp.stamp(1, '2026-11-16'),
+            jsonb_build_array(pg_temp.d(42, '2026-11-19', hw => 'filled', x => '{"expect_version": null}')), '[]', pg_temp.u(510)),
+          jsonb_build_object('status', 'ok', 'saved', 1, 'waiting', 0, 'batch', pg_temp.u(510)), 'a first save''s answer has no repeat key');
 
 -- ===== 8. who may execute ==========================================================================================================================================
 select is((select count(*)::int from unnest(array['public.timesheet_save_days(uuid, uuid, date, text, jsonb, jsonb, uuid)', 'public.timesheet_undo_batch(uuid, uuid)',

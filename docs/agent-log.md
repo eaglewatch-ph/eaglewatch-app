@@ -489,3 +489,4 @@ full record.
 - 2027-01-01 · #864 · fix(doc201): an expired total that could not be counted shows as not available, not 0 (#829) · risk medium · rounds 2 · arbiter 0 · merged · Codex 7d: 955 runs (375 high)
 - 2027-01-02 · #856 · Dashboards become a summary: one By region table, store list only on Territories · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · merged · Codex 7d: 964 runs (378 high)
 - 2027-01-02 · #877 · 201 import preview no longer shows 0 expired papers before the save (#863) · risk low · rounds 1 · arbiter 0 · merged · Codex 7d: 964 runs (378 high)
+- 2027-01-02 · #869 · Day-Off return test: no longer fails on a slow machine (#836) · risk high · rounds 1 · arbiter 1 · merged

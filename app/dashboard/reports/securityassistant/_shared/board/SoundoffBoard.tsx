@@ -173,7 +173,11 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
 
   const storeById = (id: string) => all.find((e) => e.store.id === id)?.store
   const shiftDate = (key: ShiftKey) => (key === 'LAST' ? addDaysPHT(dateValue, -1) : dateValue)
-  const assigned = (storeId: string, key: ShiftKey) => extras.callGuards[`${storeId}:${key}`] ?? []
+  // The call list first (it puts who last worked this shift on top), then the store's other assigned guards, each once.
+  const assigned = (storeId: string, key: ShiftKey) => {
+    const all = [...(extras.callGuards[`${storeId}:${key}`] ?? []), ...(extras.assignedGuards?.[storeId] ?? [])]
+    return all.filter((g, i) => all.findIndex((o) => o.guardId === g.guardId) === i)
+  }
 
   const ctx: BoardContext = {
     client, viewing, dateValue, layout, extras, uir,
@@ -227,7 +231,7 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
     const mark = duty ? extras.uirMarks[dutyKey(duty)] ?? null : null
     // The chip's verdict for this guard's day (one of his duty lines carries it): the box's UIR tab must not say otherwise.
     const uirShort = !!mark && [...uir.values()].some((l) => l.short && l.guardId === guard.id && l.mark.date === mark.date)
-    const phone = storeShifts(store).flatMap(({ key }) => assigned(store.id, key)).find((g) => g.guardId === guard.id)?.phone ?? null
+    const phone = storeShifts(store).flatMap(({ key }) => extras.callGuards[`${store.id}:${key}`] ?? []).find((g) => g.guardId === guard.id)?.phone ?? null
     return (
       <ReusedPhotoIdsProvider ids={props.reusedPhotoIds}>
         <GuardBox

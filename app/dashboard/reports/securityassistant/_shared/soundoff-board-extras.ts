@@ -7,7 +7,7 @@ import { loadSlotPhones, slotPhoneKey } from '@/lib/manpower/guard-phones'
 import { guardNameLabel } from '@/lib/manpower/guard-name'
 import { periodLockState } from '@/lib/dtr-scope'
 import { UIR_LACKING_BELOW } from '@/lib/dmc/cell-compliance'
-import type { BoardExtras, CallGuard, UirMark } from './soundoff-board-types'
+import { NO_FILE_FOR, type BoardExtras, type CallGuard, type UirMark } from './soundoff-board-types'
 import type { DetachmentStatus, SoundoffPageData } from './soundoff-page-data'
 
 export type BoardExtrasArgs = {
@@ -150,6 +150,23 @@ async function callGuards(sb: Client, stores: DetachmentStatus[], today: string)
   return out
 }
 
+/** For "File for a guard": the linked posts of each store that shows the button. No phone, so the phone gate does not apply. */
+async function assignedGuards(sb: Client, stores: DetachmentStatus[]): Promise<NonNullable<BoardExtras['assignedGuards']>> {
+  const ids = stores
+    .filter((d) => [d.lastNight, d.dsShift, d.nsShift].some((view) => view?.needsAction && !NO_FILE_FOR.includes(view.status)))
+    .map((d) => d.id)
+  const slots = await selectAllInChunks<Slot>(ids, (chunk) =>
+    sb.from('branch_guard_slots').select('id, detachment_id, slot_number, guard_name, employee_id').in('detachment_id', chunk))
+  const out: NonNullable<BoardExtras['assignedGuards']> = {}
+  for (const s of slots.sort((a, b) => a.slot_number - b.slot_number)) {
+    if (!s.employee_id || !s.guard_name) continue
+    const list = (out[s.detachment_id] ??= [])
+    // One guard can hold two posts of a store.
+    if (!list.some((g) => g.guardId === s.employee_id)) list.push({ guardId: s.employee_id, name: s.guard_name })
+  }
+  return out
+}
+
 /** The group reliever is slot 5 of the group's first store, as on the Manpower page; a row = filled. */
 async function relievers(sb: Client, firstIds: string[]): Promise<Record<string, string | null>> {
   const slots = await selectAllInChunks<{ detachment_id: string; guard_name: string | null }>(firstIds, (chunk) =>
@@ -184,12 +201,13 @@ export async function loadBoardExtras({ supabase, data, ownSiteIds = [] }: Board
     const holds = first === (group ? group.relieverId ?? [...group.members].sort((a, b) => a.name.localeCompare(b.name))[0]?.id : firstId)
     return first && holds ? [first] : []
   })))]
-  const [marks, days, call, reliever, open] = await Promise.all([
+  const [marks, days, call, assigned, reliever, open] = await Promise.all([
     uirMarks(sb, stores).catch(failed('UIR marks', {})),
     today ? streaks(sb, stores.map((d) => d.id), data.dateValue).catch(failed('duty streaks', {})) : {},
     today ? callGuards(sb, stores, data.dateValue).catch(failed('guards to call', {})) : {},
+    assignedGuards(sb, stores).catch(failed('assigned guards', {})),
     today ? relievers(sb, firstIds).catch(failed('group relievers', {})) : {},
     ownSiteIds.length > 0 ? openToFile(sb, ownSiteIds, data.dateValue).catch(failed('open periods', { day: [], lastNight: [] })) : undefined,
   ])
-  return { uirMarks: marks, otherReports: otherReports(stores), streaks: days, callGuards: call, relievers: reliever, openToFile: open }
+  return { uirMarks: marks, otherReports: otherReports(stores), streaks: days, callGuards: call, assignedGuards: assigned, relievers: reliever, openToFile: open }
 }

@@ -1,5 +1,9 @@
 // What the Sound-off board gets on top of buildSoundoffPageData: small batched reads, one per page load, never one per guard.
-// Types only, so the server loader (soundoff-board-extras.ts) and the client board share one contract.
+// Types and the one rule both sides need, so the server loader (soundoff-board-extras.ts) and the client board share one contract.
+import type { ShiftStatus } from '@/lib/soundoff/shift-board'
+
+/** A shift that needs action offers "File for a guard" unless it reads one of these: a guard is not missing there (No End has its own button). */
+export const NO_FILE_FOR: readonly ShiftStatus[] = ['no_end', 'ended_time_unknown']
 
 /** One guard's incident reports (UIR) on one duty date. Counted once per guard and date, at ANY store. */
 export type UirMark = {
@@ -30,6 +34,8 @@ export type BoardExtras = {
   streaks: Record<string, number>
   /** Guards to call for a shift reading No Start, keyed `${storeId}:${'DS' | 'NS' | 'LAST'}` (LAST = last night). Only guards with a number. */
   callGuards: Record<string, CallGuard[]>
+  /** The store's own posts linked to an employee, in post order, by store id: for "File for a guard", on every date. No phone. */
+  assignedGuards?: Record<string, { guardId: string; name: string }[]>
   /** The group reliever by the group's first store on the page (the Manpower rule): null = vacant; no key = not read, or the
    *  store that holds the post is not on the page. Today only. */
   relievers?: Record<string, string | null>
